@@ -180,6 +180,9 @@ pub const QUEUE_ID: &str = "tv-playnext";
 
 /// Where a channel page's sort lives in `FeedKey::Browse::params` ("ytnative-sort:popular").
 pub const CHANNEL_SORT_PREFIX: &str = "ytnative-sort:";
+/// A channel's Live list pinned to the sidebar (#86): the channel id with this after it, so it and
+/// the channel itself are two pins ([`FeedKey::browse`] opens it).
+pub const LIVE_PIN_SUFFIX: &str = "/live";
 /// The channel's own page (its mixed shelves) in `FeedKey::Browse::params`.
 pub const CHANNEL_HOME: &str = "ytnative-channel-home";
 
@@ -216,6 +219,9 @@ impl FeedKey {
     pub fn browse(id: &str, params: Option<String>) -> FeedKey {
         if yt_core::local_playlists::is_local_id(id) {
             return FeedKey::Local(id.to_string());
+        }
+        if let Some(ch) = id.strip_suffix(LIVE_PIN_SUFFIX) {
+            return FeedKey::Browse { id: ch.to_string(), params: Some(format!("{CHANNEL_SORT_PREFIX}{}", yt_core::channel_videos::Sort::Live.key())) };
         }
         // A channel's page is its videos list in the order `params` names (newest otherwise): the
         // TV client's own channel page comes in YouTube's mixed shelf order, with no sorting. The
@@ -1270,6 +1276,10 @@ mod tests {
         assert_eq!(latest.channel_sort(), Some(Sort::Latest));
         let popular = FeedKey::browse("UCabc", Some(format!("{}popular", CHANNEL_SORT_PREFIX)));
         assert_eq!(popular.channel_sort(), Some(Sort::Popular));
+        // Its Live list, from the chip and from a pin (#86).
+        let live = FeedKey::browse("UCabc", Some(format!("{}live", CHANNEL_SORT_PREFIX)));
+        assert_eq!(live.channel_sort(), Some(Sort::Live));
+        assert_eq!(FeedKey::browse(&format!("UCabc{LIVE_PIN_SUFFIX}"), None), live);
         // The channel's own home page is a view of its own.
         let home = FeedKey::channel_home("UCabc");
         assert!(home.is_channel_home());

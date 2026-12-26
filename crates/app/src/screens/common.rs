@@ -153,6 +153,7 @@ pub fn empty_text(key: &FeedKey) -> (&'static str, &'static str) {
         // Signed out (signed in, Home is never empty): YouTube recommends from what this TV
         // watched (#69).
         FeedKey::Section(crate::store::Section::Home) => ("Nothing here yet", "Home fills with recommendations once you watch a few videos."),
+        k if k.channel_sort() == Some(yt_core::channel_videos::Sort::Live) => ("No live streams on this channel", ""),
         _ => ("Nothing here yet", ""),
     }
 }

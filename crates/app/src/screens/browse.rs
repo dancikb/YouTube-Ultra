@@ -247,15 +247,23 @@ impl BrowseScreen {
     pub fn new(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
         let store = &cx.views.store;
         let section = Section::boot(&store.settings.boot_section, &store.settings, store.signed_in, store.kids);
+        // "Start in" a pinned page (#86): as if picked in the sidebar, when it is there.
+        let boot = store.settings.boot_pin().map(|p| p.1.as_str());
+        let shown = nav_items(cx).iter().find(|i| matches!(i, NavItem::Pinned(_, id, _) if Some(id.as_str()) == boot)).and_then(Self::feed_of);
+        let key = shown.as_ref().map_or(FeedKey::Section(section), |s| s.0.clone());
         BrowseScreen {
             entry,
             nav: VList { entry, group: G_NAV, base: NAV_BASE, rect: Rect::new(24.0, 150.0, 340.0, 860.0), row_h: 68.0, text_size: 30, top: Default::default() },
             grid: Grid::new(entry, spec(section == Section::Shorts)),
             cols: ui::card_cols(),
             stack: Stack::new(entry).clipped(Rect::new(0.0, 0.0, 1920.0, 1080.0)),
-            rows: Rows { key: FeedKey::Section(section) },
+            rows: Rows { key: key.clone() },
             section,
-            shown: None,
+            state: State(match &shown {
+                Some(_) => format!("{key:?}"),
+                None => section.key().into(),
+            }),
+            shown,
             nav_t: 0.0,
             back_at: 0,
             exit_armed: false,
@@ -265,7 +273,6 @@ impl BrowseScreen {
             focus_req: std::cell::Cell::new(None),
             nav_last: std::cell::Cell::new(NAV_BASE),
             content_last: std::cell::Cell::new(0),
-            state: State(section.key().into()),
             covered_gen: 0,
             reveal_ticks: 0,
             subs_seek_seen: store.subs_seek.0,

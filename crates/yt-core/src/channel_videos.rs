@@ -13,24 +13,30 @@ use serde_json::{json, Value};
 
 /// The "Videos" tab's `params` (protobuf: `{2:"videos", 110:{1:{7:{}}}}`).
 const VIDEOS_TAB: &str = "EgZ2aWRlb3PyBgQKAjoA";
+/// The "Live" tab's `params` (protobuf: `{2:"streams", 110:{1:{15:{}}}}`): streams to come, live
+/// now and past, in this order (#86).
+const STREAMS_TAB: &str = "EgdzdHJlYW1z8gYECgJ6AA%3D%3D";
 
-/// The order of a channel's videos, as its Videos tab's chips offer it.
+/// The order of a channel's videos, as its Videos tab's chips offer it, or its live streams.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
     Latest,
     Popular,
     Oldest,
+    /// The channel's Live tab instead of its videos.
+    Live,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 3] = [Sort::Latest, Sort::Popular, Sort::Oldest];
+    pub const ALL: [Sort; 4] = [Sort::Latest, Sort::Popular, Sort::Oldest, Sort::Live];
 
-    /// The setting value of this order ("latest", "popular", "oldest").
+    /// The setting value of this order ("latest", "popular", "oldest", "live").
     pub fn key(self) -> &'static str {
         match self {
             Sort::Latest => "latest",
             Sort::Popular => "popular",
             Sort::Oldest => "oldest",
+            Sort::Live => "live",
         }
     }
 
@@ -41,7 +47,7 @@ impl Sort {
     /// The sort's position in the Videos tab's chip bar (newest, popular, oldest).
     fn chip(self) -> usize {
         match self {
-            Sort::Latest => 0,
+            Sort::Latest | Sort::Live => 0,
             Sort::Popular => 1,
             Sort::Oldest => 2,
         }
@@ -52,6 +58,16 @@ impl Sort {
 pub fn page(api: &Api<'_>, channel_id: &str, sort: Sort, continuation: Option<&str>) -> Result<Page> {
     if let Some(c) = continuation {
         return Ok(crate::parse::page(&browse(api, json!({ "continuation": c }))?));
+    }
+    if sort == Sort::Live {
+        let raw = browse(api, json!({ "browseId": channel_id, "params": STREAMS_TAB }))?;
+        let mut out = crate::parse::page(&raw);
+        // A channel that never streamed has no Live tab: YouTube answers with its Home tab.
+        if !on_streams_tab(&raw) {
+            out.shelves.clear();
+            out.continuation = None;
+        }
+        return Ok(out);
     }
     let first_raw = browse(api, json!({ "browseId": channel_id, "params": VIDEOS_TAB }))?;
     let first = crate::parse::page(&first_raw);
@@ -67,6 +83,15 @@ pub fn page(api: &Api<'_>, channel_id: &str, sort: Sort, continuation: Option<&s
         out.title = first.title;
     }
     Ok(out)
+}
+
+/// The answer's open tab is the channel's Live tab (told by its address: its name is in the
+/// request's language).
+fn on_streams_tab(resp: &Value) -> bool {
+    resp["contents"]["twoColumnBrowseResultsRenderer"]["tabs"].as_array().into_iter().flatten().map(|t| &t["tabRenderer"]).any(|t| {
+        t["selected"].as_bool() == Some(true)
+            && t["endpoint"]["commandMetadata"]["webCommandMetadata"]["url"].as_str().is_some_and(|u| u.ends_with("/streams"))
+    })
 }
 
 /// The channel id a YouTube feed tab's `params` names, when it names one: the Channels section's
@@ -134,6 +159,35 @@ mod tests {
             Some("UCZBI6Pg265RyQZ1L8pxbnQA")
         );
         assert_eq!(channel_in_params("EgZ2aWRlb3PyBgQKAjoA"), None);
+    }
+
+    #[test]
+    fn a_channel_without_a_live_tab_is_told_by_the_tab_that_opened() {
+        let resp = |open: &str| {
+            let tab = |name: &str| json!({"tabRenderer": {"title": "x", "selected": name == open,
+                "endpoint": {"commandMetadata": {"webCommandMetadata": {"url": format!("/@NASA/{name}")}}}}});
+            json!({"contents": {"twoColumnBrowseResultsRenderer": {"tabs": [tab("featured"), tab("videos"), tab("streams"), {"expandableTabRenderer": {}}]}}})
+        };
+        assert!(on_streams_tab(&resp("streams")));
+        assert!(!on_streams_tab(&resp("featured")));
+        assert!(!on_streams_tab(&json!({})));
+    }
+
+    /// Live: NASA streams all the time; Veritasium has no Live tab (2026-12).
+    #[test]
+    #[ignore]
+    fn live_a_channels_streams() {
+        let http = crate::net::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap();
+        let cfg = crate::bootstrap::fetch(&http).unwrap();
+        let api = Api { http: &http, cfg: &cfg };
+        let p = page(&api, "UCLA_DiR1FfKNvjuUpBHmylQ", Sort::Live, None).unwrap();
+        let items: Vec<_> = p.shelves.iter().flat_map(|s| &s.items).collect();
+        assert!(items.iter().any(|i| i.kind == crate::model::ItemKind::Live), "a stream live now");
+        assert!(items.iter().any(|i| i.lines.iter().any(|l| crate::search_filters::was_streamed(l))), "a past stream");
+        let more = page(&api, "UCLA_DiR1FfKNvjuUpBHmylQ", Sort::Live, p.continuation.as_deref()).unwrap();
+        assert!(more.item_count() > 0, "a second page");
+        let none = page(&api, "UCHnyfMqiRRG1u-2MsSQLbXA", Sort::Live, None).unwrap();
+        assert_eq!((none.item_count(), none.title.as_deref()), (0, Some("Veritasium")));
     }
 
     #[test]

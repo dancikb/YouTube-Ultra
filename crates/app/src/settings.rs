@@ -557,6 +557,7 @@ pub struct Settings {
     /// playlist can be the account's own (private), so the sidebar shows it for that account only
     /// (#71). Channels and the lists every account has (Watch later, Liked) are not listed.
     pub pinned_accounts: Vec<(String, String)>,
+    /// The page the app opens on: a section's key, or "pin:" and a pinned page's id (#86).
     pub boot_section: String,
     /// Subscriptions opens on the video selected there last, loading the newer ones above it, as
     /// SmartTube's "Remember position in Subscriptions" (#38).
@@ -864,7 +865,7 @@ impl Settings {
             (crate::i18n::tr("Subscriptions").to_string(), "subscriptions".to_string()),
             (crate::i18n::tr("Recommended").to_string(), "recommended".to_string()),
         ];
-        for (title, id, params) in self.pinned.iter().filter(|(_, id, _)| id.starts_with("UC")) {
+        for (title, id, params) in self.pinned.iter().filter(|(_, id, _)| id.starts_with("UC") && !id.ends_with(crate::store::LIVE_PIN_SUFFIX)) {
             let value = Self::home_row_from_channel(id, params.as_deref(), title);
             if !v.iter().any(|(_, x)| *x == value) {
                 v.push((title.clone(), value));
@@ -876,6 +877,27 @@ impl Settings {
         v
     }
 
+    /// The pinned page "Start in" names, while it is pinned: (title, browse id, params).
+    pub fn boot_pin(&self) -> Option<&(String, String, Option<String>)> {
+        let id = self.boot_section.strip_prefix(BOOT_PIN)?;
+        self.pinned.iter().find(|p| p.1 == id)
+    }
+
+    pub fn boot_label(&self) -> String {
+        match self.boot_pin() {
+            Some(p) => p.0.clone(),
+            None => crate::store::Section::from_key(&self.boot_section).unwrap_or(crate::store::Section::Home).title().into(),
+        }
+    }
+
+    /// Steps "Start in" `dir` values: the sections, then what is pinned to the sidebar.
+    pub fn step_boot(&mut self, dir: i32) {
+        let mut v: Vec<String> = crate::store::Section::ALL.iter().map(|s| s.key().to_string()).collect();
+        v.extend(self.pinned.iter().map(|p| format!("{BOOT_PIN}{}", p.1)));
+        let i = v.iter().position(|k| *k == self.boot_section).unwrap_or(0) as i32;
+        self.boot_section = v.swap_remove((i + dir).rem_euclid(v.len() as i32) as usize);
+    }
+
     /// Steps "The TV Home row shows" `dir` values (LEFT / RIGHT or a pick from its list).
     pub fn step_home_row_source(&mut self, dir: i32) {
         let opts = self.home_row_options();
@@ -883,6 +905,9 @@ impl Settings {
         self.home_row_source = opts[((i + dir).rem_euclid(opts.len() as i32)) as usize].1.clone();
     }
 }
+
+/// Before a pinned page's id in [`Settings::boot_section`].
+const BOOT_PIN: &str = "pin:";
 
 /// A pinned page that belongs to the account it was pinned under: a YouTube playlist other than
 /// the ones every account has.
@@ -907,6 +932,10 @@ impl Settings {
     pub fn unpin(&mut self, browse_id: &str) {
         self.pinned.retain(|p| p.1 != browse_id);
         self.pinned_accounts.retain(|(id, _)| id != browse_id);
+        // The app no longer starts in it.
+        if self.boot_section.strip_prefix(BOOT_PIN) == Some(browse_id) {
+            self.boot_section = "home".into();
+        }
     }
 
     /// Whether the pinned page `browse_id` shows for the account `account`. A playlist pinned
@@ -979,7 +1008,7 @@ impl Settings {
         // Sections YouTube took away (Trending: its browse id answers HTTP 400 to every client since
         // 2025) leave the sidebar and the start choice.
         self.sections.retain(|k| crate::store::Section::from_key(k).is_some());
-        if crate::store::Section::from_key(&self.boot_section).is_none() {
+        if crate::store::Section::from_key(&self.boot_section).is_none() && self.boot_pin().is_none() {
             self.boot_section = "home".into();
         }
         // Settings saved before the TV's capabilities were read: the playback choices in them may
@@ -1181,6 +1210,27 @@ mod tests {
         assert_eq!(Settings::from_json(Some(serde_json::json!({"idle_blank_mins": 5}))).idle_blank_secs, 300);
         assert_eq!(Settings::from_json(Some(serde_json::json!({"idle_blank_mins": 5, "idle_blank_secs": 30}))).idle_blank_secs, 30);
         assert_eq!(Settings::from_json(None).idle_blank_secs, 0);
+    }
+
+    #[test]
+    fn the_app_starts_in_a_pinned_page_while_it_is_pinned() {
+        let mut s = Settings::default();
+        s.pin("NASA".into(), "UCnasa".into(), None, "A");
+        s.pin("NASA Live".into(), "UCnasa/live".into(), None, "A");
+        assert_eq!(s.pinned.len(), 2, "the channel and its Live list are two pins");
+        // The one before Home is the last pin.
+        s.step_boot(-1);
+        assert_eq!((s.boot_section.as_str(), s.boot_label().as_str()), ("pin:UCnasa/live", "NASA Live"));
+        let kept = Settings::from_json(serde_json::to_value(&s).ok());
+        assert_eq!(kept.boot_label(), "NASA Live");
+        // The TV's home row offers channels, not their Live lists.
+        assert!(s.home_row_options().iter().all(|(_, v)| !v.contains("/live")));
+        s.unpin("UCnasa");
+        assert_eq!(s.boot_label(), "NASA Live");
+        s.unpin("UCnasa/live");
+        assert_eq!(s.boot_section, "home");
+        s.boot_section = "pin:gone".into();
+        assert_eq!(Settings::from_json(serde_json::to_value(&s).ok()).boot_section, "home");
     }
 
     #[test]

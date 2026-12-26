@@ -499,10 +499,7 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
         ],
         SettingsPage::Interface => {
             let mut v = vec![
-                Opt("Start in", |s| Section::from_key(&s.boot_section).unwrap_or(Section::Home).title().into(), |s, d| {
-                    let cur = Section::from_key(&s.boot_section).unwrap_or(Section::Home);
-                    s.boot_section = cycle(Section::ALL, cur, d).key().into();
-                }),
+                Opt("Start in", |s| s.boot_label(), |s, d| s.step_boot(d)),
                 Opt("Continue watching on Home", |s| on_off(s.continue_watching_home), |s, _| s.continue_watching_home = !s.continue_watching_home),
                 Opt("Remember position in Subscriptions", |s| on_off(s.remember_subs_position), |s, _| s.remember_subs_position = !s.remember_subs_position),
                 Opt(BACKGROUND, |s| s.background_name().into(), |s, d| {

@@ -51,15 +51,19 @@ const SHUFFLE_RECT: Rect = Rect::new(436.0, 134.0, 300.0, 50.0);
 const HOME_BTN: u32 = 0x7900_0003;
 const HOME_RECT: Rect = Rect::new(436.0, 134.0, 170.0, 50.0);
 const SORT_BASE: u32 = 0x7900_0010;
-const SORT_RECTS: [Rect; 3] = [
+const SORT_RECTS: [Rect; 4] = [
     Rect::new(622.0, 134.0, 230.0, 50.0),
     Rect::new(868.0, 134.0, 210.0, 50.0),
     Rect::new(1094.0, 134.0, 230.0, 50.0),
+    Rect::new(1340.0, 134.0, 200.0, 50.0),
 ];
+/// Pins the channel (its Live list while that is shown) to the sidebar, or takes it out.
+const PIN_BTN: u32 = 0x7900_0004;
+const PIN_RECT: Rect = Rect::new(1556.0, 134.0, 70.0, 50.0);
 
 /// The buttons of the page's own line (Subscribe; Play all and Shuffle; a channel's view chips).
 fn is_button(elem: u32) -> bool {
-    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || (SORT_BASE..SORT_BASE + 3).contains(&elem)
+    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || (SORT_BASE..SORT_BASE + SORT_RECTS.len() as u32).contains(&elem)
 }
 
 /// A channel sort's name in the interface language.
@@ -68,6 +72,7 @@ fn sort_label(sort: yt_core::channel_videos::Sort) -> &'static str {
         yt_core::channel_videos::Sort::Latest => "Latest",
         yt_core::channel_videos::Sort::Popular => "Popular",
         yt_core::channel_videos::Sort::Oldest => "Oldest",
+        yt_core::channel_videos::Sort::Live => "Live",
     };
     crate::i18n::tr(name)
 }
@@ -148,12 +153,37 @@ impl FeedScreen {
         if self.channel().is_some() {
             let mut v = vec![(SUB_BTN, SUB_RECT), (HOME_BTN, HOME_RECT)];
             v.extend((0..SORT_RECTS.len()).map(|i| (SORT_BASE + i as u32, SORT_RECTS[i])));
+            v.push((PIN_BTN, PIN_RECT));
             return v;
         }
         if playlist_of(&self.key).is_some() && self.src(cx).cards.iter().any(|c| c.video_id().is_some()) {
             return vec![(PLAY_BTN, PLAY_RECT), (SHUFFLE_BTN, SHUFFLE_RECT)];
         }
         Vec::new()
+    }
+
+    /// What the pin button pins: the channel, or its Live list while that is on screen (#86).
+    fn pin_id(&self) -> Option<String> {
+        let ch = self.channel()?;
+        let live = self.view() == Some(yt_core::channel_videos::Sort::Live);
+        Some(if live { format!("{ch}{}", crate::store::LIVE_PIN_SUFFIX) } else { ch.to_string() })
+    }
+
+    fn toggle_pin(&self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+        let Some(id) = self.pin_id() else { return };
+        let store = &cx.views.store;
+        if store.settings.pinned.iter().any(|p| p.1 == id) {
+            fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.unpin(&id)))));
+            fx.push(Fx::App(YtFx::Toast("Unpinned".into())));
+            return;
+        }
+        // The sidebar shows the name: not before YouTube has told it.
+        let Some(name) = store.feed(&self.key).map(|f| f.title.clone()).filter(|t| !t.is_empty()) else { return };
+        let live = self.view() == Some(yt_core::channel_videos::Sort::Live);
+        let title = if live { format!("{name}  \u{00B7}  {}", crate::i18n::tr("Live")) } else { name };
+        let account = store.account_id();
+        fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Pinned {}").replace("{}", &title))));
+        fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.pin(title, id, None, &account)))));
     }
 
     /// The channel view on screen: its home page (None) or its videos in a sort.
@@ -331,7 +361,12 @@ impl Machine<YtHost> for FeedScreen {
                 }
                 return Handled::Yes;
             }
-            ScreenEvent::Activate(e) if (SORT_BASE..SORT_BASE + 3).contains(e) => {
+            ScreenEvent::Activate(PIN_BTN) => {
+                self.toggle_pin(cx, fx);
+                fx.invalidate(plx_machine::present::Provenance::Input);
+                return Handled::Yes;
+            }
+            ScreenEvent::Activate(e) if (SORT_BASE..SORT_BASE + SORT_RECTS.len() as u32).contains(e) => {
                 self.set_sort(yt_core::channel_videos::Sort::ALL[(e - SORT_BASE) as usize], fx);
                 return Handled::Yes;
             }
@@ -537,6 +572,12 @@ impl Screen<YtHost> for FeedScreen {
                 let ink = if focused { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
                 ui::text(p, label, r.x + r.w / 2.0, r.y + 10.0, 26, ink, ui::ALIGN_CENTER, on);
             }
+            // Pin to the sidebar: lit while pinned.
+            let focused = cx.focus.current.is_some_and(|k| k.elem == PIN_BTN);
+            let pinned = self.pin_id().is_some_and(|id| cx.views.store.settings.pinned.iter().any(|p| p.1 == id));
+            ui::fill(p, PIN_RECT, 25.0, if focused { ui::WHITE } else { [1.0, 1.0, 1.0, if pinned { 0.28 } else { 0.10 }] });
+            let ink = if focused { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
+            ui::icon::draw(p, ui::icon::Kind::Pin, Rect::new(PIN_RECT.x + 22.0, PIN_RECT.y + 12.0, 26.0, 26.0), ink, pinned);
         }
         common::toast(p, cx);
     }
