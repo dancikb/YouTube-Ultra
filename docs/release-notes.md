@@ -1,0 +1,1 @@
+- Fixed: some upcoming streams and premieres on channel pages counted as ordinary videos, so "Hide upcoming streams on channel pages" left them there

@@ -252,6 +252,7 @@ fn lockup(l: &Value) -> Option<Item> {
     // Live and mix badges are told by their style and icon: their text is in the request's
     // language ("LIVE", "ÉLŐ"; "Mix", "Egyveleg").
     let (mut live, mut mix) = (false, false);
+    let mut upcoming = false;
     let mut seen = |b: &Value| {
         let icon = |name: &str| b["icon"]["sources"].as_array().into_iter().flatten().any(|s| s["clientResource"]["imageName"].as_str() == Some(name));
         live |= b["badgeStyle"].as_str() == Some("THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE") || icon("LIVE");
@@ -262,6 +263,9 @@ fn lockup(l: &Value) -> Option<Item> {
             seen(&b["thumbnailBadgeViewModel"]);
             if let Some(t) = b["thumbnailBadgeViewModel"]["text"].as_str() {
                 badge = Some(t.to_string());
+                // Where a video has its length, a stream or premiere to come has a word in the
+                // request's language and no icon ("Upcoming", "K\u{f6}zelg\u{151}"): nothing else tells it.
+                upcoming |= b["thumbnailBadgeViewModel"]["icon"].is_null() && !t.trim().is_empty() && !t.chars().any(char::is_numeric);
             }
         }
         seen(&o["thumbnailOverlayBadgeViewModel"]["thumbnailBadges"][0]["thumbnailBadgeViewModel"]);
@@ -281,6 +285,9 @@ fn lockup(l: &Value) -> Option<Item> {
         "LOCKUP_CONTENT_TYPE_CHANNEL" => ItemKind::Channel,
         _ => ItemKind::Unknown,
     };
+    if upcoming && kind == ItemKind::Video {
+        kind = ItemKind::Upcoming;
+    }
     if live || badge.as_deref().is_some_and(|b| b.eq_ignore_ascii_case("live")) {
         kind = ItemKind::Live;
     }
@@ -289,12 +296,12 @@ fn lockup(l: &Value) -> Option<Item> {
     }
     let cmd = &l["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"];
     let endpoint = endpoint(cmd).or_else(|| match kind {
-        ItemKind::Video | ItemKind::Live => Some(Endpoint::Watch { video_id: id.clone(), playlist_id: None, params: None }),
+        ItemKind::Video | ItemKind::Live | ItemKind::Upcoming => Some(Endpoint::Watch { video_id: id.clone(), playlist_id: None, params: None }),
         _ => None,
     });
     // The first part of the first row: a search result puts the channel, views and age on one
     // row ("Channel • 3.9K • 1d ago", #46).
-    let channel = text(&rows[0]["metadataParts"][0]["text"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && matches!(kind, ItemKind::Video | ItemKind::Live));
+    let channel = text(&rows[0]["metadataParts"][0]["text"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && matches!(kind, ItemKind::Video | ItemKind::Live | ItemKind::Upcoming));
     let menu = crate::actions::menu_actions(l);
     Some(Item {
         kind,
@@ -642,6 +649,25 @@ mod language_tests {
         assert_eq!(super::lockup(&mix).unwrap().kind, ItemKind::Mix);
         let list = lockup("LOCKUP_CONTENT_TYPE_PLAYLIST", "PLx", "63 videó", "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT", "PLAYLISTS");
         assert_eq!(super::lockup(&list).unwrap().kind, ItemKind::Playlist);
+    }
+
+    /// A channel's list of the web client, in Hungarian (2026-12): a stream to come has a word
+    /// where a video has its length.
+    #[test]
+    fn upcoming_streams_in_any_language() {
+        let of = |badge: serde_json::Value| {
+            let l = json!({"contentId": "v1", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                "contentImage": {"thumbnailViewModel": {"overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [{"thumbnailBadgeViewModel": badge}]}}]}},
+                "metadata": {"lockupMetadataViewModel": {"title": {"content": "x"}}}});
+            let it = super::lockup(&l).unwrap();
+            assert!(matches!(it.endpoint, Some(crate::model::Endpoint::Watch { .. })));
+            it.kind
+        };
+        let style = "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT";
+        assert_eq!(of(json!({"text": "K\u{f6}zelg\u{151}", "badgeStyle": style})), ItemKind::Upcoming);
+        assert_eq!(of(json!({"text": "8:11:13", "badgeStyle": style})), ItemKind::Video);
+        assert_eq!(of(json!({"text": "\u{661}:\u{662}\u{663}", "badgeStyle": style})), ItemKind::Video);
+        assert_eq!(of(json!({"text": "\u{c9}L\u{150}", "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE", "icon": {"sources": [{"clientResource": {"imageName": "LIVE"}}]}})), ItemKind::Live);
     }
 }
 
