@@ -501,6 +501,16 @@ impl Saved {
         }
     }
 
+    /// Stores a clip (`clip.rs`) in `<root>/<key>`, so that [`resolved`](Self::resolved) plays it.
+    pub(crate) fn store_clip(root: &Path, entry: Entry, video: &[u8]) -> Result<Saved> {
+        let dir = root.join(entry.key());
+        ensure!(valid_key(&entry.key()), "not a video id");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("video"), video)?;
+        crate::fsutil::save_json(&dir.join(INFO), &entry)?;
+        Ok(Saved { entry, dir })
+    }
+
     pub fn thumb(&self) -> Option<PathBuf> {
         Some(self.dir.join("thumb.jpg")).filter(|p| p.exists())
     }

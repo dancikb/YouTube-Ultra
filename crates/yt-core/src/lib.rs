@@ -9,6 +9,7 @@ pub mod captions;
 pub mod channel_groups;
 pub mod channel_videos;
 pub mod clients;
+pub mod clip;
 pub mod comment_threads;
 pub mod comments;
 pub mod demux;
