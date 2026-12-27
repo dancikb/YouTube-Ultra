@@ -1528,7 +1528,11 @@ impl Screen<YtHost> for PlayerScreen {
         let ex = st.extras.clone();
         // (Not under the rows, which take the screen.)
         if cx.views.store.settings.subtitles && self.sugg_sel.is_none() {
-            if let Some(cue) = yt_core::captions::cue_at(&ex.cues, st.position_ms) {
+            let at = |cues: &[yt_core::captions::Cue]| yt_core::captions::cue_at(cues, st.position_ms).map(|c| c.text.clone());
+            let cue = at(&ex.cues);
+            // (One language twice, when the video lacks the other, is one too many.)
+            let second = if ex.second_language == cx.views.store.settings.subtitle_second { at(&ex.second_cues).filter(|t| Some(t) != cue.as_ref()) } else { None };
+            if cue.is_some() || second.is_some() {
                 // With the controls up: just above them, or higher if the subtitle offset already
                 // puts them there.
                 let osd_top = self.hud.then(|| self.covered_from());
@@ -1545,9 +1549,9 @@ impl Screen<YtHost> for PlayerScreen {
                 if ui::comments_open() {
                     // On the shrunk video beside the comments.
                     let [_, y, _, h] = ui::beside_panel(st.width, st.height);
-                    draw_caption_at(p, f.measure, &cue.text, (s.subtitle_size as f32 * 0.7) as i32, 1080.0 - (y + h) + s.subtitle_bottom_offset as f32 * 0.6, ink, (618.0, 1100.0));
+                    draw_captions(p, f.measure, cue.as_deref(), second.as_deref(), s.subtitle_size as f32 * 0.7, 1080.0 - (y + h) + s.subtitle_bottom_offset as f32 * 0.6, ink, (618.0, 1100.0));
                 } else {
-                    draw_caption_at(p, f.measure, &cue.text, s.subtitle_size as i32, bottom, ink, (960.0, 1700.0));
+                    draw_captions(p, f.measure, cue.as_deref(), second.as_deref(), s.subtitle_size as f32, bottom, ink, (960.0, 1700.0));
                 }
             }
         }
@@ -2388,12 +2392,27 @@ fn autoplay_pick(w: &yt_core::watch::WatchInfo) -> Option<(String, Option<String
 }
 
 /// Caption lines centred on `at.0`, `bottom` px above the screen's bottom edge, outlined; a line
-/// wider than `at.1` goes on in the next.
-fn draw_caption_at(p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, text: &str, size: i32, bottom: f32, ink: [f32; 4], at: (f32, f32)) {
+/// wider than `at.1` goes on in the next. Returns their height.
+fn draw_caption_at(p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, text: &str, size: i32, bottom: f32, ink: [f32; 4], at: (f32, f32)) -> f32 {
     let m = CapMeasure(m);
     let lines: Vec<String> = text.lines().filter(|l| !l.trim().is_empty()).flat_map(|l| ui::wrap_lines(&m, l, at.1, size, true, 4)).collect();
     draw_caption_styled(p, &m, &lines, size, bottom, ink, at.0, SUB_STYLE.with(|s| s.get()));
+    lines.len() as f32 * size as f32 * CAP_LINE
 }
+
+/// The subtitles and, smaller over them, the second ones. These keep their distance from the
+/// bottom while the first language says nothing, so they do not jump.
+#[allow(clippy::too_many_arguments)]
+fn draw_captions(p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, first: Option<&str>, second: Option<&str>, size: f32, bottom: f32, ink: [f32; 4], at: (f32, f32)) {
+    let h = first.map_or(0.0, |t| draw_caption_at(p, m, t, size as i32, bottom, ink, at));
+    if let Some(t) = second {
+        let faint = [ink[0] * 0.86, ink[1] * 0.86, ink[2] * 0.86, ink[3]];
+        draw_caption_at(p, m, t, (size * 0.74) as i32, bottom + h.max(size * CAP_LINE) + size * 0.16, faint, at);
+    }
+}
+
+/// The distance between caption lines, in the text's size.
+const CAP_LINE: f32 = 1.3;
 
 thread_local! {
     /// The subtitle style for this frame's captions (0 outline, 1 shadow, 2 box).
@@ -2403,7 +2422,7 @@ thread_local! {
 }
 
 fn draw_caption_styled(p: plx_ui::Painter, m: &CapMeasure<'_>, lines: &[String], size: i32, bottom: f32, ink: [f32; 4], cx: f32, style: u8) {
-    let lh = size as f32 * 1.3;
+    let lh = size as f32 * CAP_LINE;
     let top = 1080.0 - bottom - lh * lines.len() as f32;
     let o = (size as f32 / 16.0).max(2.0);
     let outline = [0.0, 0.0, 0.0, 0.92];
@@ -2431,7 +2450,7 @@ fn draw_caption_styled(p: plx_ui::Painter, m: &CapMeasure<'_>, lines: &[String],
 /// lines' boxes meet.
 fn caption_box(text_w: f32, size: i32, cx: f32, y: f32) -> Rect {
     let (size, pad) = (size as f32, 16.0);
-    let h = size * 1.3;
+    let h = size * CAP_LINE;
     Rect::new(cx - text_w / 2.0 - pad, y + size * 0.6 - h / 2.0, text_w + 2.0 * pad, h)
 }
 

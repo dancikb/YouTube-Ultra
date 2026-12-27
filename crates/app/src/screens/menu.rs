@@ -98,6 +98,8 @@ enum Act {
     User(UserAction),
     /// More watching time today, in minutes (0: no limit today), once the PIN is typed.
     MoreTime(u32),
+    /// The language of the second subtitles.
+    SecondSubtitles,
     /// The length Home and Subscriptions are narrowed to.
     Length,
     Comments(String),
@@ -228,7 +230,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::ZoomMode => K::Expand,
         Act::Sleep => K::Moon,
         Act::Quality | Act::MaxQuality => K::Hd,
-        Act::Subtitles | Act::SubSize | Act::SubColor | Act::SubStyle | Act::SubFont | Act::SubBold => K::Captions,
+        Act::Subtitles | Act::SecondSubtitles | Act::SubSize | Act::SubColor | Act::SubStyle | Act::SubFont | Act::SubBold => K::Captions,
         Act::RepeatMode => K::Autoplay,
         Act::Bell => K::Bell,
         Act::SbChannel(_) => K::Shield,
@@ -306,6 +308,15 @@ pub(crate) fn subtitle_choices(cx: &Cx<'_, YtHost>) -> (Vec<(String, Option<Stri
             .map_or(0, |i| i + 1)
     };
     v.extend(langs.into_iter().map(|(c, n)| (n, Some(c))));
+    (v, cur)
+}
+
+/// The second subtitles' choices, as [`subtitle_choices`].
+fn second_choices(cx: &Cx<'_, YtHost>) -> (Vec<(String, String)>, usize) {
+    let now = crate::i18n::known_language(&cx.views.store.settings.subtitle_second);
+    let mut v = vec![(tr("Off").to_string(), String::new())];
+    v.extend(crate::player::subtitle_languages(&cx.views.player.captions).into_iter().map(|(c, n)| (n, c)));
+    let cur = v.iter().position(|(_, c)| *c == now).unwrap_or(0);
     (v, cur)
 }
 
@@ -1149,6 +1160,7 @@ impl MenuScreen {
             (tr("Quality").to_string(), Act::Quality),
             (tr("Maximum quality").to_string(), Act::MaxQuality),
             (tr("Subtitles").to_string(), Act::Subtitles),
+            (tr("Second subtitles").to_string(), Act::SecondSubtitles),
             (tr("Subtitle size").to_string(), Act::SubSize),
             (tr("Subtitle colour").to_string(), Act::SubColor),
             (tr("Subtitle style").to_string(), Act::SubStyle),
@@ -1251,6 +1263,10 @@ impl MenuScreen {
                 (v, cur) if v.len() > 1 => format!("{}  \u{203A}", v[cur].0),
                 _ => format!("{}  \u{203A}", crate::i18n::tr(if s.subtitles { "On" } else { "Off" })),
             },
+            Act::SecondSubtitles => {
+                let (v, cur) = second_choices(cx);
+                format!("{}  \u{203A}", v[cur].0)
+            }
             Act::DownloadAt(_, q) => tr(match q {
                 0 => "Sound, no picture",
                 2160 => "Sharpest, largest file",
@@ -1306,6 +1322,10 @@ impl MenuScreen {
             }
             // The video's subtitle languages; a video without any keeps the on / off switch.
             Act::Subtitles => match subtitle_choices(cx) {
+                (v, cur) if v.len() > 1 => (v.into_iter().map(|(l, _)| l).collect(), cur),
+                _ => return None,
+            },
+            Act::SecondSubtitles => match second_choices(cx) {
                 (v, cur) if v.len() > 1 => (v.into_iter().map(|(l, _)| l).collect(), cur),
                 _ => return None,
             },
@@ -1511,6 +1531,15 @@ impl MenuScreen {
             Act::Reshuffle => {
                 fx.push(Fx::App(YtFx::ShuffleQueue(true)));
                 fx.push(Fx::App(YtFx::Toast(tr("Playlist shuffled in a new order").to_string())));
+            }
+            Act::SecondSubtitles => {
+                let (v, cur) = second_choices(cx);
+                let lang = v[(cur as i32 + dir).rem_euclid(v.len() as i32) as usize].1.clone();
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
+                    // Picked with subtitles off: both come on.
+                    s.subtitles |= !lang.is_empty();
+                    s.subtitle_second = lang;
+                }))));
             }
             Act::Subtitles if subtitle_choices(cx).0.len() > 1 => {
                 let (v, cur) = subtitle_choices(cx);

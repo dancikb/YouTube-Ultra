@@ -472,6 +472,8 @@ pub struct Settings {
     // Subtitles
     pub subtitles: bool,
     pub subtitle_language: String,
+    /// Subtitles in this language too, above the others (empty: only those).
+    pub subtitle_second: String,
     pub subtitle_auto_translate: bool,
     pub subtitle_size: u32,
     pub subtitle_bottom_offset: u32,
@@ -744,6 +746,7 @@ impl Default for Settings {
             audio_language: String::new(),
             subtitles: false,
             subtitle_language: "en".into(),
+            subtitle_second: String::new(),
             subtitle_auto_translate: false,
             subtitle_size: 44,
             subtitle_style: "outline".into(),

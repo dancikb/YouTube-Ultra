@@ -626,6 +626,8 @@ pub struct AppRig {
     subtitles_were: bool,
     /// The subtitle language as last seen (a change reloads the captions).
     subtitle_language_was: String,
+    /// The video and language second subtitles were last loaded for.
+    second_subtitles: (String, String),
     /// "Subtitles per channel": the video whose channel's subtitles were applied, the state seen
     /// since (a change is the user's, remembered for the channel), and the global state to put
     /// back for channels without one.
@@ -871,6 +873,7 @@ impl AppRig {
             video_ms: 0,
             subtitles_were: false,
             subtitle_language_was: String::new(),
+            second_subtitles: Default::default(),
             subs_applied_for: String::new(),
             channel_speed_for: String::new(),
             subs_seen: (false, String::new()),
@@ -2018,6 +2021,17 @@ impl AppRig {
             let (v, session, status) = (self.player_view.video_id.clone(), self.session.clone(), self.player.status.clone());
             let (lang, tr) = (self.store.settings.subtitle_language.clone(), self.store.settings.subtitle_auto_translate);
             plx_base::task::spawn("captions", move || crate::player::load_captions(&v, &session, &status, &lang, tr));
+        }
+        // The second subtitles, once per start of the video.
+        if !can_load {
+            self.second_subtitles = Default::default();
+        } else if subs && !self.store.settings.subtitle_second.is_empty() {
+            let want = (self.player_view.video_id.clone(), self.store.settings.subtitle_second.clone());
+            if self.second_subtitles != want {
+                self.second_subtitles = want.clone();
+                let (session, status, tr) = (self.session.clone(), self.player.status.clone(), self.store.settings.subtitle_auto_translate);
+                plx_base::task::spawn("captions 2", move || crate::player::load_second_captions(&want.0, &session, &status, &want.1, tr));
+            }
         }
         // Switched on (or another language) while a video is still starting: keep the change
         // pending until the video is known, so its captions load then.

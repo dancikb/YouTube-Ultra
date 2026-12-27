@@ -578,6 +578,11 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                 |s| language_name(&s.subtitle_language),
                 |s, d| cycle_lang(&language_codes(), &mut s.subtitle_language, d),
             ),
+            Opt("Second language", |s| if s.subtitle_second.is_empty() { "Off".into() } else { language_name(&s.subtitle_second) }, |s, d| {
+                let mut l = vec![""];
+                l.extend(language_codes());
+                cycle_lang(&l, &mut s.subtitle_second, d);
+            }),
             Opt("Hold OK on the player's Subtitles button for the languages", |s| on_off(s.subtitle_hold), |s, _| s.subtitle_hold = !s.subtitle_hold),
             Opt("Subtitles per channel", |s| on_off(s.subtitles_per_channel), |s, _| s.subtitles_per_channel = !s.subtitles_per_channel),
             Opt("Auto-translate when missing", |s| on_off(s.subtitle_auto_translate), |s, _| s.subtitle_auto_translate = !s.subtitle_auto_translate),
@@ -1821,6 +1826,7 @@ fn hint(it: &Item) -> Option<&'static str> {
             "When a Watch later video ends" => "Once watched to the end, a video can leave the Watch later list of your YouTube account.",
             "Daily watch limit" => "Videos stop after this long each day, on this TV. Set a settings PIN so that only you can add time.",
             "Approved channels only" => "In child mode, only approved channels can be watched. To add one, switch child mode off and hold OK on the channel or one of its videos.",
+            "Second language" => "Shows subtitles in another language too, smaller, above the first. Only when the video has them.",
             "Blocked words" => "Hides videos with a word or phrase in their title from Home, Subscriptions, search and suggestions.",
             "Hide AI channels (AiSList)" => "Leaves out channels on the community list of AI-made videos.",
             "Hide tab labels" => "Only the icons in the tab bar; the selected tab keeps its name.",

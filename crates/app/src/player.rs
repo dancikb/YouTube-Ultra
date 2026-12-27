@@ -132,6 +132,9 @@ pub struct Extras {
     pub votes: Option<yt_core::ext::ryd::Votes>,
     pub cues: Vec<yt_core::captions::Cue>,
     pub caption_label: Option<String>,
+    /// The second subtitles, and the language they were asked in.
+    pub second_cues: Vec<yt_core::captions::Cue>,
+    pub second_language: String,
     pub levels: Vec<yt_core::storyboard::Level>,
     /// The video is in one of the account's YouTube playlists (signed in; None until known).
     pub in_playlist: Option<bool>,
@@ -1339,6 +1342,10 @@ pub(crate) fn load_extras(video_id: &str, session: &Mutex<Option<yt_core::sessio
                 ex.cues = s.extras.cues.clone();
                 ex.caption_label = s.extras.caption_label.clone();
             }
+            if ex.second_language.is_empty() {
+                ex.second_cues = s.extras.second_cues.clone();
+                ex.second_language = s.extras.second_language.clone();
+            }
             // What the video's info already had stays until its new answer is here (the same
             // video started again: another quality, the decoder taken back).
             let old = &s.extras;
@@ -1470,6 +1477,33 @@ pub(crate) fn load_captions(video_id: &str, session: &Mutex<Option<yt_core::sess
             Err(e) => crate::log(&format!("captions: {} {tr:?}: {e:#}", track.name)),
         }
     }
+}
+
+/// Worker: the subtitles in the second language, when the video has them (or, if allowed, a
+/// translation).
+pub(crate) fn load_second_captions(video_id: &str, session: &Mutex<Option<yt_core::session::Session>>, status: &Arc<Mutex<Status>>, lang: &str, translate: bool) {
+    #[cfg(feature = "sim")]
+    if crate::sim::demo::on() {
+        return;
+    }
+    let tracks = status.lock().unwrap().captions.clone();
+    let cues = match pick_track(&tracks, lang, translate) {
+        Some((track, tr)) => crate::host::with_session(session, |s| s.captions(&track, tr.as_deref())).unwrap_or_else(|e| {
+            crate::log(&format!("second captions: {} {tr:?}: {e:#}", track.name));
+            Vec::new()
+        }),
+        None => Vec::new(),
+    };
+    crate::log(&format!("second captions: {lang} ({} cues)", cues.len()));
+    let mut s = status.lock().unwrap();
+    if s.video_id == video_id {
+        let mut ex = (*s.extras).clone();
+        ex.second_cues = cues;
+        ex.second_language = lang.to_string();
+        s.extras = Arc::new(ex);
+    }
+    drop(s);
+    plx_machine::present::wake_from_worker();
 }
 
 /// The languages a video has subtitles in, for the player's subtitle list: (the value the

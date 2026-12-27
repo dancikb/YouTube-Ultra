@@ -254,6 +254,8 @@ pub fn play(s: &mut Status, video_id: &str, start_ms: u64) {
         segments: vec![seg(Category::Sponsor, 62, 118), seg(Category::SelfPromo, 520, 548), seg(Category::Outro, 930, 965)],
         votes: Some(yt_core::ext::ryd::Votes { likes: 21_480, dislikes: 312, rating: 4.9, view_count: 386_204, deleted: false }),
         cues: (0..160).map(|i| yt_core::captions::Cue { start_ms: i * 6000, end_ms: i * 6000 + 4500, text: "The dough should feel\nlike your earlobe".into() }).collect(),
+        second_cues: (0..160).map(|i| yt_core::captions::Cue { start_ms: i * 6000, end_ms: i * 6000 + 5500, text: "La masa debe sentirse como el l\u{f3}bulo de la oreja".into() }).collect(),
+        second_language: "es".into(),
         ..Default::default()
     });
     s.phase = Phase::Playing;
