@@ -662,7 +662,9 @@ pub struct Settings {
     /// A soft glow in the colours of the picture in the bars around a video that does not fill
     /// the screen (YouTube's ambient mode).
     pub ambient_mode: bool,
-    /// Play a muted preview inside the focused video card's thumbnail (`preview.rs`).
+    /// Play a muted preview inside the focused video card's thumbnail (`preview.rs`). On by
+    /// default; saved under a new name, as the previews did not work up to 1.1.0.
+    #[serde(rename = "focus_previews")]
     pub video_previews: bool,
     /// Publish videos as cards in the TV's home "Recommended" row (`recommended.rs`), which LG
     /// Home and the third-party homes (Glasshouse) read from the application manager.
@@ -836,7 +838,7 @@ impl Default for Settings {
             notifications_offered: true,
             same_volume: true,
             ambient_mode: true,
-            video_previews: false,
+            video_previews: true,
             home_recommendations: false,
             home_row_source: "subscriptions".into(),
             mini_player: false,

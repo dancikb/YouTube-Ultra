@@ -126,8 +126,8 @@ them in the new one (Settings > Account & about, on a USB drive), sign in, and r
 - Notifications: the newest videos of the channels whose bell is set to All videos.
 - Titles under thumbnails, configurable card size, OLED black background, accent colours,
   optional clock on the video lists.
-- Optional video previews: a muted preview plays in the card the focus rests on (Settings >
-  Home & feed, off by default).
+- Video previews: a muted preview plays in the card the focus rests on (Settings > Home & feed
+  switches it off; not on webOS 4).
 - Content filters: hide Shorts, watched videos, upcoming streams, mixes, per section; block
   channels.
 - Multiple accounts and brand accounts, settings PIN, child mode.

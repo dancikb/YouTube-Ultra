@@ -392,8 +392,9 @@ fn wrap2(m: &dyn plx_machine::machine::Measure, s: &str, w: f32, size: i32, bold
 }
 
 /// Corners of a card, and the white ring the focused one wears.
-const CARD_RAD: f32 = 22.0;
-const FOCUS_RIM: plx_ui::card_row::Rim = plx_ui::card_row::Rim { width: 4.0, ink: WHITE };
+pub const CARD_RAD: f32 = 22.0;
+pub const FOCUS_RIM_W: f32 = 4.0;
+const FOCUS_RIM: plx_ui::card_row::Rim = plx_ui::card_row::Rim { width: FOCUS_RIM_W, ink: WHITE };
 
 /// A 16:9 card style that fits `cols` cards (with `gap`) into `width`.
 pub fn card_style(cols: usize, width: f32, gap: f32) -> plx_ui::card_row::RowStyle {

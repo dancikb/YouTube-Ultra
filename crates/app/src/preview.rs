@@ -1,19 +1,23 @@
-//! Video previews on focus (Settings > Interface, off by default): when the focus rests on a
-//! video card of the browse page for a moment, the video plays muted inside the card's thumbnail.
+//! Video previews on focus (Settings > Home & feed): when the focus rests on a video
+//! card for a moment, the video plays muted inside the card's thumbnail.
 //!
 //! It is engine A's path (`player.rs`) in miniature: a DASH manifest handed to the TV's media
 //! service, rendered into an SDL exported window placed over the thumbnail. The UI plane is drawn
 //! over the video plane, so the thumbnail's rectangle is cleared to alpha 0 after the page is
 //! drawn ([`punch`]): the compositor shows the video there, as it does under the player's overlays.
 //!
-//! Only one pipeline ever runs: a preview plays only on the browse page with nothing over it and
+//! Only one pipeline ever runs: a preview plays only on a page of cards with nothing over it and
 //! the player closed, and the player stops it ([`stop`]) before its own pipeline starts. The
 //! manifest is video only (no audio set), so the preview is silent without touching the TV's
 //! volume and takes no audio decoder; it is capped at 360p and cached per video, so a card focused
 //! again plays without asking YouTube a second time.
 //!
+//! The streams are the TV client's, as the player's are on this path: YouTube refuses the faster
+//! clients' addresses past about the first half minute, and a preview starts a tenth into the
+//! video. Those only serve a video the TV client does not give, from its start.
+//!
 //! webOS 4 has no exported window (its plane is ACB, bound only by engine B): there the setting
-//! has no effect. The Windows simulator has no media pipeline: the gate runs, nothing plays.
+//! has no effect. The simulator has no media pipeline: the gate runs and the hole opens, on black.
 //!
 //! Threading: everything here runs on the main thread except the stream resolution, the media
 //! service calls of a starting preview and the media events, which only touch [`Play`].
@@ -23,7 +27,7 @@ use plx_ui::Rect;
 use std::cell::RefCell;
 
 /// How long the focus rests on a card before its preview starts.
-pub const DWELL_MS: u32 = 1500;
+pub const DWELL_MS: u32 = 1000;
 /// A preview stops after this long on screen (the thumbnail comes back): it is a glimpse, not a
 /// player left running on a page nobody is watching.
 pub const MAX_SHOW_MS: u32 = 60_000;
@@ -31,7 +35,7 @@ pub const MAX_SHOW_MS: u32 = 60_000;
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
 pub const HEIGHT: u64 = 360;
 /// The pages whose cards preview (by screen name).
-const SCREENS: &[&str] = &["browse"];
+const SCREENS: &[&str] = &["browse", "feed"];
 /// Below the page title band (`browse.rs` draws it over scrolled rows): a card reaching under it
 /// would show the video over the title.
 const CONTENT_TOP: f32 = 118.0;
@@ -145,11 +149,20 @@ pub fn video_only(mpd: &str) -> Option<String> {
     out.contains("contentType=\"video\"").then_some(out)
 }
 
+/// A preview's manifest.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
+pub struct Manifest {
+    pub mpd: String,
+    /// Its addresses serve the whole video; else only about the first half minute.
+    pub whole: bool,
+}
+
 /// Manifests by video, so a card focused again (or the next time past it) asks YouTube nothing.
 /// A video that cannot preview is remembered too, for a shorter while.
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
 pub struct Cache {
-    entries: Vec<(String, u64, Option<String>)>,
+    entries: Vec<(String, u64, Option<Manifest>)>,
 }
 
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
@@ -164,12 +177,12 @@ impl Cache {
     }
 
     /// `Some(Some(mpd))`: cached; `Some(None)`: known not to preview; `None`: not known.
-    pub fn get(&mut self, video_id: &str, now_secs: u64) -> Option<Option<String>> {
+    pub fn get(&mut self, video_id: &str, now_secs: u64) -> Option<Option<Manifest>> {
         self.entries.retain(|(_, at, m)| now_secs.saturating_sub(*at) < if m.is_some() { Self::TTL_SECS } else { Self::MISS_SECS });
         self.entries.iter().find(|e| e.0 == video_id).map(|e| e.2.clone())
     }
 
-    pub fn put(&mut self, video_id: &str, now_secs: u64, mpd: Option<String>) {
+    pub fn put(&mut self, video_id: &str, now_secs: u64, mpd: Option<Manifest>) {
         self.entries.retain(|e| e.0 != video_id);
         if self.entries.len() >= Self::CAP {
             self.entries.remove(0);
@@ -285,10 +298,29 @@ pub fn punch() {
     if !drawn.is_some_and(|d| d.same_place(&t)) {
         return;
     }
-    let [x, y, w, h] = t.rect;
-    plx_gfx::gfx::clip_set(x, y, w, h);
-    plx_gfx::gfx::frame_clear_through();
+    for [x, y, w, h] in hole(t.rect, crate::ui::FOCUS_RIM_W, crate::ui::CARD_RAD) {
+        plx_gfx::gfx::clip_set(x, y, w, h);
+        plx_gfx::gfx::frame_clear_through();
+    }
     plx_gfx::gfx::clip_clear();
+}
+
+/// The hole for a preview in the thumbnail `r`: inside its focus rim, with the thumbnail's round
+/// corners. In bands, as only rectangles can be cleared.
+fn hole(r: [f32; 4], rim: f32, radius: f32) -> Vec<[f32; 4]> {
+    const BAND: f32 = 2.0;
+    let [x, y, w, h] = [r[0] + rim, r[1] + rim, r[2] - 2.0 * rim, r[3] - 2.0 * rim];
+    let rad = (radius - rim).max(0.0);
+    let n = (rad / BAND).ceil() as usize;
+    let mut v = vec![[x, y + n as f32 * BAND, w, h - 2.0 * n as f32 * BAND]];
+    for i in 0..n {
+        let d = rad - (i as f32 + 0.5) * BAND;
+        let inset = rad - (rad * rad - d * d).max(0.0).sqrt();
+        for top in [y + i as f32 * BAND, y + h - (i + 1) as f32 * BAND] {
+            v.push([x + inset, top, w - 2.0 * inset, BAND]);
+        }
+    }
+    v
 }
 
 /// Main thread: stops a preview at once (the player is about to start its own pipeline).
@@ -301,17 +333,25 @@ pub fn stop() {
     });
 }
 
-/// The simulator: no media pipeline, nothing plays.
+/// The simulator: no media pipeline. A preview only opens its hole in the page (black there), so
+/// where and when one would play can be seen.
 #[cfg(feature = "sim")]
 mod engine {
     #[derive(Default)]
-    pub struct Engine;
+    pub struct Engine {
+        on: bool,
+    }
 
     impl Engine {
-        pub fn start(&mut self, _video_id: &str, _plane: [i32; 4], _start_ms: u64) {}
-        pub fn stop(&mut self) {}
+        pub fn start(&mut self, video_id: &str, plane: [i32; 4], start_ms: u64) {
+            crate::log(&format!("preview: {video_id} would play at {plane:?} from {start_ms} ms"));
+            self.on = true;
+        }
+        pub fn stop(&mut self) {
+            self.on = false;
+        }
         pub fn showing(&self) -> bool {
-            false
+            self.on
         }
         pub fn finished(&self) -> bool {
             false
@@ -321,7 +361,7 @@ mod engine {
 
 #[cfg(not(feature = "sim"))]
 mod engine {
-    use super::Cache;
+    use super::{Cache, Manifest};
     use crate::ls2::Luna;
     use std::ffi::{c_char, c_int, CStr, CString};
     use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -465,7 +505,7 @@ mod engine {
     }
 
     /// The manifest for `video_id`, from the cache or resolved now.
-    fn manifest(video_id: &str) -> anyhow::Result<String> {
+    fn manifest(video_id: &str, live: &dyn Fn() -> bool) -> anyhow::Result<Manifest> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let account = yt_core::accounts::current().ok().flatten().map(|a| a.id);
         // Another account: neither its session nor what it resolved serves this one.
@@ -482,13 +522,25 @@ mod engine {
         }
         let resolved = {
             let mut g = SESSION.lock().unwrap();
+            // The focus moved on while an earlier card's was being resolved.
+            if !live() {
+                anyhow::bail!("no longer wanted");
+            }
             if other_account(&g) {
                 *g = None;
             }
             if g.is_none() {
                 *g = Some((account, yt_core::session::Session::new()?));
             }
-            match g.as_mut().unwrap().1.resolve(video_id) {
+            let session = &mut g.as_mut().unwrap().1;
+            let found = session.resolve_tv(video_id).or_else(|e| {
+                if !live() {
+                    return Err(e);
+                }
+                crate::log(&format!("preview: {video_id}: TV client: {e:#}"));
+                session.resolve(video_id)
+            });
+            match found {
                 Ok(r) => r,
                 Err(e) => {
                     // A refused stream may be the session's: the next preview starts a fresh one.
@@ -499,6 +551,7 @@ mod engine {
         };
         let prefs = yt_core::streams::Prefs { min_height: super::HEIGHT, max_height: super::HEIGHT, codec: "avc1", audio_track: None, audio_language: None, audio_only: false };
         let mpd = (!resolved.is_live && !resolved.is_upcoming).then(|| resolved.mpd(prefs)).flatten().and_then(|m| super::video_only(&m));
+        let mpd = mpd.map(|mpd| Manifest { mpd, whole: yt_core::streams::from_tv_client(&resolved) });
         CACHE.lock().unwrap().put(video_id, now, mpd.clone());
         mpd.ok_or_else(|| anyhow::anyhow!("this video has no preview"))
     }
@@ -517,7 +570,8 @@ mod engine {
         play: &Arc<Mutex<Play>>,
     ) -> anyhow::Result<()> {
         let live = || gen.load(SeqCst) == my;
-        let mpd = manifest(video_id)?;
+        let Manifest { mpd, whole } = manifest(video_id, &live)?;
+        let start_ms = if whole { start_ms } else { 0 };
         if !live() {
             return Ok(());
         }
@@ -666,11 +720,21 @@ mod tests {
     }
 
     #[test]
+    fn the_hole_stays_inside_the_rim_and_the_corners() {
+        let v = hole([100.0, 200.0, 400.0, 225.0], 4.0, 22.0);
+        assert!(v.iter().all(|b| b[0] >= 104.0 && b[1] >= 204.0 && b[0] + b[2] <= 496.0 && b[1] + b[3] <= 421.0 && b[2] > 0.0 && b[3] > 0.0));
+        // The bands cover the height once, and the corners are cut.
+        assert_eq!(v.iter().map(|b| b[3]).sum::<f32>(), 217.0);
+        assert!(v[1][0] > 110.0 && v[0][0] == 104.0);
+    }
+
+    #[test]
     fn cache_keeps_manifests_and_misses_for_a_while() {
         let mut c = Cache::new();
-        c.put("a", 100, Some("mpd".into()));
+        let mpd = Manifest { mpd: "mpd".into(), whole: true };
+        c.put("a", 100, Some(mpd.clone()));
         c.put("b", 100, None);
-        assert_eq!(c.get("a", 200), Some(Some("mpd".into())));
+        assert_eq!(c.get("a", 200), Some(Some(mpd)));
         assert_eq!(c.get("b", 200), Some(None));
         assert_eq!(c.get("b", 100 + Cache::MISS_SECS), None, "a miss is tried again later");
         assert_eq!(c.get("a", 100 + Cache::TTL_SECS), None, "stream addresses expire");
@@ -706,5 +770,31 @@ mod tests {
         let mut members = card(ItemKind::Video, "1:00");
         members.item.members_only = true;
         assert_eq!(eligible(&members), None);
+    }
+
+    /// Real YouTube: `LIVE_ID=<video> cargo test -p ytnative-app --features sim live_manifest -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn live_manifest() {
+        let ids = std::env::var("LIVE_ID").unwrap();
+        let mut session = yt_core::session::Session::new().unwrap();
+        for id in ids.split(',') {
+            let r = session.resolve_tv(id).unwrap();
+            let prefs = yt_core::streams::Prefs { min_height: HEIGHT, max_height: HEIGHT, codec: "avc1", audio_track: None, audio_language: None, audio_only: false };
+            let mpd = r.mpd(prefs);
+            let v = mpd.as_deref().and_then(video_only);
+            println!("{id}");
+            let v = v.expect("a manifest");
+            // What the TV would ask for, along the video: the header, then a part at the start and further in.
+            let f = r.adaptive.iter().find(|f| f["itag"] == 134 && f["url"].is_string()).unwrap();
+            let len: u64 = f["contentLength"].as_str().and_then(|l| l.parse().ok()).unwrap_or(0);
+            let http = yt_core::net::builder().build().unwrap();
+            for (what, at) in [("start", 0), ("2%", len / 50), ("5%", len / 20), ("10%", len / 10), ("50%", len / 2)] {
+                let got = http.get(f["url"].as_str().unwrap()).header("Range", format!("bytes={at}-{}", at + 199_999)).send().map(|a| a.status());
+                println!("  {what} (of {len}): {got:?}");
+                assert_eq!(got.unwrap().as_u16(), 206);
+            }
+            println!("  from the TV client: {}, manifest {} bytes", yt_core::streams::from_tv_client(&r), v.len());
+        }
     }
 }

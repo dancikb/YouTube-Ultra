@@ -1106,7 +1106,7 @@ fn main() {
                 rig.mini.focus(now);
                 ui::animating();
             }
-            // Video previews (Settings > Interface): after this pass's navigation, before the draw.
+            // Video previews (Settings > Home & feed): after this pass's navigation, before the draw.
             preview::frame(
                 &preview::Scene {
                     enabled: rig.store.settings.video_previews,
