@@ -192,6 +192,8 @@ pub const CHANNEL_SORT_PREFIX: &str = "ytnative-sort:";
 pub const LIVE_PIN_SUFFIX: &str = "/live";
 /// The channel's own page (its mixed shelves) in `FeedKey::Browse::params`.
 pub const CHANNEL_HOME: &str = "ytnative-channel-home";
+/// Words searched for on a channel, in `FeedKey::Browse::params` ("ytnative-find:words").
+const CHANNEL_FIND_PREFIX: &str = "ytnative-find:";
 
 impl FeedKey {
     /// The "Play next" queue's page ([`QUEUE_ID`]).
@@ -216,6 +218,12 @@ impl FeedKey {
             FeedKey::Search { .. } | FeedKey::Related(_) => true,
             FeedKey::Browse { .. } | FeedKey::Group(_) | FeedKey::Local(_) => false,
         }
+    }
+
+    /// Videos with a blocked word in their title are left out here: where YouTube picks, and in
+    /// the lists of what is new.
+    pub fn hides_words(&self) -> bool {
+        self.recommends() && *self != FeedKey::Section(Section::Downloads) || matches!(self, FeedKey::Section(Section::Subscriptions | Section::Notifications) | FeedKey::Group(_))
     }
 
     pub fn is_queue(&self) -> bool {
@@ -266,6 +274,19 @@ impl FeedKey {
 
     pub fn is_channel_home(&self) -> bool {
         matches!(self, FeedKey::Browse { params: Some(p), .. } if p == CHANNEL_HOME)
+    }
+
+    /// A channel's videos that match some words.
+    pub fn channel_find(id: &str, query: &str) -> FeedKey {
+        FeedKey::Browse { id: id.to_string(), params: Some(format!("{CHANNEL_FIND_PREFIX}{query}")) }
+    }
+
+    /// The words a channel's page was searched for.
+    pub fn channel_query(&self) -> Option<&str> {
+        match self {
+            FeedKey::Browse { id, params: Some(p) } if id.starts_with("UC") => p.strip_prefix(CHANNEL_FIND_PREFIX),
+            _ => None,
+        }
     }
 
     /// The channel a page shows, when it is a channel's page.
@@ -624,7 +645,7 @@ impl Store {
             let start = fresh.len();
             for it in items {
                 let it = &decorate(it, &self.resume, &self.watched, &mut self.youtube_progress);
-                if !seen.insert(it.id.clone()) || !filter.keep(it) || (!(with_continue && g == 0) && filter.is_ai(it)) {
+                if !seen.insert(it.id.clone()) || !filter.keep(it) || (!(with_continue && g == 0) && filter.unwanted(it)) {
                     continue;
                 }
                 let elem = match reuse.get(&it.id) {
@@ -704,7 +725,7 @@ impl Store {
         let mut fresh = Vec::new();
         for it in items {
             let it = decorate(&it, &self.resume, &self.watched, &mut self.youtube_progress);
-            if seen.contains(&it.id) || !filter.keep(&it) || filter.is_ai(&it) || fresh.iter().any(|c: &Card| c.item.id == it.id) {
+            if seen.contains(&it.id) || !filter.keep(&it) || filter.unwanted(&it) || fresh.iter().any(|c: &Card| c.item.id == it.id) {
                 continue;
             }
             self.next_elem += 1;
@@ -740,17 +761,18 @@ impl Store {
         f.cards[f.shelves[0].range.clone()].iter().any(|c| c.elem == elem)
     }
 
-    /// Takes the listed AI channels' cards out of a feed already shown (the list came, or the
-    /// channels of its cards were looked up). Returns whether any went.
-    pub fn drop_ai_cards(&mut self, k: &FeedKey) -> bool {
+    /// Takes the unwanted cards out of a feed already shown: listed AI channels' (the list came,
+    /// or the channels of its cards were looked up) and those with a word blocked just now.
+    /// Returns whether any went.
+    pub fn drop_unwanted(&mut self, k: &FeedKey) -> bool {
         let filter = Filter::from(&self.settings, k);
         let Some(f) = self.feeds.get(k) else { return false };
         let own = if f.continue_row { f.shelves[0].range.end } else { 0 };
-        let gone: Vec<usize> = (own..f.cards.len()).filter(|i| filter.is_ai(&f.cards[*i].item)).collect();
+        let gone: Vec<usize> = (own..f.cards.len()).filter(|i| filter.unwanted(&f.cards[*i].item)).collect();
         if gone.is_empty() {
             return false;
         }
-        crate::log(&format!("aislist: {} videos taken out", gone.len()));
+        crate::log(&format!("filters: {} videos taken out", gone.len()));
         let f = self.feeds.get_mut(k).unwrap();
         for i in gone.into_iter().rev() {
             f.remove_card(i);
@@ -1098,6 +1120,8 @@ struct Filter<'a> {
     hide_ai: bool,
     /// A playlist on this TV shows every video the viewer put in it.
     everything: bool,
+    /// The blocked words, where they count ([`FeedKey::hides_words`]).
+    words: crate::words::Words,
 }
 
 impl<'a> Filter<'a> {
@@ -1128,13 +1152,14 @@ impl<'a> Filter<'a> {
             hide_streams: subs && s.hide_streams_subscriptions,
             hide_ai: s.hide_ai_channels && k.recommends(),
             everything: matches!(k, FeedKey::Local(_) | FeedKey::Section(Section::Downloads)),
+            words: if k.hides_words() { crate::words::Words::new(&s.blocked_words) } else { Default::default() },
         }
     }
 
-    /// The card is a listed AI channel's. (Apart from [`Filter::keep`]: Home's "Continue watching"
-    /// keeps what the viewer started.)
-    fn is_ai(&self, it: &Item) -> bool {
-        self.hide_ai && crate::ai_channels::hide(it)
+    /// The card is a listed AI channel's, or its title has a blocked word. (Apart from
+    /// [`Filter::keep`]: Home's "Continue watching" keeps what the viewer started.)
+    fn unwanted(&self, it: &Item) -> bool {
+        self.words.hide(it) || (self.hide_ai && crate::ai_channels::hide(it))
     }
 
     fn keep(&self, it: &Item) -> bool {
@@ -1300,6 +1325,10 @@ mod tests {
         assert!(home.is_channel_home());
         assert_eq!(home.channel_sort(), None);
         assert_eq!(home.channel_id(), Some("UCabc"));
+        // Its videos that match some words.
+        let find = FeedKey::channel_find("UCabc", "speed: of light");
+        assert_eq!((find.channel_query(), find.channel_id(), find.channel_sort()), (Some("speed: of light"), Some("UCabc"), None));
+        assert!(!find.hides_words() && home.channel_query().is_none());
         // The channel's long-videos / Shorts lists stay playlists.
         for id in ["UULFLA_DiR1FfKNvjuUpBHmylQ", "UUSHLA_DiR1FfKNvjuUpBHmylQ"] {
             assert_eq!(FeedKey::browse(id, None), FeedKey::Browse { id: id.to_string(), params: None });
@@ -1452,23 +1481,47 @@ mod tests {
         for k in [FeedKey::Section(Section::Subscriptions), FeedKey::Section(Section::History), FeedKey::browse("VLPL1", None), FeedKey::browse(ai, None)] {
             st.apply(&k, page(), false);
             assert_eq!(st.cards(&k).len(), 5, "{k:?}");
-            assert!(!st.drop_ai_cards(&k));
+            assert!(!st.drop_unwanted(&k));
         }
         // The list came (or a channel was looked up) after the page: its cards go, a row left
         // empty with them, and the rows still hold their own cards.
         st.settings.hide_ai_channels = false;
         st.apply(&home, page(), false);
         assert_eq!(st.cards(&home).len(), 5);
-        assert!(!st.drop_ai_cards(&home));
+        assert!(!st.drop_unwanted(&home));
         st.settings.hide_ai_channels = true;
-        assert!(st.drop_ai_cards(&home));
+        assert!(st.drop_unwanted(&home));
         let rows: Vec<_> = st.feed(&home).unwrap().shelves.iter().map(|r| (r.title.clone(), r.range.clone())).collect();
         assert_eq!(rows, [("One".to_string(), 0..2), ("Three".to_string(), 2..3)]);
-        assert!(!st.drop_ai_cards(&home));
+        assert!(!st.drop_unwanted(&home));
         // More of a row.
         st.feeds.get_mut(&home).unwrap().shelves[0].continuation = Some("t".into());
         assert_eq!(st.apply_shelf(&home, 0, "t", vec![by("slop3", ai), by("d", "UChuman")], None), 2..3);
         assert_eq!(shown(&st, &home), ["a", "b", "d", "c"]);
+    }
+
+    #[test]
+    fn blocked_words_leave_out_what_is_new_or_picked() {
+        let titled = |id: &str, t: &str| Item { title: t.into(), ..video(id, None) };
+        let page = || Page {
+            shelves: vec![Shelf { items: vec![titled("a", "Match SPOILER inside"), titled("b", "A calm video")], ..Default::default() }],
+            ..Default::default()
+        };
+        let mut st = Store::new(Settings { blocked_words: vec!["spoiler".into()], ..Default::default() });
+        for k in [FeedKey::Section(Section::Home), FeedKey::Section(Section::Subscriptions), FeedKey::Group("g".into()), FeedKey::Search { query: "q".into(), params: None }] {
+            st.apply(&k, page(), false);
+            assert_eq!(st.cards(&k).len(), 1, "{k:?}");
+        }
+        for k in [FeedKey::Section(Section::History), FeedKey::browse("VLPL1", None), FeedKey::browse("UC1", None), FeedKey::Local("tv-1".into())] {
+            st.apply(&k, page(), false);
+            assert_eq!(st.cards(&k).len(), 2, "{k:?}");
+            assert!(!st.drop_unwanted(&k));
+        }
+        // A word added while a page is up takes its cards out at once.
+        let home = FeedKey::Section(Section::Home);
+        st.settings.blocked_words.push("Calm".into());
+        assert!(st.drop_unwanted(&home));
+        assert!(st.cards(&home).is_empty());
     }
 
     #[test]
@@ -1480,7 +1533,7 @@ mod tests {
         let home = FeedKey::Section(Section::Home);
         st.apply(&home, home_page(), false);
         assert_eq!(ids(&st, 0), ["mine"]);
-        assert!(!st.drop_ai_cards(&home));
+        assert!(!st.drop_unwanted(&home));
         st.refresh_continue_row();
         assert_eq!(ids(&st, 0), ["mine"]);
     }

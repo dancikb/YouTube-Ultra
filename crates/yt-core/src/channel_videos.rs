@@ -7,8 +7,8 @@
 //! list and hands back the parsed page; nothing here is used for playback.
 
 use crate::innertube::{Api, Client};
-use crate::model::Page;
-use anyhow::{anyhow, Result};
+use crate::model::{ItemKind, Page};
+use anyhow::Result;
 use serde_json::{json, Value};
 
 /// The "Videos" tab's `params` (protobuf: `{2:"videos", 110:{1:{7:{}}}}`).
@@ -16,6 +16,8 @@ const VIDEOS_TAB: &str = "EgZ2aWRlb3PyBgQKAjoA";
 /// The "Live" tab's `params` (protobuf: `{2:"streams", 110:{1:{15:{}}}}`): streams to come, live
 /// now and past, in this order (#86).
 const STREAMS_TAB: &str = "EgdzdHJlYW1z8gYECgJ6AA%3D%3D";
+/// The channel's own search, whose words go beside it as `query`.
+const SEARCH_TAB: &str = "EgZzZWFyY2jyBgQKAloA";
 
 /// The order of a channel's videos, as its Videos tab's chips offer it, or its live streams.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,18 @@ pub fn page(api: &Api<'_>, channel_id: &str, sort: Sort, continuation: Option<&s
     if out.title.is_none() {
         out.title = first.title;
     }
+    Ok(out)
+}
+
+/// The videos of a channel that match `query` (the search box of its web page), best match first.
+pub fn search(api: &Api<'_>, channel_id: &str, query: &str, continuation: Option<&str>) -> Result<Page> {
+    let body = match continuation {
+        Some(c) => json!({ "continuation": c }),
+        None => json!({ "browseId": channel_id, "params": SEARCH_TAB, "query": query }),
+    };
+    let mut out = crate::parse::page(&browse(api, body)?);
+    // Its playlists come among the videos; the page is for finding a video.
+    out.shelves.iter_mut().for_each(|s| s.items.retain(|i| !matches!(i.kind, ItemKind::Playlist | ItemKind::Mix | ItemKind::Channel)));
     Ok(out)
 }
 
@@ -188,6 +202,28 @@ mod tests {
         assert!(more.item_count() > 0, "a second page");
         let none = page(&api, "UCHnyfMqiRRG1u-2MsSQLbXA", Sort::Live, None).unwrap();
         assert_eq!((none.item_count(), none.title.as_deref()), (0, Some("Veritasium")));
+    }
+
+    /// Live: Veritasium's videos about light.
+    #[test]
+    #[ignore]
+    fn live_a_channel_is_searched() {
+        let http = crate::net::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap();
+        let cfg = crate::bootstrap::fetch(&http).unwrap();
+        let api = Api { http: &http, cfg: &cfg };
+        let ch = "UCHnyfMqiRRG1u-2MsSQLbXA";
+        let p = search(&api, ch, "speed of light", None).unwrap();
+        let items: Vec<_> = p.shelves.iter().flat_map(|s| &s.items).collect();
+        assert_eq!(p.title.as_deref(), Some("Veritasium"));
+        assert!(items.len() > 5, "{} videos", items.len());
+        assert!(items.iter().any(|i| i.title.to_lowercase().contains("light")));
+        for i in items.iter().take(3) {
+            println!("{} | {} | {:?} | {:?} | {:?}", i.id, i.title, i.lines, i.badge, i.channel);
+        }
+        let more = search(&api, ch, "speed of light", p.continuation.as_deref()).unwrap();
+        assert!(more.item_count() > 0, "a second page");
+        assert_ne!(more.shelves[0].items[0].id, items[0].id);
+        assert_eq!(search(&api, ch, "zzqxjkvw nothing", None).unwrap().item_count(), 0);
     }
 
     #[test]

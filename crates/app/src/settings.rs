@@ -562,6 +562,8 @@ pub struct Settings {
     /// Channels reported to AiSList from here: hidden like the listed ones until the list has them.
     pub ai_reported: Vec<ReportedChannel>,
     pub blocked_channels: Vec<String>,
+    /// Words and phrases: videos with one in their title are hidden (`words.rs`).
+    pub blocked_words: Vec<String>,
     /// "auto" (YouTube's account setting decides), "on" or "off" (no history pings, no resume
     /// positions saved).
     pub watch_history: String,
@@ -790,6 +792,7 @@ impl Default for Settings {
             hide_ai_channels: true,
             ai_reported: Vec::new(),
             blocked_channels: Vec::new(),
+            blocked_words: Vec::new(),
             watch_history: "auto".into(),
             search_history: true,
             tv_keyboard: true,

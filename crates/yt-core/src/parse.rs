@@ -64,6 +64,13 @@ fn collect(v: &Value, page: &mut Page, loose: &mut Shelf, depth: usize) {
                 page.shelves.push(shelf(s));
                 return;
             }
+            // The search box of a channel's web page, opened (`channel_videos::search`).
+            if let Some(t) = m.get("expandableTabRenderer") {
+                if t["selected"].as_bool() == Some(true) {
+                    collect(&t["content"], page, loose, depth + 1);
+                }
+                return;
+            }
             if let Some(t) = m.get("tabRenderer") {
                 page.tabs.push(tab(t));
                 // A selected tab carries the content being shown.
@@ -146,7 +153,42 @@ pub fn item(v: &Value) -> Option<Item> {
     if let Some(l) = v.get("lockupViewModel") {
         return lockup(l);
     }
+    if let Some(r) = v.get("videoRenderer") {
+        return web_video(r);
+    }
     None
+}
+
+/// A video as the web client still lists it in a channel's search.
+fn web_video(v: &Value) -> Option<Item> {
+    let id = v["videoId"].as_str()?.to_string();
+    let time = v["thumbnailOverlays"].as_array().into_iter().flatten().map(|o| &o["thumbnailOverlayTimeStatusRenderer"]).find(|t| !t.is_null());
+    let kind = match time.and_then(|t| t["style"].as_str()) {
+        Some("LIVE") => ItemKind::Live,
+        Some("UPCOMING") => ItemKind::Upcoming,
+        Some("SHORTS") => ItemKind::Short,
+        _ => ItemKind::Video,
+    };
+    let owner = &v["ownerText"]["runs"][0];
+    let channel = owner["text"].as_str().map(str::to_string);
+    let facts: Vec<String> = [&v["shortViewCountText"], &v["publishedTimeText"]].into_iter().filter_map(text).collect();
+    let mut lines: Vec<String> = channel.iter().cloned().collect();
+    if !facts.is_empty() {
+        lines.push(facts.join(" \u{2022} "));
+    }
+    Some(Item {
+        kind,
+        title: text(&v["title"]).unwrap_or_default(),
+        channel,
+        channel_id: owner["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().map(str::to_string),
+        lines,
+        thumbnail: v["thumbnail"]["thumbnails"].as_array().and_then(|s| pick_largest(s)),
+        badge: text(&v["lengthText"]).or_else(|| time.and_then(|t| text(&t["text"]))),
+        members_only: v["badges"].as_array().into_iter().flatten().any(|b| b["metadataBadgeRenderer"]["style"].as_str() == Some("BADGE_STYLE_TYPE_MEMBERS_ONLY")),
+        endpoint: Some(Endpoint::Watch { video_id: id.clone(), playlist_id: None, params: None }),
+        id,
+        ..Default::default()
+    })
 }
 
 fn tile(t: &Value) -> Option<Item> {
@@ -512,6 +554,30 @@ mod tests {
         assert_eq!(tile(go, serde_json::json!([])).as_deref(), Some("UCmenu"));
         assert_eq!(tile(serde_json::json!({}), line).as_deref(), Some("UCline"));
         assert_eq!(tile(serde_json::json!({}), serde_json::json!([])), None, "Home's cards name none");
+    }
+
+    #[test]
+    fn a_channels_search_lists_its_videos() {
+        // The web client's answer (2026-12), cut down: the open tab is the search box.
+        let resp = serde_json::json!({ "contents": { "twoColumnBrowseResultsRenderer": { "tabs": [
+            { "tabRenderer": { "title": "Home" } },
+            { "expandableTabRenderer": { "title": "Search", "selected": true, "content": { "sectionListRenderer": { "contents": [
+                { "itemSectionRenderer": { "contents": [{ "videoRenderer": {
+                    "videoId": "pTn6Ewhb27k", "title": { "runs": [{ "text": "A title" }] },
+                    "publishedTimeText": { "simpleText": "6 years ago" }, "shortViewCountText": { "simpleText": "24M views" },
+                    "lengthText": { "simpleText": "19:05" },
+                    "ownerText": { "runs": [{ "text": "Veritasium", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCabc" } } }] },
+                    "thumbnailOverlays": [{ "thumbnailOverlayTimeStatusRenderer": { "style": "DEFAULT", "text": { "simpleText": "19:05" } } }]
+                } }] } },
+                { "continuationItemRenderer": { "continuationEndpoint": { "continuationCommand": { "token": "NEXT" } } } }
+            ] } } } }
+        ] } } });
+        let p = super::page(&resp);
+        assert_eq!(p.continuation.as_deref(), Some("NEXT"));
+        let it = &p.shelves[0].items[0];
+        assert_eq!((it.kind, it.title.as_str(), it.badge.as_deref()), (ItemKind::Video, "A title", Some("19:05")));
+        assert_eq!((it.channel.as_deref(), it.channel_id.as_deref()), (Some("Veritasium"), Some("UCabc")));
+        assert_eq!(it.lines, ["Veritasium", "24M views \u{2022} 6 years ago"]);
     }
 
     #[test]

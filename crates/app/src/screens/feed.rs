@@ -68,11 +68,13 @@ const FILTER_BTN: u32 = 0x7900_0005;
 const EDIT_BTN: u32 = 0x7900_0006;
 /// Downloads a playlist's videos.
 const DL_BTN: u32 = 0x7900_0007;
+/// Searches the channel's videos.
+const FIND_BTN: u32 = 0x7900_0008;
 const BTN_H: f32 = 56.0;
 
 /// The buttons of the page's own line (Subscribe; Play all and Shuffle; a channel's view chips).
 fn is_button(elem: u32) -> bool {
-    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || elem == FILTER_BTN || elem == EDIT_BTN || elem == DL_BTN || (SORT_BASE..SORT_BASE + SORTS as u32).contains(&elem)
+    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || elem == FILTER_BTN || elem == EDIT_BTN || elem == DL_BTN || elem == FIND_BTN || (SORT_BASE..SORT_BASE + SORTS as u32).contains(&elem)
 }
 
 /// A channel sort's name in the interface language.
@@ -166,8 +168,15 @@ impl FeedScreen {
                 None => (SUB_BTN, None, "\u{2026}".into(), false, false, false),
             });
             let now = self.view();
-            v.push((HOME_BTN, None, tr("Home").into(), now.is_none(), false, false));
+            let find = self.key.channel_query();
+            v.push((HOME_BTN, None, tr("Home").into(), now.is_none() && find.is_none(), false, false));
             v.extend(yt_core::channel_videos::Sort::ALL.iter().enumerate().map(|(i, s)| (SORT_BASE + i as u32, None, sort_label(*s).to_string(), now == Some(*s), false, false)));
+            // The words searched for, once there are some.
+            let words = find.map(|q| {
+                let short: String = q.chars().take(18).collect();
+                format!("\u{201C}{}{}\u{201D}", short.trim_end(), if short.len() < q.len() { "\u{2026}" } else { "" })
+            });
+            v.push((FIND_BTN, Some(K::Search), words.unwrap_or_else(|| tr("Search").into()), find.is_some(), false, false));
             let pinned = self.pin_id().is_some_and(|id| store.settings.pinned.iter().any(|p| p.1 == id));
             v.push((PIN_BTN, Some(K::Pin), tr(if pinned { "Remove tab" } else { "Add as a tab" }).into(), pinned, false, false));
         } else if playlist_of(&self.key).is_some() && self.src(cx).cards.iter().any(|c| c.video_id().is_some()) {
@@ -437,6 +446,13 @@ impl Machine<YtHost> for FeedScreen {
             ScreenEvent::Activate(FILTER_BTN) => {
                 if let FeedKey::Search { query, .. } = &self.key {
                     fx.push(Fx::Nav(NavOp::Present(YtArg::SearchFilters(query.clone()))));
+                }
+                return Handled::Yes;
+            }
+            ScreenEvent::Activate(FIND_BTN) => {
+                if let Some(ch) = self.channel() {
+                    let before = self.key.channel_query().unwrap_or_default().to_string();
+                    fx.push(Fx::Nav(NavOp::Push(YtArg::NameEntry(crate::host::NamePurpose::ChannelSearch(ch.to_string(), before)))));
                 }
                 return Handled::Yes;
             }

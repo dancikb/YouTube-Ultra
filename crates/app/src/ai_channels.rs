@@ -138,7 +138,8 @@ pub fn pick_reported(w: &yt_core::watch::WatchInfo) -> bool {
     reported(pick) || w.suggestions.iter().flat_map(|s| s.items.iter()).any(|it| it.id == pick.id && reported(it))
 }
 
-fn in_playlist(it: &Item) -> bool {
+/// The card plays inside a playlist or a mix.
+pub fn in_playlist(it: &Item) -> bool {
     matches!(&it.endpoint, Some(yt_core::model::Endpoint::Watch { playlist_id: Some(p), .. }) if !p.is_empty())
 }
 

@@ -302,16 +302,18 @@ impl SearchScreen {
             NamePurpose::SettingsSearch(q) => q.clone(),
             NamePurpose::RenameSection(_, n) | NamePurpose::RenameGroup(_, n) => n.clone(),
             NamePurpose::Proxy(p) => p.clone(),
+            NamePurpose::BlockWord => String::new(),
+            NamePurpose::ChannelSearch(_, q) => q.clone(),
         };
         // A new name starts with a capital letter (the settings are searched in any case).
-        s.upper = s.query.is_empty() && !matches!(purpose, NamePurpose::SettingsSearch(_) | NamePurpose::Proxy(_));
+        s.upper = s.query.is_empty() && !matches!(purpose, NamePurpose::SettingsSearch(_) | NamePurpose::Proxy(_) | NamePurpose::BlockWord | NamePurpose::ChannelSearch(..));
         s.state = State(s.query.clone());
         s.naming = Some(purpose);
         s
     }
     /// The keyboard types a name (not words to look for).
     fn names(&self) -> bool {
-        self.naming.as_ref().is_some_and(|p| !matches!(p, NamePurpose::SettingsSearch(_)))
+        self.naming.as_ref().is_some_and(|p| !matches!(p, NamePurpose::SettingsSearch(_) | NamePurpose::ChannelSearch(..)))
     }
     /// The keyboard types an address (a proxy URL).
     fn address(&self) -> bool {
@@ -373,7 +375,7 @@ impl SearchScreen {
     }
     /// Save: the typed name goes to its purpose and the keyboard closes. A blank name does
     /// nothing but say so.
-    fn save_name(&self, fx: &mut Effects<'_, YtHost>) {
+    fn save_name(&self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         crate::textin::hide();
         let Some(purpose) = &self.naming else { return };
         if matches!(purpose, NamePurpose::SettingsSearch(_)) {
@@ -395,13 +397,31 @@ impl SearchScreen {
         }
         let title = self.query.trim().to_string();
         if title.is_empty() {
-            fx.push(Fx::App(YtFx::Toast("Type a name first".into())));
+            let none = if self.names() { "Type a name first" } else { "Type something to search for" };
+            fx.push(Fx::App(YtFx::Toast(none.into())));
             return;
         }
         let op = match purpose {
             NamePurpose::NewLocal(videos) => LocalOp::Create { title, videos: videos.clone() },
             NamePurpose::RenameLocal(id, _) => LocalOp::Rename { list_id: id.clone(), title },
             NamePurpose::SettingsSearch(_) | NamePurpose::Proxy(_) => return,
+            // The results take the keyboard's place: BACK from them is the channel again.
+            NamePurpose::ChannelSearch(ch, _) => {
+                fx.push(Fx::Nav(NavOp::Replace(YtArg::Feed(FeedKey::channel_find(ch, &title)))));
+                return;
+            }
+            NamePurpose::BlockWord => {
+                let list = &cx.views.store.settings.blocked_words;
+                if !crate::words::add(&mut list.clone(), &title) {
+                    fx.push(Fx::App(YtFx::Toast("That word is on the list already".into())));
+                    return;
+                }
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
+                    crate::words::add(&mut s.blocked_words, &title);
+                }))));
+                fx.push(Fx::Nav(NavOp::Pop));
+                return;
+            }
             NamePurpose::RenameSection(key, _) => {
                 let key = key.clone();
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
@@ -455,7 +475,7 @@ impl SearchScreen {
         self.cursor = if c >= n as i32 { None } else { Some(c.max(0) as usize) };
     }
 
-    fn press(&mut self, k: K, record: bool, fx: &mut Effects<'_, YtHost>) {
+    fn press(&mut self, cx: &Cx<'_, YtHost>, k: K, record: bool, fx: &mut Effects<'_, YtHost>) {
         match k {
             K::Ch(c) if self.upper && self.naming.is_some() => {
                 self.insert(&capital(c));
@@ -473,7 +493,7 @@ impl SearchScreen {
                 }
             }
             K::Go if self.naming.is_some() => {
-                self.save_name(fx);
+                self.save_name(cx, fx);
                 // A refused name stays on this screen: its toast needs a frame.
                 fx.invalidate(plx_machine::present::Provenance::Input);
                 return;
@@ -508,7 +528,7 @@ impl Machine<YtHost> for SearchScreen {
         match ev {
             ScreenEvent::Activate(e) if (KEY_BASE..SUG_BASE).contains(e) => {
                 if let Some((k, _)) = self.keys().get((e - KEY_BASE) as usize).copied() {
-                    self.press(k, cx.views.store.settings.search_history, fx);
+                    self.press(cx, k, cx.views.store.settings.search_history, fx);
                 }
                 Handled::Yes
             }
@@ -528,15 +548,15 @@ impl Machine<YtHost> for SearchScreen {
                 match edit {
                     TextEdit::Commit(t) if &**t == "\n" => {
                         crate::textin::hide();
-                        self.press(K::Go, record, fx);
+                        self.press(cx, K::Go, record, fx);
                     }
                     TextEdit::Commit(t) => {
                         for c in t.chars().filter(|c| !c.is_control()) {
-                            self.press(if c == ' ' { K::Space } else { K::Ch(c) }, record, fx);
+                            self.press(cx, if c == ' ' { K::Space } else { K::Ch(c) }, record, fx);
                         }
                     }
-                    TextEdit::Backspace => self.press(K::Back, record, fx),
-                    TextEdit::Clear => self.press(K::Clear, record, fx),
+                    TextEdit::Backspace => self.press(cx, K::Back, record, fx),
+                    TextEdit::Clear => self.press(cx, K::Clear, record, fx),
                     TextEdit::Left => self.move_cursor(-1),
                     TextEdit::Right => self.move_cursor(1),
                 }
@@ -696,6 +716,8 @@ impl Screen<YtHost> for SearchScreen {
             Some(NamePurpose::SettingsSearch(_)) => "Search settings",
             Some(NamePurpose::RenameSection(..)) => "New name of the section",
             Some(NamePurpose::RenameGroup(..)) => "New name of the group",
+            Some(NamePurpose::ChannelSearch(..)) => "Search this channel",
+            Some(NamePurpose::BlockWord) => "Hide videos with this word or phrase",
             Some(NamePurpose::Proxy(_)) => "Proxy for the app (empty for none)",
         };
         ui::text(p, heading, 64.0, 46.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);

@@ -119,6 +119,11 @@ impl Session {
         crate::channel_videos::page(&self.api(), channel_id, sort, continuation)
     }
 
+    /// The videos of a channel that match `query` (`crate::channel_videos::search`), anonymously too.
+    pub fn channel_search(&mut self, channel_id: &str, query: &str, continuation: Option<&str>) -> Result<Page> {
+        crate::channel_videos::search(&self.api(), channel_id, query, continuation)
+    }
+
     /// The Shorts section (SmartTube's): the Shorts of the subscribed channels (signed in) and of
     /// Home, as one shelf. The TV client has no Shorts page of its own (`FEshorts` is refused).
     pub fn shorts(&mut self) -> Result<Page> {

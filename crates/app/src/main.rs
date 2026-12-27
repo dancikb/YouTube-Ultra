@@ -58,6 +58,7 @@ mod tvhealth;
 mod ui;
 mod update;
 mod whats_new;
+mod words;
 #[cfg_attr(feature = "sim", allow(dead_code))] // engine A and B's parts are used by the TV build only
 mod video_details;
 #[cfg(not(feature = "sim"))]

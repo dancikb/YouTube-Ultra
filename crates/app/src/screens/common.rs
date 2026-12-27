@@ -166,6 +166,7 @@ pub fn empty_text(key: &FeedKey) -> (&'static str, &'static str) {
         FeedKey::Section(crate::store::Section::Home) => ("Nothing here yet", "Home fills with recommendations once you watch a few videos."),
         FeedKey::Section(crate::store::Section::Downloads) => ("No downloads yet", "Hold OK on a video and choose Download to watch it without a connection."),
         k if k.channel_sort() == Some(yt_core::channel_videos::Sort::Live) => ("No live streams on this channel", ""),
+        k if k.channel_query().is_some() => ("No videos found on this channel", "Try other words."),
         _ => ("Nothing here yet", ""),
     }
 }

@@ -148,6 +148,8 @@ pub struct ExtrasPrefs {
     pub dislikes: bool,
     /// Leave the channels on AiSList out of the suggestions and the autoplay pick.
     pub hide_ai: bool,
+    /// Leave videos with these words in their title out of them too.
+    pub words: crate::words::Words,
     /// Use the subtitle state remembered for the video's channel, if any.
     pub channel_subtitles: bool,
     /// Report the playback to YouTube's watch history.
@@ -1368,6 +1370,7 @@ pub(crate) fn load_extras(video_id: &str, session: &Mutex<Option<yt_core::sessio
                     crate::log(&format!("bell channels: {e:#}"));
                 }
             }
+            prefs.words.clean_watch(&mut w);
             if prefs.hide_ai && crate::ai_channels::clean_watch(&mut w) {
                 // The page shows meanwhile; the pick is needed only when the video ends.
                 ex.watch = Some(w.clone());

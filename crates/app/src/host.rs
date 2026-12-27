@@ -30,6 +30,8 @@ pub enum SettingsPage {
     About,
     /// The blocked channels (OK unblocks one).
     Blocked,
+    /// The blocked words (OK takes one off the list).
+    Words,
     /// SponsorBlock's seek-bar markers, per category.
     Markers,
     /// The card menu's items: shown or hidden, and their order.
@@ -227,6 +229,10 @@ pub enum NamePurpose {
     RenameGroup(String, String),
     /// The proxy for the app's own traffic (the current one, to change it); empty = none.
     Proxy(String),
+    /// A word or phrase to hide videos by.
+    BlockWord,
+    /// Words to look for on a channel: (channel id, the words searched before, to change them).
+    ChannelSearch(String, String),
 }
 
 /// Changes to the playlists on this TV (made at once on the main thread, saved in the
@@ -2284,7 +2290,7 @@ impl AppRig {
                     out.push((addr, YtMsg::Acted));
                 }
                 Work::AiChecked(key) => {
-                    if self.store.settings.hide_ai_channels && self.store.drop_ai_cards(&key) {
+                    if self.store.settings.hide_ai_channels && self.store.drop_unwanted(&key) {
                         out.push((addr, YtMsg::Acted));
                     }
                 }
@@ -2594,10 +2600,25 @@ impl AppRig {
                 self.ai_pages.remove(&key);
                 continue;
             }
-            if self.store.drop_ai_cards(&key) {
+            if self.store.drop_unwanted(&key) {
                 out.push((addr, YtMsg::Acted));
             }
             self.ai_shown(addr, &key, 0..usize::MAX);
+        }
+    }
+
+    /// The blocked words changed (`before`: the old list). A new one takes its videos out of what
+    /// is loaded; one taken off the list has Home and the like load again when next shown.
+    fn words_changed(&mut self, before: &[String]) {
+        let now = &self.store.settings.blocked_words;
+        let fewer = before.iter().any(|w| !now.contains(w));
+        let keys: Vec<FeedKey> = self.store.feeds.keys().filter(|k| k.hides_words()).cloned().collect();
+        for key in keys {
+            if fewer && matches!(key, FeedKey::Section(_)) {
+                self.store.feeds.remove(&key);
+            } else {
+                self.store.drop_unwanted(&key);
+            }
         }
     }
 
@@ -3390,6 +3411,7 @@ impl AppRig {
                 .collect(),
             dislikes: s.return_dislikes,
             hide_ai: s.hide_ai_channels,
+            words: crate::words::Words::new(&s.blocked_words),
             channel_subtitles: s.subtitles_per_channel,
             history: self.history_for(&video_id),
             playlist: playlist.clone(),
@@ -3986,6 +4008,9 @@ fn load_page(session: &Mutex<Option<yt_core::session::Session>>, epoch: u64, key
             k.channel_sort().unwrap_or(yt_core::channel_videos::Sort::Latest),
             c.as_deref(),
         ),
+        // Its videos that match some words (kids profiles have no button for it).
+        (_, k) if k.channel_query().is_some() && s.is_kids() => Ok(Default::default()),
+        (c, k) if k.channel_query().is_some() => s.channel_search(k.channel_id().unwrap_or_default(), k.channel_query().unwrap_or_default(), c.as_deref()),
         // A channel's own "Home" page: the TV client's mixed shelves.
         (None, k) if k.is_channel_home() => s.browse(k.channel_id().unwrap_or_default(), None),
         (c, FeedKey::Section(Section::Notifications)) => s.notifications(c.as_deref()),
@@ -4334,6 +4359,7 @@ impl Rig<YtHost> for AppRig {
                 let home_row_source = self.store.settings.home_row_source.clone();
                 let continue_row = self.store.settings.continue_watching_home;
                 let sponsorblock = self.store.settings.sponsorblock;
+                let words = self.store.settings.blocked_words.clone();
                 f(&mut self.store.settings);
                 self.save_settings();
                 yt_core::streams::set_fast_start(self.store.settings.fast_start);
@@ -4346,6 +4372,11 @@ impl Rig<YtHost> for AppRig {
                 if self.store.settings.continue_watching_home != continue_row {
                     self.store.refresh_continue_row();
                     self.fetch_continue_history(from);
+                }
+                // A blocked word takes its videos out of the pages at once; one taken off the list
+                // brings them back as the pages load again.
+                if self.store.settings.blocked_words != words {
+                    self.words_changed(&words);
                 }
                 // SponsorBlock switched on over a video that was started without it: its segments.
                 if !sponsorblock && self.store.settings.sponsorblock {

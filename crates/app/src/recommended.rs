@@ -173,7 +173,12 @@ fn cards() -> anyhow::Result<Vec<Item>> {
     if source.hide_members_only {
         items.retain(|i| !i.members_only);
     }
-    // And so do blocked channels.
+    // And so do blocked words (not over a channel the viewer chose for the row)...
+    let words = crate::words::Words::new(&source.blocked_words);
+    if source.home_row_channel().is_none() {
+        items.retain(|i| !words.hide(i));
+    }
+    // ...and blocked channels.
     items.retain(|i| !i.channel.as_ref().is_some_and(|c| source.blocked_channels.contains(c)));
     Ok(items)
 }
