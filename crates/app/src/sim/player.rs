@@ -43,6 +43,11 @@ impl Player {
         *self.status.lock().unwrap() = Status { phase: Phase::Resolving, rate: 1.0, ..Default::default() };
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let (status, generation) = (self.status.clone(), self.generation.clone());
+        if super::demo::on() {
+            super::demo::play(&mut status.lock().unwrap(), &video_id, start_ms.unwrap_or(0));
+            let _ = plx_base::task::spawn("simclock", move || clock(&status, &generation, gen));
+            return;
+        }
         let max_h = prefs.max_height;
         let mpd_prefs = prefs.clone();
         let spawned = plx_base::task::spawn("play", move || {

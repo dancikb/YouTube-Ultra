@@ -7,6 +7,7 @@
 
 #[cfg(windows)]
 pub mod gl;
+pub mod demo;
 pub mod player;
 pub mod shot;
 

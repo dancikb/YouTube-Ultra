@@ -935,6 +935,10 @@ impl AppRig {
         self.store.kids = current.as_ref().is_some_and(|c| c.is_kids());
         self.store.account_avatar = current.as_ref().and_then(|c| c.avatar.clone());
         self.store.account = current.map(|c| c.name);
+        #[cfg(feature = "sim")]
+        if crate::sim::demo::on() {
+            crate::sim::demo::account(&mut self.store);
+        }
     }
 
     /// Drops every loaded list (another account or region); answers still on their way for the
@@ -3827,6 +3831,11 @@ fn load_public_page(session: &Mutex<Option<yt_core::session::Session>>, key: &Fe
 }
 
 fn load_page(session: &Mutex<Option<yt_core::session::Session>>, epoch: u64, key: &FeedKey, continuation: Option<String>) -> Work {
+    #[cfg(feature = "sim")]
+    if crate::sim::demo::on() {
+        let append = continuation.is_some();
+        return Work::Page { epoch, key: key.clone(), page: crate::sim::demo::page(key, append), append, failed: None };
+    }
     let r = load_public_page(session, key, continuation.is_none()).unwrap_or_else(|| with_session(session, |s| match (&continuation, key) {
         // A YouTube Kids profile: the channel's page as YouTube Kids shows it (the sorted lists
         // come from the web client, unfiltered).
@@ -4328,6 +4337,11 @@ impl Rig<YtHost> for AppRig {
                 }
                 c.loading = true;
                 self.spawn(from, "comments", move |s| {
+                    #[cfg(feature = "sim")]
+                    if crate::sim::demo::on() {
+                        let reply = continuation.is_some_and(|t| t.contains("replies"));
+                        return Work::Comments { video_id, page: Ok(crate::sim::demo::comments(reply)), append };
+                    }
                     let page = with_session(s, |s| {
                         let token = match &continuation {
                             Some(t) => t.clone(),

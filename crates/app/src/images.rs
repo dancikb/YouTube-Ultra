@@ -168,6 +168,10 @@ fn fetch(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, PosterE
 }
 
 fn fetch_one(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, PosterError> {
+    #[cfg(feature = "sim")]
+    if let Some((w, h, rgba)) = crate::sim::demo::picture(url) {
+        return Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() });
+    }
     let bytes = yt_core::net::get_with_frontend_fallback(http, url, FETCH_TIMEOUT, crate::log).and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).map_err(|_| PosterError::Fetch)?;
     let (w, h, rgba) = plx_gfx::img::img_decode_owned(&bytes).ok_or(PosterError::Decode)?;
     // Storyboard sheets also light the bars around a narrow picture (ambient mode).
