@@ -75,6 +75,14 @@ impl PinScreen {
                     self.error = Some("Wrong PIN");
                 }
             }
+            PinPurpose::MoreTime(mins) => {
+                if yt_core::accounts::verify_password(&cx.views.store.settings.settings_pin, &pin) {
+                    fx.push(Fx::App(YtFx::Act(UserAction::MoreTime(*mins))));
+                    fx.push(Fx::Nav(NavOp::Pop));
+                } else {
+                    self.error = Some("Wrong PIN");
+                }
+            }
             PinPurpose::SwitchAccount(id, stored) => {
                 if yt_core::accounts::verify_password(stored, &pin) {
                     fx.push(Fx::App(YtFx::Act(UserAction::SwitchAccount(id.clone()))));
@@ -189,6 +197,7 @@ impl Screen<YtHost> for PinScreen {
             (PinPurpose::Set, None) => "Choose a PIN",
             (PinPurpose::Set, Some(_)) => "Enter the PIN again",
             (PinPurpose::OpenSettings, _) => "Enter the PIN to open Settings",
+            (PinPurpose::MoreTime(_), _) => "Enter the PIN to add time",
             (PinPurpose::SwitchAccount(..), _) => "Enter this account's password",
         };
         ui::text(p, title, 960.0, 150.0, 46, ui::WHITE, ui::ALIGN_CENTER, true);

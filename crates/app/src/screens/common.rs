@@ -426,12 +426,12 @@ pub fn clock_text(h: i64, m: i64, time_24h: bool) -> String {
 }
 
 #[cfg(feature = "sim")]
-fn local_offset_secs() -> i64 {
+pub fn local_offset_secs() -> i64 {
     crate::sim::local_offset_secs()
 }
 
 #[cfg(not(feature = "sim"))]
-fn local_offset_secs() -> i64 {
+pub fn local_offset_secs() -> i64 {
     unsafe {
         let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();

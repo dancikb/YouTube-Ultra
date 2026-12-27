@@ -58,6 +58,7 @@ mod tvhealth;
 mod ui;
 mod update;
 mod watch_later;
+mod watch_limit;
 mod whats_new;
 mod words;
 #[cfg_attr(feature = "sim", allow(dead_code))] // engine A and B's parts are used by the TV build only
@@ -768,6 +769,18 @@ fn main() {
             // Another account came while the player was open: its video was stopped, its page goes.
             if std::mem::take(&mut rig.close_player) && d.pages().iter().any(|(_, n)| *n == "player") {
                 close_player(&mut d);
+            } else if foreground
+                && !matches!(d.top_screen().map(|s| s.name()), Some("menu" | "pin"))
+                // (Nor over a player page on its way out: the question would go with it.)
+                && !(rig.player_view.phase == player::Phase::Idle && d.pages().iter().any(|(_, n)| *n == "player"))
+            {
+                // Something to ask the viewer (a video of Watch later has ended, the day's time is
+                // up), or the video to go on with once more time was given.
+                if let Some(q) = rig.question.take() {
+                    d.request(MachineId::Nav, NavOp::Present(YtArg::Ask(q)));
+                } else if let Some(arg) = rig.open.take() {
+                    d.request(MachineId::Nav, NavOp::Push(arg));
+                }
             }
             rig.page_top = d.pages().last().map(|(e, _)| *e);
             if let Some(l) = lounge.as_mut() {
@@ -889,12 +902,6 @@ fn main() {
                 l.tick(&rig.player_view, now);
             }
 
-            // Something to ask the viewer (a video of Watch later has ended).
-            if foreground && d.top_screen().map(|s| s.name()) != Some("menu") {
-                if let Some(q) = rig.question.take() {
-                    d.request(MachineId::Nav, NavOp::Present(YtArg::Ask(q)));
-                }
-            }
             // The automatic update check found a newer version: ask, on a list screen (never over a
             // video; the question waits until the player is closed).
             if !rig.player.active() && matches!(d.top_screen().map(|s| s.name()), Some("browse" | "feed")) && update::take_prompt(rig.store.settings.auto_update) {

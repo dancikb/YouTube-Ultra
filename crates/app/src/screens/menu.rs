@@ -94,6 +94,8 @@ enum Act {
     /// "More from" on a card whose menu loads later: (panel, params, channel name).
     MoreFrom(String, String, String),
     User(UserAction),
+    /// More watching time today, in minutes (0: no limit today), once the PIN is typed.
+    MoreTime(u32),
     Comments(String),
     /// A time written in a comment: the video beside the comments jumps there.
     JumpTo(u64),
@@ -207,6 +209,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::User(UserAction::Rate(_, Rating::Dislike)) => K::ThumbDown,
         Act::User(UserAction::Rate(..)) => K::ThumbUp,
         Act::User(UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy) => K::Trash,
+        Act::MoreTime(_) => K::Clock,
         Act::User(UserAction::WatchLater(_)) => K::Clock,
         Act::User(UserAction::Subscribe { .. }) => K::Subs,
         Act::User(_) => K::Info,
@@ -955,10 +958,20 @@ impl MenuScreen {
     /// A question the app asks: what it would do, and leaving things as they are.
     pub fn question(entry: EntryId, q: &crate::host::Question, cx: &Cx<'_, YtHost>) -> Self {
         use crate::host::Question;
+        if matches!(q, Question::TimeUp) {
+            let mut acts: Vec<(String, Act)> =
+                crate::watch_limit::EXTRA.iter().map(|&m| (tr("{} more").replace("{}", &crate::watch_limit::label(m)), Act::MoreTime(m))).collect();
+            acts.push((tr("No limit today").to_string(), Act::MoreTime(0)));
+            acts.push((tr("Close").to_string(), Act::Close));
+            let m = Self::make(entry, tr("Today's watching time is up").to_string(), acts);
+            m.refocus.set(Some(m.acts.len() - 1));
+            return m;
+        }
         let (title, yes, no, act) = match q {
             Question::WatchLaterEnded { video_id, title } => {
                 ("Remove from Watch later?", if title.is_empty() { tr("Remove").to_string() } else { format!("{} \u{201C}{title}\u{201D}", tr("Remove")) }, "Keep it", UserAction::WatchLaterRemove(video_id.clone()))
             }
+            Question::TimeUp => unreachable!("handled above"),
             Question::TidyWatchLater => ("Remove all watched videos?", tr("Remove them from Watch later").to_string(), "Keep them", UserAction::WatchLaterTidy),
         };
         let mut m = Self::make(entry, tr(title).to_string(), vec![(yes, Act::User(act)), (tr(no).to_string(), Act::Close)]);
@@ -1474,6 +1487,14 @@ impl MenuScreen {
                         s.sb_excluded_channels.push(ch);
                     }
                 }))));
+            }
+            Act::MoreTime(mins) => {
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+                if cx.views.store.settings.settings_pin.is_empty() {
+                    fx.push(Fx::App(YtFx::Act(UserAction::MoreTime(*mins))));
+                } else {
+                    fx.push(Fx::Nav(NavOp::Push(YtArg::Pin(crate::host::PinPurpose::MoreTime(*mins)))));
+                }
             }
             Act::User(a) => {
                 fx.push(Fx::App(YtFx::Act(a.clone())));

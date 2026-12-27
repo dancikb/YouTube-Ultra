@@ -204,6 +204,8 @@ pub enum Question {
     WatchLaterEnded { video_id: String, title: String },
     /// Watch later's "Remove watched".
     TidyWatchLater,
+    /// The daily watch limit is reached: more time?
+    TimeUp,
 }
 
 /// What a PIN entry is for.
@@ -213,6 +215,8 @@ pub enum PinPurpose {
     Set,
     /// Settings are locked (PIN set): unlock to open them.
     OpenSettings,
+    /// More watching time today, in minutes (0: no limit today).
+    MoreTime(u32),
     /// Switch to an account protected by a password: (account id, stored hash).
     SwitchAccount(String, String),
 }
@@ -287,6 +291,8 @@ pub enum UserAction {
     WatchLaterRemove(String),
     /// Every watched video out of Watch later.
     WatchLaterTidy,
+    /// More watching time today, in minutes (0: no limit today).
+    MoreTime(u32),
     /// Add (true) or remove a video from a playlist.
     Playlist { playlist_id: String, video_id: String, add: bool },
     NewPlaylist { title: String, video_id: String },
@@ -703,6 +709,11 @@ pub struct AppRig {
     pub close_player: bool,
     /// To be asked on the next frame.
     pub question: Option<Question>,
+    /// A page to open once nothing is asked any more.
+    pub open: Option<YtArg>,
+    watch_limit: crate::watch_limit::WatchLimit,
+    /// The video the watch limit stopped, with its playlist.
+    limit_stopped: Option<(String, Option<String>)>,
     /// The video whose end was looked at for Watch later.
     ended_video: String,
     ended_title: String,
@@ -931,6 +942,9 @@ impl AppRig {
             pending_phone: None,
             close_player: false,
             question: None,
+            open: None,
+            watch_limit: crate::watch_limit::WatchLimit::load(),
+            limit_stopped: None,
             ended_video: String::new(),
             ended_title: String::new(),
             page_top: None,
@@ -2024,6 +2038,7 @@ impl AppRig {
         }
         self.follow_queue();
         self.watch_later_ended();
+        self.watch_limit_tick(now_ms);
         self.mini_ended();
         // Sleep timer (`store::SleepTimer`): ended above when the viewer left the player, else
         // warns, restarts or pauses.
@@ -2653,6 +2668,35 @@ impl AppRig {
                 self.store.drop_unwanted(&key);
             }
         }
+    }
+
+    /// Counts what is watched today; says when the time is nearly up, and stops at its end.
+    fn watch_limit_tick(&mut self, now_ms: u32) {
+        use crate::watch_limit::{today, Event};
+        let playing = self.player_view.phase == Phase::Playing;
+        let e = self.watch_limit.tick(now_ms, playing, self.store.settings.watch_limit_mins, today());
+        self.store.watched_today = self.watch_limit.watched_mins();
+        match e {
+            Some(Event::Soon) => self.store.toast(crate::i18n::tr("5 minutes of watching left today"), now_ms),
+            Some(Event::Over) => {
+                let stopped = (self.player_view.video_id.clone(), self.current_playlist.clone());
+                self.time_up(stopped);
+            }
+            None => {}
+        }
+    }
+
+    /// The day's watching time is up: what plays closes, and the viewer is told.
+    fn time_up(&mut self, video: (String, Option<String>)) {
+        crate::log("watch limit: today's time is up");
+        self.limit_stopped = Some(video);
+        if self.mini.on {
+            self.mini_close();
+        } else {
+            self.stop_video();
+            self.close_player = true;
+        }
+        self.question = Some(Question::TimeUp);
     }
 
     /// A video watched to its end leaves Watch later, or the viewer is asked, as set.
@@ -3417,6 +3461,10 @@ impl AppRig {
 
     /// Starts `video_id` in the player (`from`: the machine its queue loads answer to).
     fn start_video(&mut self, from: MachineId, video_id: String, playlist: Option<String>) {
+        if self.watch_limit.over(self.store.settings.watch_limit_mins, crate::watch_limit::today()) {
+            self.time_up((video_id, playlist));
+            return;
+        }
         crate::log(&format!("play {video_id} (playlist {playlist:?})"));
         self.leave_stops = false;
         self.queue_from = Some(from);
@@ -3695,7 +3743,7 @@ fn run_action(session: &Mutex<Option<yt_core::session::Session>>, a: &UserAction
             Ok(crate::i18n::tr("Notifications: {}").replace("{}", crate::i18n::tr(label)))
         }),
         // Sent apart (`Work::WatchLater`).
-        UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy => Ok(String::new()),
+        UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy | UserAction::MoreTime(_) => Ok(String::new()),
         UserAction::WatchLater(v) => with_session(session, |s| s.watch_later_add(v)).map(|_| "Saved to Watch later".to_string()),
         UserAction::Playlist { playlist_id, video_id, add } => with_session(session, |s| {
             if *add {
@@ -4543,6 +4591,12 @@ impl Rig<YtHost> for AppRig {
             YtFx::Act(UserAction::CopyToTv { browse_id, title }) => {
                 self.store.toast(crate::i18n::tr("Copying the playlist\u{2026}"), self.now_ms);
                 self.spawn(from, "copy", move |s| Work::CopiedToTv(title, with_session(s, |se| playlist_videos(se, &browse_id)).map_err(|e| format!("{e:#}"))));
+            }
+            YtFx::Act(UserAction::MoreTime(mins)) => {
+                self.watch_limit.grant(mins, self.store.settings.watch_limit_mins, crate::watch_limit::today());
+                let tr = crate::i18n::tr;
+                self.store.toast(if mins == 0 { tr("No limit today").to_string() } else { tr("{} more").replace("{}", &crate::watch_limit::label(mins)) }, self.now_ms);
+                self.open = self.limit_stopped.take().map(|(video_id, playlist)| YtArg::Player { video_id, playlist });
             }
             YtFx::Act(action @ (UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy)) => {
                 let epoch = self.account_epoch;
