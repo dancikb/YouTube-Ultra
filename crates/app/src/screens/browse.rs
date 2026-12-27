@@ -88,6 +88,9 @@ fn all_shorts(cards: &[crate::store::Card]) -> bool {
     !cards.is_empty() && cards.iter().all(|c| c.item.kind == yt_core::model::ItemKind::Short)
 }
 const SPACER: usize = usize::MAX;
+/// In a row's key: it is one of Shorts. The stack keeps a row's shape with its key, so a row of
+/// videos that moves to a place where Shorts were (they were filtered out) needs another one.
+const SHORTS: usize = 1 << 20;
 /// Room above the first row (the bar).
 const ROWS_TOP: f32 = 124.0;
 
@@ -106,31 +109,32 @@ impl StackPage<YtHost> for Rows {
         out.push(SectionSpec::new(SPACER, Kind::Custom { height: ROWS_TOP, focusable: false }, GroupId(90)));
         if let Some(f) = cx.views.store.feed(&self.key) {
             for (i, row) in f.shelves.iter().enumerate() {
-                let style = shelf_style(all_shorts(&f.cards[row.range.clone()]));
-                out.push(SectionSpec::new(i, Kind::Shelf { style, heading: 56.0 }, GroupId(100 + i as u32)));
+                let shorts = all_shorts(&f.cards[row.range.clone()]);
+                let (style, key) = (shelf_style(shorts), if shorts { i | SHORTS } else { i });
+                out.push(SectionSpec::new(key, Kind::Shelf { style, heading: 56.0 }, GroupId(100 + i as u32)));
             }
         }
     }
     fn fallback(&self, _cx: &Cx<'_, YtHost>, out: &mut Vec<usize>) {
-        out.push(0);
+        out.extend([0, SHORTS]);
     }
     fn cards<'a>(&'a self, cx: &'a Cx<'_, YtHost>, k: usize) -> Option<CardsSrc<'a>> {
         let f = cx.views.store.feed(&self.key)?;
-        let r = f.shelves.get(k)?;
+        let r = f.shelves.get(k & !SHORTS)?;
         // A row with a token asks for more as focus nears its end (plx's look-ahead).
         Some(CardsSrc { cards: &f.cards[r.range.clone()], more: r.continuation.is_some() })
     }
     /// The first row is revealed with the page at its top: its heading stays below the title
     /// band (plx's usual margin would let a scroll kept from before hide it there).
     fn reveal_margin(&self, k: usize) -> f32 {
-        if k == 0 { ROWS_TOP } else { plx_ui::consts::MARGIN_Y }
+        if k & !SHORTS == 0 { ROWS_TOP } else { plx_ui::consts::MARGIN_Y }
     }
     /// Room under every shelf for the caption of the shelf below (plx asserts at least this much).
     fn shelf_foot(&self, _cx: &Cx<'_, YtHost>, _k: usize) -> f32 {
         plx_ui::consts::UNDER_LABEL_AIR
     }
     fn draw_heading(&self, k: usize, f: &mut DrawFrame<'_, '_, YtHost>, r: Rect, _lift: f32) {
-        if let Some(row) = f.cx.views.store.feed(&self.key).and_then(|fd| fd.shelves.get(k)) {
+        if let Some(row) = f.cx.views.store.feed(&self.key).and_then(|fd| fd.shelves.get(k & !SHORTS)) {
             // An untitled row in a titled page reads as YouTube's own suggestions (as SmartTube).
             let title = if row.title.is_empty() { crate::i18n::tr("Suggestions") } else { row.title.as_str() };
             ui::text(f.painter, title, LEFT, r.y + 6.0, 31, ui::WHITE, ui::ALIGN_LEFT, true);
@@ -175,6 +179,8 @@ enum NavItem {
     Queue,
     Search,
     Bell,
+    /// While Home and Subscriptions are narrowed to a length of video.
+    Length,
     Account,
     Settings,
     /// "What's new", from an update until it is opened (or the app is closed).
@@ -278,6 +284,9 @@ fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
     }
     if Section::Notifications.allowed(store.signed_in, crate::approved::child(s), store.kids) && s.sections.iter().any(|k| k == Section::Notifications.key()) {
         v.push(NavItem::Bell);
+    }
+    if s.video_length != crate::length::ANY {
+        v.push(NavItem::Length);
     }
     v.push(NavItem::Account);
     v.push(NavItem::Settings);
@@ -534,6 +543,7 @@ impl BrowseScreen {
                 self.switch(Section::Notifications, cx, fx);
                 fx.push(Fx::App(YtFx::Load(self.key())));
             }
+            NavItem::Length => fx.push(Fx::Nav(NavOp::Present(YtArg::SectionMenu(crate::length::MENU.into())))),
             NavItem::News => {
                 crate::whats_new::taken();
                 fx.push(Fx::Nav(NavOp::Present(YtArg::WhatsNew)));
@@ -715,11 +725,12 @@ impl BrowseScreen {
         }
         for (i, item) in items.iter().enumerate().filter(|(_, i)| !i.is_tab()) {
             let r = bar.cells[i];
-            let look = Look { focused: focus == Some(i) && a > 0.5, on: i == shown, ..Default::default() };
+            let look = Look { focused: focus == Some(i) && a > 0.5, on: i == shown || *item == NavItem::Length, ..Default::default() };
             let kind = match item {
                 NavItem::Queue => icon::Kind::ListPlus,
                 NavItem::Search => icon::Kind::Search,
                 NavItem::Bell => icon::Kind::Bell,
+                NavItem::Length => icon::Kind::Filter,
                 NavItem::Settings => icon::Kind::Gear,
                 NavItem::News => icon::Kind::Sparkles,
                 _ => icon::Kind::User,
@@ -748,6 +759,7 @@ impl BrowseScreen {
                     NavItem::Queue => format!("{} ({})", crate::i18n::tr("Play next"), cx.views.store.play_next.len()),
                     NavItem::Search => crate::i18n::tr("Search").to_string(),
                     NavItem::Bell => crate::i18n::tr("Notifications").to_string(),
+                    NavItem::Length => crate::i18n::tr(crate::length::label(&cx.views.store.settings.video_length)).to_string(),
                     NavItem::Settings => crate::i18n::tr("Settings").to_string(),
                     NavItem::News => crate::i18n::tr("What's new").to_string(),
                     _ => match (&cx.views.store.account, cx.views.store.signed_in) {
@@ -1002,7 +1014,7 @@ impl Machine<YtHost> for BrowseScreen {
                     return Handled::Yes;
                 }
                 Some(StackEvent::Card(k, CardEvent::Want(_))) if k != SPACER => {
-                    fx.push(Fx::App(YtFx::MoreShelf { key: self.key(), row: k }));
+                    fx.push(Fx::App(YtFx::MoreShelf { key: self.key(), row: k & !SHORTS }));
                     return Handled::Yes;
                 }
                 _ => {}
@@ -1191,6 +1203,8 @@ impl Screen<YtHost> for BrowseScreen {
         } else if src.cards.is_empty() {
             let empty = if self.key() == FeedKey::Section(Section::Channels) && !cx.views.store.signed_in {
                 ("No channels yet", "Hold OK on a channel and choose Add to a new group to list it here.")
+            } else if self.key().has_lengths() && cx.views.store.settings.video_length != crate::length::ANY {
+                ("No videos of this length", "Hold OK on the tab to show every length again.")
             } else {
                 common::empty_text(&self.key())
             };

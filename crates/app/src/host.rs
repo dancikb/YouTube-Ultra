@@ -418,6 +418,8 @@ pub enum YtFx {
 
 /// How many pages that failed for the network are kept to load again.
 const NET_RETRY_PAGES: usize = 6;
+/// Fewer videos than this on a page narrowed to a length: the next page is loaded at once.
+const SHORT_PAGE: usize = 12;
 /// Home kept longer than this loads again when the app is back in front (SmartTube: 3 hours).
 const HOME_STALE_MS: u32 = 3 * 60 * 60 * 1000;
 /// The video last selected in Subscriptions (#38), in the data folder.
@@ -2224,9 +2226,11 @@ impl AppRig {
                         // A next page that added nothing (all of it hidden by the filters, as a
                         // channel's Shorts when Shorts are hidden) is followed by the next one at
                         // once, a few times: nothing else would ask (SmartTube 2026-12-20).
-                        if append && n == before {
+                        // The same for a page that a chosen length leaves nearly empty.
+                        let short = self.store.settings.video_length != crate::length::ANY && key.has_lengths() && n < SHORT_PAGE;
+                        if (append && n == before) || short {
                             let tries = self.empty_page_tries.get(&key).copied().unwrap_or(0);
-                            if tries < 3 && self.store.feed(&key).is_some_and(|f| f.continuation.is_some()) {
+                            if tries < if short { 6 } else { 3 } && self.store.feed(&key).is_some_and(|f| f.continuation.is_some()) {
                                 self.empty_page_tries.insert(key.clone(), tries + 1);
                                 self.more_page(addr.to, key.clone());
                             }
@@ -4497,6 +4501,7 @@ impl Rig<YtHost> for AppRig {
                 let continue_row = self.store.settings.continue_watching_home;
                 let sponsorblock = self.store.settings.sponsorblock;
                 let words = self.store.settings.blocked_words.clone();
+                let length = self.store.settings.video_length.clone();
                 f(&mut self.store.settings);
                 self.save_settings();
                 // Other channels are allowed than before: every page loads again.
@@ -4518,6 +4523,15 @@ impl Rig<YtHost> for AppRig {
                 // brings them back as the pages load again.
                 if self.store.settings.blocked_words != words {
                     self.words_changed(&words);
+                }
+                // Another length: what does not fit goes at once, what now does comes with the
+                // pages loaded again.
+                if self.store.settings.video_length != length {
+                    let keys: Vec<FeedKey> = self.store.feeds.keys().filter(|k| k.has_lengths()).cloned().collect();
+                    for key in keys {
+                        self.store.drop_unwanted(&key);
+                        self.app_fx(from, YtFx::Load(key), _p, _out);
+                    }
                 }
                 // SponsorBlock switched on over a video that was started without it: its segments.
                 if !sponsorblock && self.store.settings.sponsorblock {

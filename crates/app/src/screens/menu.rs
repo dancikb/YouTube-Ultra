@@ -98,6 +98,8 @@ enum Act {
     User(UserAction),
     /// More watching time today, in minutes (0: no limit today), once the PIN is typed.
     MoreTime(u32),
+    /// The length Home and Subscriptions are narrowed to.
+    Length,
     Comments(String),
     /// A time written in a comment: the video beside the comments jumps there.
     JumpTo(u64),
@@ -212,7 +214,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::User(UserAction::Rate(_, Rating::Dislike)) => K::ThumbDown,
         Act::User(UserAction::Rate(..)) => K::ThumbUp,
         Act::User(UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy) => K::Trash,
-        Act::MoreTime(_) => K::Clock,
+        Act::MoreTime(_) | Act::Length => K::Clock,
         Act::User(UserAction::WatchLater(_)) => K::Clock,
         Act::User(UserAction::Subscribe { .. }) => K::Subs,
         Act::User(_) => K::Info,
@@ -330,6 +332,7 @@ fn sleep_index(cx: &Cx<'_, YtHost>) -> usize {
 fn setting_choices(act: &Act, s: &crate::settings::Settings) -> Option<(Vec<String>, usize)> {
     Some(match act {
         Act::MaxQuality => (QUALITIES.iter().map(|q| format!("{q}p")).collect(), QUALITIES.iter().position(|q| *q == s.max_height).unwrap_or(2)),
+        Act::Length => (crate::length::ALL.iter().map(|l| tr(crate::length::label(l)).to_string()).collect(), crate::length::index(&s.video_length)),
         Act::SubSize => (SUB_SIZES.iter().map(|v| v.to_string()).collect(), SUB_SIZES.iter().position(|v| *v == s.subtitle_size).unwrap_or(2)),
         Act::SubColor => (SUB_COLORS.iter().map(|v| v.to_string()).collect(), SUB_COLORS.iter().position(|v| *v == s.subtitle_color).unwrap_or(0)),
         Act::SubFont => (SUB_FONTS.iter().map(|v| v.to_string()).collect(), SUB_FONTS.iter().position(|v| *v == s.subtitle_font).unwrap_or(0)),
@@ -356,6 +359,7 @@ fn step_setting(act: &Act, s: &mut crate::settings::Settings, dir: i32) {
             s.max_height = QUALITIES[clamp(i, dir, QUALITIES.len())];
             s.min_height = s.min_height.min(s.max_height);
         }
+        Act::Length => s.video_length = crate::length::ALL[wrap(crate::length::index(&s.video_length), dir, crate::length::ALL.len())].into(),
         Act::Subtitles => s.subtitles = !s.subtitles,
         Act::SubBold => s.subtitle_bold = !s.subtitle_bold,
         Act::VideoDetails => s.video_details = !s.video_details,
@@ -543,9 +547,15 @@ impl MenuScreen {
     /// A tab's menu: refresh, rename, move up / down, hide.
     pub fn section(entry: EntryId, key: &str, cx: &Cx<'_, YtHost>) -> Self {
         let s = &cx.views.store.settings;
+        if key == crate::length::MENU {
+            return Self::make(entry, tr("Home and Subscriptions").to_string(), vec![(tr("Video length").to_string(), Act::Length), (tr("Close").to_string(), Act::Close)]);
+        }
         let Some(sec) = crate::store::Section::from_key(key) else { return Self::make(entry, tr("Options").to_string(), vec![(tr("Close").to_string(), Act::Close)]) };
         let name = sec.name(s);
         let mut acts = vec![(tr("Refresh").to_string(), Act::SectionRefresh(sec))];
+        if crate::store::FeedKey::Section(sec).has_lengths() {
+            acts.push((tr("Video length").to_string(), Act::Length));
+        }
         acts.push((tr("Rename").to_string(), Act::SectionRename(key.to_string(), name.clone())));
         if s.section_names.iter().any(|(k, _)| k == key) {
             acts.push((tr("Restore the original name").to_string(), Act::SectionResetName(key.to_string())));
@@ -1250,6 +1260,7 @@ impl MenuScreen {
             })
             .to_string(),
             Act::AudioOnly => format!("{}  \u{203A}", crate::i18n::tr(if cx.views.player.audio_only { "On" } else { "Off" })),
+            Act::Length => format!("{}  \u{203A}", tr(crate::length::label(&s.video_length))),
             Act::SubSize => format!("{}  \u{203A}", s.subtitle_size),
             Act::SubColor => format!("{}  \u{203A}", crate::i18n::tr(&s.subtitle_color)),
             Act::SubBold => format!("{}  \u{203A}", crate::i18n::tr(if s.subtitle_bold { "On" } else { "Off" })),
@@ -1504,7 +1515,7 @@ impl MenuScreen {
                 let k = (cur as i32 + dir).rem_euclid(v.len() as i32) as usize;
                 set_subtitles(v[k].1.clone(), fx);
             }
-            Act::Subtitles | Act::SubSize | Act::SubColor | Act::SubBold | Act::SubFont | Act::SubStyle | Act::RepeatMode | Act::VideoDetails => {
+            Act::Subtitles | Act::Length | Act::SubSize | Act::SubColor | Act::SubBold | Act::SubFont | Act::SubStyle | Act::RepeatMode | Act::VideoDetails => {
                 let act = act.clone();
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| step_setting(&act, s, dir)))));
             }
@@ -1966,7 +1977,7 @@ mod tests {
         assert!(repeats(&Act::SubSize));
     }
 
-    const VALUED: [Act; 6] = [Act::MaxQuality, Act::SubSize, Act::SubColor, Act::SubFont, Act::SubStyle, Act::RepeatMode];
+    const VALUED: [Act; 7] = [Act::Length, Act::MaxQuality, Act::SubSize, Act::SubColor, Act::SubFont, Act::SubStyle, Act::RepeatMode];
 
     /// Picking value `k` from a row's list runs the row `k - current` steps: it must land on `k`
     /// for every row and every value, from every starting value.

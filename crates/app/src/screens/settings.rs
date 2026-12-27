@@ -682,6 +682,7 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
         ],
         SettingsPage::Feed => vec![
             Opt("Continue watching on Home", |s| on_off(s.continue_watching_home), |s, _| s.continue_watching_home = !s.continue_watching_home),
+            Opt("Video length on Home and Subscriptions", |s| crate::length::label(&s.video_length).into(), |s, d| cycle_str(crate::length::ALL, &mut s.video_length, d)),
             Opt("Remember position in Subscriptions", |s| on_off(s.remember_subs_position), |s, _| s.remember_subs_position = !s.remember_subs_position),
             Opt("Card size", |s| match s.card_columns { 3 => "large".into(), 5 => "small".into(), _ => "medium".into() }, |s, d| {
                     s.card_columns = cycle(&[3u8, 4, 5], s.card_columns, d)

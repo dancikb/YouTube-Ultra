@@ -23,6 +23,7 @@ mod input;
 mod i18n;
 #[cfg_attr(feature = "sim", allow(dead_code))] // the simulator has no jail; built for the tests
 mod jail;
+mod length;
 mod live_chat;
 #[cfg(not(feature = "sim"))]
 mod relaunch;

@@ -307,6 +307,11 @@ impl FeedKey {
         }
     }
 
+    /// "Video length" narrows this list.
+    pub fn has_lengths(&self) -> bool {
+        matches!(self, FeedKey::Section(Section::Home | Section::Subscriptions))
+    }
+
     /// The order of a channel page's videos (None for anything else).
     pub fn channel_sort(&self) -> Option<yt_core::channel_videos::Sort> {
         let FeedKey::Browse { id, params: Some(p) } = self else { return None };
@@ -1146,6 +1151,8 @@ struct Filter<'a> {
     words: crate::words::Words,
     /// "Approved channels only" is in force, on this channel's page (if it is one's).
     approved: Option<Option<String>>,
+    /// The length Home and Subscriptions are narrowed to.
+    length: &'a str,
 }
 
 impl<'a> Filter<'a> {
@@ -1177,14 +1184,15 @@ impl<'a> Filter<'a> {
             hide_ai: s.hide_ai_channels && k.recommends(),
             everything: matches!(k, FeedKey::Local(_) | FeedKey::Section(Section::Downloads)),
             words: if k.hides_words() { crate::words::Words::new(&s.blocked_words) } else { Default::default() },
+            length: if k.has_lengths() { &s.video_length } else { crate::length::ANY },
             approved: crate::approved::on(s).then(|| k.channel_id().map(str::to_string)),
         }
     }
 
-    /// The card is a listed AI channel's, or its title has a blocked word. (Apart from
+    /// The card is a listed AI channel's, its title has a blocked word, or it is of another length. (Apart from
     /// [`Filter::keep`]: Home's "Continue watching" keeps what the viewer started.)
     fn unwanted(&self, it: &Item) -> bool {
-        self.words.hide(it) || (self.hide_ai && crate::ai_channels::hide(it))
+        self.words.hide(it) || !crate::length::fits(self.length, it) || (self.hide_ai && crate::ai_channels::hide(it))
     }
 
     fn keep(&self, it: &Item) -> bool {
