@@ -71,6 +71,8 @@ enum Act {
     UnblockChannel(String),
     /// Onto the list of "Approved channels only", or off it.
     Approve(yt_core::channel_groups::ChannelRef, bool),
+    /// Its new videos are downloaded from now on, or no more.
+    AutoDownload(yt_core::channel_groups::ChannelRef, bool),
     /// Play (video id) from the start and / or without watch history.
     PlayWith(String, bool, bool),
     /// Add to / remove from "Play next": (video, add).
@@ -209,6 +211,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::OpenChannel(_) | Act::MoreFrom(..) => K::User,
         Act::OpenPlaylist(_) => K::List,
         Act::BlockChannel(_) | Act::UnblockChannel(_) => K::Block,
+        Act::AutoDownload(..) => K::Download,
         Act::Approve(_, on) => if *on { K::Check } else { K::Block },
         Act::Pin(..) | Act::Unpin(_) => K::Pin,
         Act::HomeFeed(..) => K::Home,
@@ -480,6 +483,18 @@ fn approve_item(id: &str, name: &str, icon: Option<&str>, cx: &Cx<'_, YtHost>) -
     let label = crate::i18n::tr(if on { "Approve {} for child mode" } else { "Don't approve {} any more" }).replace("{}", name);
     let c = yt_core::channel_groups::ChannelRef { id: id.into(), title: name.into(), icon: icon.map(str::to_string) };
     Some((label, Act::Approve(c, on)))
+}
+
+/// "Download new videos from" a channel, or the way back (not for a child).
+fn auto_item(id: &str, name: &str, icon: Option<&str>, cx: &Cx<'_, YtHost>) -> Option<(String, Act)> {
+    let s = &cx.views.store.settings;
+    if s.child_mode || cx.views.store.kids || !id.starts_with("UC") {
+        return None;
+    }
+    let on = !crate::approved::contains(&s.auto_channels, id);
+    let label = crate::i18n::tr(if on { "Download new videos from {}" } else { "Stop downloading from {}" }).replace("{}", name);
+    let c = yt_core::channel_groups::ChannelRef { id: id.into(), title: name.into(), icon: icon.map(str::to_string) };
+    Some((label, Act::AutoDownload(c, on)))
 }
 
 /// Section key `k` is in the sidebar for this viewer (a known section, allowed now).
@@ -756,6 +771,7 @@ impl MenuScreen {
                 }
                 if browse_id.starts_with("UC") {
                     tagged.extend(approve_item(browse_id, &card.title, card.item.thumbnail.as_deref(), cx).map(|(t, a)| ("block", t, a)));
+                    tagged.extend(auto_item(browse_id, &card.title, card.item.thumbnail.as_deref(), cx).map(|(t, a)| ("download", t, a)));
                     for (gid, gt) in &cx.views.store.groups {
                         tagged.push(("groups", tr("Add to group \u{201C}{}\u{201D}").replace("{}", gt), Act::AddToGroup(Some(gid.clone()), browse_id.clone(), card.title.clone(), card.item.thumbnail.clone())));
                     }
@@ -839,6 +855,7 @@ impl MenuScreen {
             }
             if let (Some(id), Some(ch)) = (&card.item.channel_id, &card.item.channel) {
                 tagged.extend(approve_item(id, ch, None, cx).map(|(t, a)| ("block", t, a)));
+                tagged.extend(auto_item(id, ch, None, cx).map(|(t, a)| ("download", t, a)));
             }
             if let Some(ch) = card.item.channel.as_ref().filter(|_| !cx.views.store.settings.child_mode) {
                 // The channel's own page when the card's YouTube menu names it ("Go to channel"),
@@ -1151,6 +1168,7 @@ impl MenuScreen {
                 acts.push((tr("Open {}").replace("{}", &st.author), Act::OpenChannel(st.channel_id.clone())));
                 let face = st.extras.watch.as_ref().and_then(|w| w.channel_avatar.as_deref());
                 acts.extend(approve_item(&st.channel_id, &st.author, face, cx));
+                acts.extend(auto_item(&st.channel_id, &st.author, face, cx));
             }
         }
         acts.extend(vec![
@@ -1463,6 +1481,12 @@ impl MenuScreen {
                 let id = id.clone();
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.unpin(&id)))));
                 fx.push(Fx::App(YtFx::Toast("Unpinned".into())));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::AutoDownload(c, on) => {
+                let (c, on) = (c.clone(), *on);
+                fx.push(Fx::App(YtFx::Toast(tr(if on { "New videos from {} will be downloaded" } else { "No more downloads from {}" }).replace("{}", &c.title))));
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| crate::approved::set(&mut s.auto_channels, c, on)))));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::Approve(c, on) => {

@@ -34,6 +34,8 @@ pub enum SettingsPage {
     Words,
     /// The approved channels (OK takes one off the list).
     Approved,
+    /// The channels whose new videos are downloaded (OK takes one off the list).
+    AutoDownload,
     /// SponsorBlock's seek-bar markers, per category.
     Markers,
     /// The card menu's items: shown or hidden, and their order.
@@ -545,6 +547,8 @@ type Job = Box<dyn FnOnce(&Mutex<Option<yt_core::session::Session>>) -> Work + S
 
 /// Results workers post back to the main thread.
 enum Work {
+    /// The feeds of the channels whose new videos are downloaded.
+    AutoDownload(Vec<std::sync::Arc<yt_core::channel_groups::ChannelFeed>>),
     /// `restored`: the action wrote the app's files from a backup (or tried to).
     /// `undo`: a refused action's mark on screen to take back, with `account_epoch` when asked.
     Toast { msg: String, accounts_changed: bool, restored: bool, undo: Option<(u64, Undo)> },
@@ -828,6 +832,8 @@ pub struct AppRig {
     audio_only_video: Option<String>,
     /// The app is in front and its screen is not blanked (set by the frame loop each frame).
     pub screen_shown: bool,
+    /// When the channels whose new videos are downloaded are looked at next.
+    auto_look_at: u32,
     /// A colour button set to "screen off" was pressed: the frame loop blanks the screen until
     /// the next key, a video playing on with its sound (#32).
     pub screen_off: bool,
@@ -974,6 +980,7 @@ impl AppRig {
             audio_only_pick: None,
             audio_only_video: None,
             screen_shown: true,
+            auto_look_at: crate::auto_download::FIRST_MS,
             screen_off: false,
             live_chat_from: None,
             queue_from: None,
@@ -1160,9 +1167,52 @@ impl AppRig {
         let Some((view, notes)) = crate::downloads::take() else { return };
         self.store.downloads = view;
         self.show_downloads();
+        let s = &self.store.settings;
+        for key in crate::auto_download::surplus(&self.store.downloads.saved, &s.auto_channels, s.auto_keep, &self.player_view.video_id) {
+            crate::log(&format!("auto downloads: {key} makes room for a newer one"));
+            crate::downloads::remove(&key);
+        }
         if let Some(n) = notes.into_iter().last() {
             self.store.toast(n, now_ms);
         }
+    }
+
+    /// Now and then: the newest videos of the channels whose new ones are downloaded.
+    fn look_for_downloads(&mut self, now_ms: u32) {
+        if now_ms < self.auto_look_at || self.store.settings.auto_channels.is_empty() {
+            return;
+        }
+        self.auto_look_at = now_ms.saturating_add(crate::auto_download::EVERY_MS);
+        let ids: Vec<String> = self.store.settings.auto_channels.iter().map(|c| c.id.clone()).collect();
+        self.spawn(MachineId::Nav, "auto downloads", move |s| {
+            let feeds = with_session(s, |s| Ok(s.http.clone())).map(|http| yt_core::channel_groups::fetch_feeds(&http, &ids, yt_core::channel_groups::FeedCache::global()));
+            Work::AutoDownload(feeds.into_iter().flatten().filter_map(|(id, r)| r.inspect_err(|e| crate::log(&format!("auto downloads: {id}: {e:#}"))).ok()).collect())
+        });
+    }
+
+    fn auto_download(&mut self, feeds: Vec<std::sync::Arc<yt_core::channel_groups::ChannelFeed>>) {
+        let s = &self.store.settings;
+        let mut auto = crate::auto_download::Auto::load();
+        auto.follow(&s.auto_channels);
+        for d in self.store.downloads.saved.iter().filter(|d| d.entry.auto) {
+            auto.arrived(&d.entry.id);
+        }
+        // What failed since the last look goes; it comes again below while that makes sense.
+        for j in self.store.downloads.jobs.iter().filter(|j| j.entry.auto && matches!(j.state, crate::downloads::JobState::Failed(_))) {
+            auto.failed(&j.entry.id);
+            crate::downloads::remove(&j.entry.key());
+        }
+        let height = s.auto_quality.min(crate::downloads::max_height());
+        for feed in feeds.iter().filter(|f| s.auto_channels.iter().any(|c| c.id == f.channel_id)) {
+            for v in auto.pick(feed, s.auto_keep, yt_core::fsutil::now_secs()) {
+                // (Without room or a USB drive: at a later look.)
+                match crate::downloads::add(vec![crate::auto_download::entry(v, height)], s.download_usb) {
+                    Ok(_) => auto.took(&v.video_id),
+                    Err(e) => crate::log(&format!("auto downloads: {}: {e}", v.video_id)),
+                }
+            }
+        }
+        auto.save();
     }
 
     /// The records of the videos asked for: the video by its card or as it plays, a playlist's
@@ -2049,6 +2099,7 @@ impl AppRig {
             }
         }
         self.follow_downloads(now_ms);
+        self.look_for_downloads(now_ms);
         if let Some((_, until)) = &self.store.toast {
             if now_ms > *until {
                 self.store.toast = None;
@@ -2430,6 +2481,7 @@ impl AppRig {
                     self.store.toast(msg, now_ms);
                     out.push((addr, YtMsg::Acted));
                 }
+                Work::AutoDownload(feeds) => self.auto_download(feeds),
                 Work::IdentitiesSynced(changed) => {
                     crate::log(&format!("account identities: looked up (list changed: {changed})"));
                     if changed {
@@ -4535,6 +4587,7 @@ impl Rig<YtHost> for AppRig {
                 let sponsorblock = self.store.settings.sponsorblock;
                 let words = self.store.settings.blocked_words.clone();
                 let length = self.store.settings.video_length.clone();
+                let auto_channels = self.store.settings.auto_channels.len();
                 f(&mut self.store.settings);
                 self.save_settings();
                 // Other channels are allowed than before: every page loads again.
@@ -4557,6 +4610,10 @@ impl Rig<YtHost> for AppRig {
                 // brings them back as the pages load again.
                 if self.store.settings.blocked_words != words {
                     self.words_changed(&words);
+                }
+                // A channel more to download from: its newest video now.
+                if self.store.settings.auto_channels.len() > auto_channels {
+                    self.auto_look_at = self.now_ms;
                 }
                 // Another length: what does not fit goes at once, what now does comes with the
                 // pages loaded again.

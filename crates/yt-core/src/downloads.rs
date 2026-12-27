@@ -74,6 +74,9 @@ pub struct Entry {
     /// The playlist it was downloaded with: its id and title.
     #[serde(default)]
     pub playlist: Option<(String, String)>,
+    /// It came by itself, from a channel whose new videos are downloaded.
+    #[serde(default)]
+    pub auto: bool,
     /// YouTube's description of the files, without their addresses.
     #[serde(default)]
     pub video: Option<Value>,

@@ -299,7 +299,10 @@ fn work() {
                     match at {
                         Some(i) => {
                             s.view.jobs.remove(i);
-                            s.notes.push(tr("Downloaded: {}").replace("{}", &entry.title));
+                            // (One that came by itself does not speak up over what is watched.)
+                            if !entry.auto {
+                                s.notes.push(tr("Downloaded: {}").replace("{}", &entry.title));
+                            }
                             s.view.saved.insert(0, Saved { entry, dir: job.dir });
                         }
                         // Cancelled in its last moment.
@@ -316,7 +319,9 @@ fn work() {
                     match at {
                         Some(i) => {
                             let why = crate::net::classify(&format!("{e:#}")).map_or_else(|| e.to_string(), |n| tr(n.title()).to_string());
-                            s.notes.push(tr("Could not download {}").replace("{}", &s.view.jobs[i].entry.title));
+                            if !s.view.jobs[i].entry.auto {
+                                s.notes.push(tr("Could not download {}").replace("{}", &s.view.jobs[i].entry.title));
+                            }
                             s.view.jobs[i].state = JobState::Failed(why);
                         }
                         None => drop(dl::delete(&job.dir)),

@@ -49,6 +49,7 @@ const CATS: [(SettingsPage, ui::icon::Kind, &str); 11] = [
 /// The category a page is shown under (a sub-page under the category that opens it).
 fn category_of(page: SettingsPage) -> usize {
     let p = match page {
+        SettingsPage::AutoDownload => SettingsPage::Downloads,
         SettingsPage::Blocked | SettingsPage::Words | SettingsPage::Approved => SettingsPage::Content,
         SettingsPage::Markers | SettingsPage::Excluded => SettingsPage::SponsorBlock,
         SettingsPage::CardMenu => SettingsPage::Feed,
@@ -78,7 +79,7 @@ fn row_of_slot(slot: usize) -> usize {
 
 /// The pages a settings search looks through, in the order their results are listed (a sub-page
 /// right after the category that opens it). The blocked channels are content, not options.
-const SEARCHED: [SettingsPage; 16] = [
+const SEARCHED: [SettingsPage; 17] = [
     SettingsPage::Player,
     SettingsPage::Buttons,
     SettingsPage::Playback,
@@ -93,6 +94,7 @@ const SEARCHED: [SettingsPage; 16] = [
     SettingsPage::Content,
     SettingsPage::Words,
     SettingsPage::Approved,
+    SettingsPage::AutoDownload,
     SettingsPage::Remote,
     SettingsPage::About,
 ];
@@ -265,6 +267,8 @@ enum Item {
     Word(usize),
     /// An approved channel (by index in the settings): OK takes it off the list.
     Approved(usize),
+    /// A channel whose new videos are downloaded: OK takes it off the list.
+    AutoChannel(usize),
     /// A settings search result ([`Hit`]): OK goes to the option.
     Hit(SettingsPage, usize, &'static str),
     /// A card-menu item (by its place in `Settings::card_menu`): OK shows or hides it, Right
@@ -284,7 +288,7 @@ fn label_of(it: &Item, s: &Settings) -> Option<&'static str> {
         Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Reset(l, _) => Some(*l),
         Item::CardItem(i) => s.card_menu.get(*i).and_then(|k| card_label(k)),
         Item::Placed(o, i) => o.at(s, *i).and_then(|(_, k)| o.label(&k)),
-        Item::Blocked(_) | Item::Word(_) | Item::Approved(_) | Item::Excluded(_) | Item::Hit(..) => None,
+        Item::Blocked(_) | Item::Word(_) | Item::Approved(_) | Item::AutoChannel(_) | Item::Excluded(_) | Item::Hit(..) => None,
     }
 }
 
@@ -425,6 +429,8 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             v.extend((0..s.blocked_words.len()).map(Word));
             v
         }
+        SettingsPage::AutoDownload if s.auto_channels.is_empty() => vec![Info("No channels yet", |_| String::new())],
+        SettingsPage::AutoDownload => (0..s.auto_channels.len()).map(AutoChannel).collect(),
         SettingsPage::Approved if s.approved_channels.is_empty() => vec![Info("No approved channels yet", |_| String::new())],
         SettingsPage::Approved => (0..s.approved_channels.len()).map(Approved).collect(),
         SettingsPage::CardMenu => {
@@ -497,6 +503,12 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             }),
             Opt("Save downloads on", |s| if s.download_usb { "USB drive".into() } else { "This TV".into() }, |s, _| s.download_usb = !s.download_usb),
             Opt("Download while watching", |s| on_off(s.download_while_watching), |s, _| s.download_while_watching = !s.download_while_watching),
+            Page("Download new videos of", SettingsPage::AutoDownload),
+            Opt("Quality of new videos", |s| format!("{}p", s.auto_quality), |s, d| {
+                let all: Vec<u32> = crate::downloads::QUALITIES.into_iter().filter(|q| *q <= crate::downloads::max_height()).collect();
+                s.auto_quality = cycle(&all, s.auto_quality, d)
+            }),
+            Opt("Kept of each channel", |s| s.auto_keep.to_string(), |s, d| s.auto_keep = cycle(crate::auto_download::KEEP, s.auto_keep, d)),
             Info("Used by downloads", |cx| yt_core::downloads::size_text(cx.views.store.downloads.bytes())),
             Info("Free for downloads", |cx| {
                 let usb = cx.views.store.settings.download_usb;
@@ -867,6 +879,7 @@ fn title(page: SettingsPage) -> &'static str {
         SettingsPage::Blocked => "Blocked channels",
         SettingsPage::Words => "Blocked words",
         SettingsPage::Approved => "Approved channels",
+        SettingsPage::AutoDownload => "Download new videos of",
         SettingsPage::Markers => "Colours on the seek bar",
         SettingsPage::CardMenu => "Card menu",
     }
@@ -1053,6 +1066,12 @@ impl SettingsScreen {
                 } else if let Some(c) = reported_at(&cx.views.store.settings, *b).cloned() {
                     fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("{} unblocked").replace("{}", &c.name))));
                     fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.ai_reported.retain(|x| *x != c)))));
+                    fx.invalidate(plx_machine::present::Provenance::Input);
+                }
+            }
+            Some(Item::AutoChannel(a)) if dir >= 0 => {
+                if let Some(c) = cx.views.store.settings.auto_channels.get(*a).cloned() {
+                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.auto_channels.retain(|x| x.id != c.id)))));
                     fx.invalidate(plx_machine::present::Provenance::Input);
                 }
             }
@@ -1663,7 +1682,7 @@ impl SettingsScreen {
                 Item::Page(..) | Item::Hit(..) => chevron(p, right, r, faint),
                 // The value is content (a code, an address, a version) or translated where made.
                 Item::Info(_, get) => value(p, m, &get(cx), right, ty, r.w, if lens { glass::LENS_INK } else { ui::DIM }, focused),
-                Item::Approved(_) => value(p, m, crate::i18n::tr("Remove"), right, ty, r.w, faint, focused),
+                Item::Approved(_) | Item::AutoChannel(_) => value(p, m, crate::i18n::tr("Remove"), right, ty, r.w, faint, focused),
                 Item::Blocked(_) | Item::Word(_) => value(p, m, crate::i18n::tr("Unblock"), right, ty, r.w, faint, focused),
                 Item::Excluded(_) => value(p, m, crate::i18n::tr("Skip here again"), right, ty, r.w, faint, focused),
                 Item::Action(..) | Item::Reset(..) => 0.0,
@@ -1706,6 +1725,7 @@ impl SettingsScreen {
                 // A channel's name: shown as it is.
                 Item::Blocked(b) => s.blocked_channels.get(*b).cloned().or_else(|| reported_at(s, *b).map(|c| format!("{} (AiSList)", c.name))).unwrap_or_default(),
                 Item::Word(w) => s.blocked_words.get(*w).cloned().unwrap_or_default(),
+                Item::AutoChannel(a) => s.auto_channels.get(*a).map(|c| c.title.clone()).unwrap_or_default(),
                 Item::Approved(a) => s.approved_channels.get(*a).map(|c| c.title.clone()).unwrap_or_default(),
                 Item::CardItem(c) => s.card_menu.get(*c).map(|k| card_name(k)).unwrap_or_default(),
                 Item::Placed(Order::Tabs, _) => name.as_deref().and_then(Section::from_key).map(|x| crate::i18n::tr(&x.name(s)).to_string()).unwrap_or_default(),
@@ -1827,6 +1847,8 @@ fn hint(it: &Item) -> Option<&'static str> {
             "When a Watch later video ends" => "Once watched to the end, a video can leave the Watch later list of your YouTube account.",
             "Daily watch limit" => "Videos stop after this long each day, on this TV. Set a settings PIN so that only you can add time.",
             "Approved channels only" => "In child mode, only approved channels can be watched. To add one, switch child mode off and hold OK on the channel or one of its videos.",
+            "Download new videos of" => "Hold OK on a channel, or on one of its videos, to add it. New videos come while the app is open.",
+            "Kept of each channel" => "When a newer video has come, the oldest one that came by itself is deleted.",
             "Clear voices" => "Raises speech over music and noise, in the videos YouTube offers it for.",
             "Second language" => "Shows subtitles in another language too, smaller, above the first. Only when the video has them.",
             "Blocked words" => "Hides videos with a word or phrase in their title from Home, Subscriptions, search and suggestions.",

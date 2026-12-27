@@ -7,6 +7,7 @@ mod ai_channels;
 mod audio_only;
 mod ambient;
 mod approved;
+mod auto_download;
 mod crashtrace; // fatal-signal tracer -> /tmp/ytnative/crash.log (see `cargo xtask crash`)
 mod device;
 mod downloads;

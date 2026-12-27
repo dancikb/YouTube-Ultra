@@ -570,6 +570,11 @@ pub struct Settings {
     pub watch_limit_mins: u32,
     /// Words and phrases: videos with one in their title are hidden (`words.rs`).
     pub blocked_words: Vec<String>,
+    /// Channels whose new videos are downloaded (`crate::auto_download`), in which quality, and
+    /// how many of each are kept.
+    pub auto_channels: Vec<yt_core::channel_groups::ChannelRef>,
+    pub auto_quality: u32,
+    pub auto_keep: u32,
     /// Home and Subscriptions show only videos of this length (`crate::length::ALL`).
     pub video_length: String,
     /// In child mode, only the videos of `approved_channels` (`crate::approved`).
@@ -809,6 +814,9 @@ impl Default for Settings {
             blocked_channels: Vec::new(),
             watch_limit_mins: 0,
             blocked_words: Vec::new(),
+            auto_channels: Vec::new(),
+            auto_quality: 720,
+            auto_keep: 3,
             video_length: crate::length::ANY.into(),
             approved_only: false,
             approved_channels: Vec::new(),
