@@ -59,11 +59,11 @@ const MINIMIZE_WITHIN_MS: u32 = 1500;
 /// Whether a video can play in a small window at all: the picture is placed through the SDL
 /// exported window, which webOS 4 does not have (its video plane stays full screen).
 pub fn available() -> bool {
-    #[cfg(windows)]
+    #[cfg(feature = "sim")]
     {
         true
     }
-    #[cfg(not(windows))]
+    #[cfg(not(feature = "sim"))]
     {
         crate::vplane::exported_window()
     }

@@ -1,21 +1,38 @@
-//! Windows desktop simulator support (`cfg(windows)` only; the TV build never compiles this).
+//! Desktop simulator support (Linux, Windows; the `sim` feature only, the TV build never compiles this).
 //!
 //! The same app runs in a 1920x1080 SDL window on desktop OpenGL: `gl` forwards the GLES2 entry
 //! points, `player` replaces the webOS media pipeline with a fake clock, `remote` serves the key
 //! channel on localhost TCP, `shot` writes screenshots. `ls2`/`wl` (the stand-ins for the TV's
 //! luna-service2 and Wayland modules) are mounted in their place from `main.rs`.
 
+#[cfg(windows)]
 pub mod gl;
 pub mod player;
 pub mod shot;
 
-/// `%LOCALAPPDATA%\ytnative`: the data dir (token, accounts, settings) and runtime root.
+/// The data dir (token, accounts, settings) and runtime root: `YTNATIVE_SIM_DATA`, else
+/// `%LOCALAPPDATA%\ytnative`, else `~/.local/share/ytnative`.
 pub fn base_dir() -> std::path::PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    if let Some(d) = std::env::var_os("YTNATIVE_SIM_DATA") {
+        return d.into();
+    }
+    let home = || std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share").into_os_string());
+    let base = std::env::var_os("LOCALAPPDATA").or_else(home).map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("ytnative")
 }
 
+/// Local time offset from UTC in seconds.
+#[cfg(unix)]
+pub fn local_offset_secs() -> i64 {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
+    }
+}
+
 /// Local time offset from UTC in seconds (the MSVC CRT has no `tm_gmtoff`).
+#[cfg(windows)]
 pub fn local_offset_secs() -> i64 {
     extern "C" {
         fn _localtime64_s(out: *mut libc::tm, t: *const i64) -> i32;

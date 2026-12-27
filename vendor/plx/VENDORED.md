@@ -71,3 +71,5 @@ The ytnative simulator (`cargo xtask sim`, `crates/app/src/sim/`) builds these c
 - ui/src/dispatch.rs: `FrameReport::stopped_arrow` names an arrow pressed that moved nothing (the end
   of a list or of the page, or nothing seated), through a new `KeyFate::Stopped`; the dead-press
   count is unchanged (ytnative's mini player: such an arrow toward its window gives it the keys).
+- build_support/host_link.rs: takes the committed `vendor/nanosvg` headers instead of running
+  plx-native's `ci/deps.py`, so host builds work outside Windows too.

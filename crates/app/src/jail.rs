@@ -56,14 +56,14 @@ pub fn probe() {
     ));
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn readable() -> bool {
     let p = std::ffi::CString::new(RTKMEM).unwrap();
     unsafe { libc::access(p.as_ptr(), libc::R_OK) == 0 }
 }
 
 /// The simulator (built so the tests below run on Windows CI) has no jail.
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 fn readable() -> bool {
     true
 }
@@ -167,9 +167,9 @@ enum Failure {
 fn repair() -> Result<(), Failure> {
     let id = plx_base::paths::app_id();
     let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_string_lossy().into_owned())).unwrap_or_default();
-    #[cfg(not(windows))]
+    #[cfg(not(feature = "sim"))]
     let gid = unsafe { libc::getgid() };
-    #[cfg(windows)]
+    #[cfg(feature = "sim")]
     let gid = 0;
     let cmd = command(&dir, id, gid).ok_or(Failure::Unsupported)?;
     use crate::ls2::Luna;

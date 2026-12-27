@@ -54,7 +54,7 @@ pub fn start(enabled: bool, now_ms: u32) {
 
 /// Every frame: publishes when the half hour has passed (and never on the simulator).
 pub fn tick(now_ms: u32) {
-    if cfg!(windows) || !ENABLED.load(Ordering::Relaxed) || BUSY.load(Ordering::Relaxed) || GAVE_UP.load(Ordering::Relaxed) {
+    if cfg!(feature = "sim") || !ENABLED.load(Ordering::Relaxed) || BUSY.load(Ordering::Relaxed) || GAVE_UP.load(Ordering::Relaxed) {
         return;
     }
     let due = NEXT_AT.load(Ordering::Relaxed);
@@ -131,7 +131,7 @@ fn refresh(now_ms: u32) {
 
 /// Removes this app's cards, leaving every other app's list alone.
 fn clear() {
-    if cfg!(windows) {
+    if cfg!(feature = "sim") {
         return;
     }
     plx_base::task::spawn("home recommendations: clear", clear_now);

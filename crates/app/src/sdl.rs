@@ -65,15 +65,15 @@ extern "C" {
 pub const GL_ALPHA_BITS: u32 = 0x0D55;
 
 // Windows simulator only.
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 pub const SDL_GL_CONTEXT_PROFILE_CORE: c_int = 1;
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 pub const SDL_WINDOWPOS_CENTERED: c_int = 0x2FFF_0000;
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 pub const SDL_WINDOW_HIDDEN: u32 = 0x8;
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 pub const SDL_WINDOW_ALLOW_HIGHDPI: u32 = 0x2000;
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 extern "C" {
     pub fn SDL_GL_ResetAttributes();
     pub fn SDL_DestroyWindow(win: *mut c_void);

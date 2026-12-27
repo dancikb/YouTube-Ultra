@@ -1714,13 +1714,13 @@ impl AppRig {
         }
         // Engine B refused the speed: play this video again on the system player, from here.
         // webOS 4 has no other engine with a video plane (`vplane.rs`): back to normal speed.
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         let acb = crate::vplane::feed();
-        #[cfg(windows)]
+        #[cfg(feature = "sim")]
         let acb = false;
         // webOS TV Lite: engine B plays every video there (#56), so a restart "on the system
         // player" would only load engine B again and fail the same way (#62).
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         let acb = acb || crate::player::tv_lite();
         if self.player_view.rate_refused && self.system_restart.is_none() {
             self.player.status.lock().unwrap().rate_refused = false;
@@ -3273,7 +3273,7 @@ impl AppRig {
         let asked = self.pending_start.take().filter(|(v, _)| *v == video_id).map(|(_, ms)| ms);
         let card_secs = self.store.card_duration_ms(&video_id).map(|ms| ms / 1000);
         let start = crate::playback_rules::resume_start(rules, asked, stored, card_secs, self.store.card_is_live(&video_id), self.store.resume_point(&video_id));
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         {
             let codec = match s.codec {
                 crate::settings::Codec::Avc => crate::feed::VideoCodec::H264,
@@ -4192,7 +4192,7 @@ impl Rig<YtHost> for AppRig {
                 }
                 // "Same volume for every video" reaches the playing video too (the player sends
                 // the new volume on its next frame).
-                #[cfg(not(windows))]
+                #[cfg(not(feature = "sim"))]
                 {
                     self.player.same_volume = self.store.settings.same_volume;
                 }

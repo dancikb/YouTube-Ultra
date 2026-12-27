@@ -26,7 +26,7 @@ pub enum Engine {
     /// Engine B: the app demuxes and feeds the TV's decoder itself.
     Feed,
     /// The Windows simulator: no media pipeline at all.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(feature = "sim"), allow(dead_code))]
     Simulator,
 }
 

@@ -43,15 +43,20 @@ fn main() {
     }
     // ---- end TV link set ----------------------------------------------------------------------
 
-    if target.ends_with("windows-msvc") {
-        windows_sim(&root);
+    if std::env::var_os("CARGO_FEATURE_SIM").is_some() {
+        // On Linux plx_gfx's build script links SDL2, SDL2_ttf and libGL from the system
+        // (libsdl2-dev, libsdl2-ttf-dev), and libGL exports every entry point itself.
+        if target.ends_with("windows-msvc") {
+            windows_sdl(&root);
+            gl_trampolines();
+        }
+        sim_files();
     }
 }
 
-/// The Windows desktop simulator: link SDL2 / SDL2_ttf from `third_party/win` (fetched by
-/// `tools/fetch-sim-deps.ps1`), generate the GL forwarding trampolines, and stage the DLLs and
-/// fonts next to the built exe (the app loads fonts from its own directory).
-fn windows_sim(root: &std::path::Path) {
+/// The Windows simulator's SDL2 / SDL2_ttf, from `third_party/win` (fetched by
+/// `tools/fetch-sim-deps.ps1`), and their DLLs next to the built exe.
+fn windows_sdl(root: &std::path::Path) {
     let tp = root.join("third_party/win");
     let find = |prefix: &str| -> PathBuf {
         std::fs::read_dir(&tp)
@@ -70,7 +75,25 @@ fn windows_sim(root: &std::path::Path) {
     println!("cargo:rustc-link-search=native={}", ttf.display());
     println!("cargo:rustc-link-lib=dylib=SDL2");
     println!("cargo:rustc-link-lib=dylib=SDL2_ttf");
+    let exe_dir = exe_dir();
+    let _ = std::fs::copy(sdl.join("SDL2.dll"), exe_dir.join("SDL2.dll"));
+    let _ = std::fs::copy(ttf.join("SDL2_ttf.dll"), exe_dir.join("SDL2_ttf.dll"));
+}
 
+/// target/<profile>: the parent of OUT_DIR's `build` folder (OUT_DIR is
+/// target/<profile>/build/<pkg>-<hash>/out, and one level deeper, build/<pkg>/<hash>/out, from
+/// Cargo 1.100 on).
+fn exe_dir() -> PathBuf {
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    out.ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "build"))
+        .and_then(|b| b.parent())
+        .unwrap_or_else(|| out.ancestors().nth(3).unwrap())
+        .to_path_buf()
+}
+
+/// Windows' opengl32 exports GL 1.1 only: the forwarding trampolines of `sim/gl.rs`.
+fn gl_trampolines() {
     // GL trampolines: `jmp [table + 8*i]` per name, the table filled after context creation.
     let names_file = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/sim/gl_names.txt");
     println!("cargo:rerun-if-changed={}", names_file.display());
@@ -95,27 +118,21 @@ fn windows_sim(root: &std::path::Path) {
     );
     std::fs::write(out.join("gl_shim.rs"), code).unwrap();
 
-    // Stage runtime files next to the exe, in target/<profile>: the parent of OUT_DIR's `build`
-    // folder (OUT_DIR is target/<profile>/build/<pkg>-<hash>/out, and one level deeper,
-    // build/<pkg>/<hash>/out, from Cargo 1.100 on).
-    let exe_dir = out
-        .ancestors()
-        .find(|a| a.file_name().is_some_and(|n| n == "build"))
-        .and_then(|b| b.parent())
-        .unwrap_or_else(|| out.ancestors().nth(3).unwrap())
-        .to_path_buf();
+}
+
+/// The fonts next to the built simulator (the app loads them from its own directory).
+fn sim_files() {
+    let exe_dir = exe_dir();
     let copy = |from: PathBuf| {
         if let Some(name) = from.file_name() {
             let _ = std::fs::copy(&from, exe_dir.join(name));
         }
     };
-    copy(sdl.join("SDL2.dll"));
-    copy(ttf.join("SDL2_ttf.dll"));
     let pkg = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("pkg");
     println!("cargo:rerun-if-changed={}", pkg.display());
     for e in std::fs::read_dir(&pkg).unwrap().flatten() {
         let p = e.path();
-        if p.extension().and_then(|x| x.to_str()) == Some("ttf") || p.file_name().and_then(|n| n.to_str()) == Some("appinfo.json") {
+        if p.extension().and_then(|x| x.to_str()) == Some("ttf") || p.extension().and_then(|x| x.to_str()) == Some("bin") || p.file_name().and_then(|n| n.to_str()) == Some("appinfo.json") {
             copy(p);
         }
     }
@@ -132,7 +149,7 @@ fn link_tv_stubs(root: &std::path::Path) {
     println!("cargo:rerun-if-changed=../../tools/gen-stubs.py");
     println!("cargo:rerun-if-env-changed=YTNATIVE_STUBS_DIR");
     let stubs = std::env::var("YTNATIVE_STUBS_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("target/stubs"));
-    let python = std::env::var("PYTHON").unwrap_or_else(|_| "python".into());
+    let python = std::env::var("PYTHON").unwrap_or_else(|_| if cfg!(windows) { "python" } else { "python3" }.into());
     let st = std::process::Command::new(python)
         .arg(root.join("tools/gen-stubs.py"))
         .arg("--out")

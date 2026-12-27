@@ -126,9 +126,9 @@ fn device() -> (String, String) {
 /// log, and plx's event, crash and standard error logs in the runtime folder.
 fn log_files() -> Vec<(String, PathBuf)> {
     let mut paths: Vec<PathBuf> = Vec::new();
-    #[cfg(not(windows))]
+    #[cfg(not(feature = "sim"))]
     paths.extend(["/tmp/ytnative/crash.log", "/tmp/ytnative/crash.log.1", "/tmp/ytnative/ytnative.log"].map(PathBuf::from));
-    #[cfg(windows)]
+    #[cfg(feature = "sim")]
     paths.push(crate::sim::base_dir().join("crash.log"));
     use plx_base::paths::{in_runtime_dir, runtime_file};
     paths.push(plx_base::eventlog::events_log());
@@ -186,12 +186,12 @@ fn document(version: &str, model: &str, webos: &str, logs: &[(String, String)]) 
 /// A fresh random token: 128 bits as hex.
 fn token() -> String {
     let mut bytes = [0u8; 16];
-    #[cfg(not(windows))]
+    #[cfg(not(feature = "sim"))]
     let from_os = {
         use std::io::Read;
         std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).is_ok()
     };
-    #[cfg(windows)]
+    #[cfg(feature = "sim")]
     let from_os = false;
     if !from_os {
         // The standard library's hasher keys come from the system's random source.

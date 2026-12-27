@@ -1548,7 +1548,7 @@ impl Screen<YtHost> for PlayerScreen {
         };
         // Windows simulator: no media pipeline and no video plane; mark where the picture would be
         // (in the mini player's window the main loop marks it).
-        #[cfg(windows)]
+        #[cfg(feature = "sim")]
         if centre.is_none() && st.mini.is_none() {
             ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.06, 0.06, 0.07, 1.0]);
             ui::text(p, "Simulator: no video", 960.0, 470.0, 36, ui::DIM, ui::ALIGN_CENTER, false);
@@ -2366,12 +2366,12 @@ pub fn ending_text(st: &crate::host::PlayerView, s: &crate::settings::Settings) 
     }
 }
 
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 fn local_offset_secs() -> i64 {
     crate::sim::local_offset_secs()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn local_offset_secs() -> i64 {
     unsafe {
         let t = libc::time(std::ptr::null_mut());

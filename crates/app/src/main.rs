@@ -10,25 +10,25 @@ mod christmas;
 mod crashtrace; // fatal-signal tracer -> /tmp/ytnative/crash.log (see `cargo xtask crash`)
 mod device;
 mod edge;
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 mod feed;
-#[cfg_attr(windows, allow(dead_code))] // used by the TV-only feed engine
+#[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV-only feed engine
 mod feed_rules;
 mod host;
 mod images;
 mod input;
 mod i18n;
-#[cfg_attr(windows, allow(dead_code))] // the simulator has no jail; built for the tests
+#[cfg_attr(feature = "sim", allow(dead_code))] // the simulator has no jail; built for the tests
 mod jail;
 mod live_chat;
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 mod relaunch;
 mod saver;
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 mod voice;
 mod lounge;
 mod net;
-#[cfg_attr(windows, allow(dead_code))] // applied by the TV player only
+#[cfg_attr(feature = "sim", allow(dead_code))] // applied by the TV player only
 mod loudness;
 mod mini;
 mod next_up;
@@ -39,16 +39,16 @@ mod preview;
 mod recommended;
 // The Windows desktop simulator swaps the TV-only modules (LS2 bus, Wayland surface, FIFO remote)
 // for stand-ins under `sim/`; see `sim/mod.rs`.
-#[cfg_attr(windows, path = "sim/ls2.rs")]
+#[cfg_attr(feature = "sim", path = "sim/ls2.rs")]
 mod ls2;
 mod player;
-#[cfg_attr(windows, path = "sim/remote.rs")]
+#[cfg_attr(feature = "sim", path = "sim/remote.rs")]
 mod remote;
 mod screens;
 mod sdl;
 mod settings;
 mod signin;
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 mod sim;
 mod store;
 mod textin;
@@ -56,11 +56,11 @@ mod tvhealth;
 mod ui;
 mod update;
 mod whats_new;
-#[cfg_attr(windows, allow(dead_code))] // engine A and B's parts are used by the TV build only
+#[cfg_attr(feature = "sim", allow(dead_code))] // engine A and B's parts are used by the TV build only
 mod video_details;
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 mod vplane;
-#[cfg_attr(windows, path = "sim/wl.rs")]
+#[cfg_attr(feature = "sim", path = "sim/wl.rs")]
 mod wl;
 
 use host::{AppRig, YtArg, YtHost};
@@ -78,7 +78,7 @@ pub fn now_us() -> u64 {
 
 /// Persistent, writable, survives reinstall in the Developer Mode jail (plx-native's finding);
 /// falls back to the app's tmp dir.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn data_dir() -> std::path::PathBuf {
     let id = plx_base::paths::app_id();
     // Rooted TVs: next to the apps (kept as it was). Developer Mode only: the app runs as its own
@@ -122,7 +122,7 @@ fn data_dir() -> std::path::PathBuf {
 }
 
 /// A new file can be made in `dir` (and is removed again).
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn can_create_in(dir: &std::path::Path) -> bool {
     let probe = dir.join(format!(".probe.{}", std::process::id()));
     let ok = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
@@ -132,13 +132,13 @@ fn can_create_in(dir: &std::path::Path) -> bool {
 }
 
 /// `dir` holds the sign-in and the app may still write over it.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn owns_files_in(dir: &std::path::Path) -> bool {
     ["accounts.json", "token.json"].iter().any(|f| std::fs::OpenOptions::new().append(true).open(dir.join(f)).is_ok())
 }
 
 /// Copies the files of `from` that `to` lacks, so moving to another folder keeps the sign-in.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn copy_missing(from: &std::path::Path, to: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(from) else { return };
     for e in entries.flatten() {
@@ -154,7 +154,7 @@ fn copy_missing(from: &std::path::Path, to: &std::path::Path) {
 pub static DATA_TEMPORARY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Windows simulator: `%LOCALAPPDATA%\ytnative` (token, accounts, settings).
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 fn data_dir() -> std::path::PathBuf {
     let d = sim::base_dir();
     let _ = std::fs::create_dir_all(&d);
@@ -166,7 +166,7 @@ fn data_dir() -> std::path::PathBuf {
 /// simulator uses: the vendored renderer then compiles its GLES2 shaders behind a `#version 410
 /// core` preamble and binds a VAO), then an OpenGL ES 2.0 context (shaders as on the TV), then
 /// whatever the driver gives by default. Resolves the GL trampolines once a context exists.
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 unsafe fn sim_window() -> *mut std::os::raw::c_void {
     let (w, h) = std::env::var("YTNATIVE_SIM_WINDOW")
         .ok()
@@ -199,6 +199,7 @@ unsafe fn sim_window() -> *mut std::os::raw::c_void {
         }
         if !sdl::SDL_GL_CreateContext(win).is_null() {
             log(&format!("sim: {w}x{h} window, {name} context"));
+            #[cfg(windows)]
             sim::gl::load();
             return win;
         }
@@ -260,7 +261,7 @@ fn main() {
     START.get_or_init(Instant::now);
     // Simulator: plx's runtime root (event log, trigger files) under %LOCALAPPDATA%\ytnative\run,
     // before any plx path is resolved (the default is the TV's /tmp).
-    #[cfg(windows)]
+    #[cfg(feature = "sim")]
     if std::env::var_os("PLXNATIVE_RUNTIME_DIR").is_none() {
         let run = sim::base_dir().join("run");
         let _ = std::fs::create_dir_all(&run);
@@ -291,23 +292,23 @@ fn main() {
             log(&format!("SDL_Init failed: {}", sdl::error()));
             std::process::exit(1);
         }
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         relaunch::install();
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         voice::start();
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         net::start();
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         saver::start();
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         voice::repair();
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         plx_platform::webos::probe_info();
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         jail::probe();
-        #[cfg(windows)]
+        #[cfg(feature = "sim")]
         let win = sim_window();
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         let win = {
             for (a, v) in [
                 (sdl::SDL_GL_CONTEXT_PROFILE_MASK, sdl::SDL_GL_CONTEXT_PROFILE_ES),
@@ -374,7 +375,7 @@ fn main() {
         // opt in with YTNATIVE_SIM_LOUNGE=1.
         update::start_auto_check();
         recommended::start(recommended::wanted(&rig.store.settings), sdl::SDL_GetTicks());
-        let lounge_on = rig.store.settings.lounge_enabled && (!cfg!(windows) || std::env::var_os("YTNATIVE_SIM_LOUNGE").is_some());
+        let lounge_on = rig.store.settings.lounge_enabled && (!cfg!(feature = "sim") || std::env::var_os("YTNATIVE_SIM_LOUNGE").is_some());
         let mut lounge = if lounge_on {
             match lounge::Lounge::start(&rig.store.settings.device_name, rig.store.settings.dial_enabled) {
                 Ok(l) => Some(l),
@@ -411,7 +412,7 @@ fn main() {
         // A video from a phone or a link waiting for the page over the player to close
         // (`replace_player`): the player's entry, the page that was over it, and the video.
         let mut play_after_pop: Option<AfterPop> = None;
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         let mut plane_booted = false;
         while running {
             let now = sdl::SDL_GetTicks();
@@ -448,7 +449,7 @@ fn main() {
             }
             // Up: the TV has a keyboard. Not up 1.5 s after it was asked: closed by the viewer, or
             // (never seen) this TV has none, and Search gets ytnative's own keys back.
-            #[cfg(not(windows))]
+            #[cfg(not(feature = "sim"))]
             if textin::active() {
                 if sdl::SDL_IsScreenKeyboardShown(win) != 0 {
                     textin::note_shown();
@@ -659,7 +660,7 @@ fn main() {
                 }
             }
             // Simulator: the `end` token runs the fake clock to the video's end.
-            #[cfg(windows)]
+            #[cfg(feature = "sim")]
             if remote.as_mut().is_some_and(|r| r.take_end()) {
                 let end = rig.player_view.duration_ms;
                 rig.player.seek_to(end);
@@ -1121,7 +1122,7 @@ fn main() {
 
             let present = foreground && !blanked && (r.presented || had_input || input_echo > 0 || ui::take_animating() || plx_machine::idle::should_present(now) || plx_ui::tex::has_pending());
             // Simulator: a requested screenshot forces a full draw of the current state.
-            #[cfg(windows)]
+            #[cfg(feature = "sim")]
             let present = present || remote.as_ref().is_some_and(|r| r.shot_pending());
             if present {
                 let draw_t0 = Instant::now();
@@ -1167,7 +1168,7 @@ fn main() {
                 christmas.draw(&rig.store, pressed || !matches!(top, None | Some("browse" | "whats_new")) || d.surfaces_up().iter().any(|(_, n)| *n != "whats_new"), now);
                 sdl::glViewport(x, y, w, h);
                 tvhealth::draw();
-                #[cfg(windows)]
+                #[cfg(feature = "sim")]
                 if let Some(r) = remote.as_mut() {
                     let (mut dw, mut dh) = (0, 0);
                     sdl::SDL_GL_GetDrawableSize(win, &mut dw, &mut dh);
@@ -1191,7 +1192,7 @@ fn main() {
                 plx_machine::idle::note_present(now);
                 // The video plane's boot (webOS 4: the ACB handle) once a frame is up: after GL,
                 // SDL's app registration and the LS2 bus, as plx-native boots it.
-                #[cfg(not(windows))]
+                #[cfg(not(feature = "sim"))]
                 if !plane_booted {
                     plane_booted = true;
                     vplane::boot();
@@ -1212,12 +1213,12 @@ fn main() {
         // (SIGSEGV in libSDL2 on its timer thread while SDL_Quit and the libraries' exit
         // handlers freed what it used); the system releases the window, the bus and the rest
         // with the process anyway.
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         {
             rig.player.stop();
             libc::_exit(0);
         }
-        #[cfg(windows)]
+        #[cfg(feature = "sim")]
         sdl::SDL_Quit();
     }
 }
@@ -1298,7 +1299,7 @@ fn mini_draw(rig: &AppRig) {
     plx_gfx::gfx::clip_clear();
     let st = &rig.player_view;
     // Windows simulator: no video plane; mark where the picture would be, and what plays.
-    #[cfg(windows)]
+    #[cfg(feature = "sim")]
     {
         let s = &rig.store.settings;
         let corner = ["TL", "TR", "BL", "BR"][s.mini_corner.min(3) as usize];
@@ -1568,7 +1569,7 @@ fn color_key(act: &str, rig: &mut AppRig, d: &mut Dispatcher<YtHost>) {
 /// Hides LG's Magic Remote pointer (`SDL_webOSCursorVisibility(0)`); the compositor shows it again
 /// by itself on the next motion. Native SDL apps get no idle hide from the system, so the app does
 /// it: after a few seconds without motion, and at once on an arrow key (as plx-native does).
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn hide_cursor() {
     type F = unsafe extern "C" fn(std::ffi::c_int) -> std::ffi::c_int;
     static FN: std::sync::OnceLock<Option<F>> = std::sync::OnceLock::new();
@@ -1586,7 +1587,7 @@ fn hide_cursor() {
         unsafe { f(0) };
     }
 }
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 fn hide_cursor() {}
 
 enum Link {
@@ -1670,7 +1671,7 @@ mod deeplink_tests {
 /// Asks the TV to bring this app to the front (a phone cast to it while another app was there).
 fn bring_to_front() {
     log("lounge: bringing the app to the front for the phone's video");
-    #[cfg(not(windows))]
+    #[cfg(not(feature = "sim"))]
     std::thread::spawn(|| {
         let payload = format!(r#"{{"id":"{}"}}"#, plx_base::paths::app_id());
         match crate::ls2::Luna::sdl_app() {

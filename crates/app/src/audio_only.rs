@@ -26,7 +26,7 @@ const CARD_ALPHA: f32 = 0.42;
 
 /// The smallest video rung (short side) among the formats with a direct URL, for a stream that
 /// must keep a video track: the least video to download and decode.
-#[cfg_attr(windows, allow(dead_code))] // the TV-only feed engine uses it
+#[cfg_attr(feature = "sim", allow(dead_code))] // the TV-only feed engine uses it
 pub fn lowest_rung(formats: &[Value]) -> Option<u32> {
     let video = |f: &&Value| f["mimeType"].as_str().is_some_and(|m| m.starts_with("video/")) && yt_core::mpd::rung(f) > 0;
     let lowest = |direct: bool| formats.iter().filter(video).filter(|f| !direct || f["url"].is_string()).map(yt_core::mpd::rung).min();

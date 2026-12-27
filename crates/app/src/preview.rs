@@ -28,7 +28,7 @@ pub const DWELL_MS: u32 = 1500;
 /// player left running on a page nobody is watching.
 pub const MAX_SHOW_MS: u32 = 60_000;
 /// The preview's quality: small cards need no more, and the download stays cheap.
-#[cfg_attr(windows, allow(dead_code))] // used by the TV engine
+#[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
 pub const HEIGHT: u64 = 360;
 /// The pages whose cards preview (by screen name).
 const SCREENS: &[&str] = &["browse"];
@@ -134,7 +134,7 @@ pub fn plane_rect(r: [f32; 4], viewport: (i32, i32, i32, i32)) -> [i32; 4] {
 }
 
 /// The DASH manifest without its audio set: the preview is silent and takes no audio decoder.
-#[cfg_attr(windows, allow(dead_code))] // used by the TV engine
+#[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
 pub fn video_only(mpd: &str) -> Option<String> {
     let at = mpd.find("contentType=\"audio\"")?;
     let start = mpd[..at].rfind("<AdaptationSet")?;
@@ -147,12 +147,12 @@ pub fn video_only(mpd: &str) -> Option<String> {
 
 /// Manifests by video, so a card focused again (or the next time past it) asks YouTube nothing.
 /// A video that cannot preview is remembered too, for a shorter while.
-#[cfg_attr(windows, allow(dead_code))] // used by the TV engine
+#[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
 pub struct Cache {
     entries: Vec<(String, u64, Option<String>)>,
 }
 
-#[cfg_attr(windows, allow(dead_code))] // used by the TV engine
+#[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
 impl Cache {
     const CAP: usize = 16;
     /// Stream URLs live about six hours; half an hour keeps well inside that.
@@ -302,7 +302,7 @@ pub fn stop() {
 }
 
 /// The simulator: no media pipeline, nothing plays.
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 mod engine {
     #[derive(Default)]
     pub struct Engine;
@@ -319,7 +319,7 @@ mod engine {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 mod engine {
     use super::Cache;
     use crate::ls2::Luna;

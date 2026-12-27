@@ -9,14 +9,14 @@ pub fn rd_u32(ev: &[u8], at: usize) -> u32 {
 
 /// LG's SDL fork shifts `SDL_KeyboardEvent` by four bytes against upstream headers:
 /// +16 state (low byte pressed, bit 0x100 auto-repeat), +20 wcode (LG remote code), +24 sym.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 pub fn decode_key(ev: &[u8]) -> (u32, u32, u32) {
     (rd_u32(ev, 16), rd_u32(ev, 20), rd_u32(ev, 24))
 }
 
 /// Windows simulator: stock SDL2 layout (state u8@12, repeat u8@13, keysym.sym @20). The PC
 /// keyboard stands in for the remote: arrows, Enter = OK, Escape / Backspace = BACK.
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 pub fn decode_key(ev: &[u8]) -> (u32, u32, u32) {
     let state = ev[12] as u32 | if ev[13] != 0 { 0x100 } else { 0 };
     let sym = rd_u32(ev, 20);

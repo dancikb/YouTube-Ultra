@@ -145,7 +145,7 @@ fn stamp_path() -> std::path::PathBuf {
 /// At start: checks when the last check is older than `AUTO_EVERY_SECS` (in the simulator only
 /// with `YTNATIVE_SIM_UPDATE` set).
 pub fn start_auto_check() {
-    if cfg!(windows) && std::env::var_os("YTNATIVE_SIM_UPDATE").is_none() {
+    if cfg!(feature = "sim") && std::env::var_os("YTNATIVE_SIM_UPDATE").is_none() {
         return;
     }
     let last = std::fs::read_to_string(stamp_path()).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
@@ -187,7 +187,7 @@ pub fn install() {
     }
     plx_machine::present::wake_from_worker();
     crate::log(&format!("update: installing {} through Homebrew Channel", rel.version));
-    #[cfg(not(windows))]
+    #[cfg(not(feature = "sim"))]
     {
         let payload = serde_json::json!({"ipkUrl": rel.ipk_url, "ipkHash": rel.sha256, "id": plx_base::paths::app_id(), "subscribe": true}).to_string();
         let sent = match crate::ls2::Luna::wide(plx_base::paths::app_id()) {
@@ -201,12 +201,12 @@ pub fn install() {
             set(State::InstallFailed(NEEDS_HBCHANNEL.into()));
         }
     }
-    #[cfg(windows)]
+    #[cfg(feature = "sim")]
     set(State::InstallFailed("only possible on the TV".into()));
 }
 
 /// The bus refused this client the call (rather than the service failing it).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 pub(crate) fn refused(text: &str) -> bool {
     let t = text.to_lowercase();
     t.contains("not permitted") || t.contains("denied")
@@ -215,7 +215,7 @@ pub(crate) fn refused(text: &str) -> bool {
 /// Sends the install to Homebrew Channel. Some TVs (an LG BX on webOS 5) refuse the wide connection
 /// ("Not permitted to send to org.webosbrew.hbchannel.service"): then it goes once more over SDL's
 /// connection under the bare app id, whose "public" permission group covers Homebrew Channel.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn send_install(luna: &'static crate::ls2::Luna, payload: String, retry: bool) -> bool {
     let again = payload.clone();
     luna.subscribe("luna://org.webosbrew.hbchannel.service/install", &payload, move |reply| {

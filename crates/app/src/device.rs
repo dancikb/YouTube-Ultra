@@ -9,7 +9,7 @@
 use crate::settings::{Codec, Settings};
 
 /// The TV's media server lists every hardware decoder with its largest picture and frame rate.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 const CODEC_FILE: &str = "/etc/umediaserver/device_codec_capability_config.json";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,7 +75,7 @@ pub fn lists_decoder(json: &str, name: &str) -> Option<bool> {
 
 /// False only when the TV's decoder list is readable and names no AV1 (the webOS 4 sets: the C9's
 /// lists H.264, HEVC and VP9): engine B then never picks an AV1 format. Read once.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 pub fn av1_decoder() -> bool {
     static AV1: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *AV1.get_or_init(|| {
@@ -87,7 +87,7 @@ pub fn av1_decoder() -> bool {
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 pub fn detect() -> Option<Caps> {
     let (av1_height, vp9_height) = std::fs::read_to_string(CODEC_FILE).map(|s| decoder_heights(&s)).unwrap_or((0, 0));
     let mut c = Caps { panel_height: 0, hdr: false, av1_height, vp9_height };
@@ -128,7 +128,7 @@ pub fn detect() -> Option<Caps> {
     Some(c)
 }
 
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 pub fn detect() -> Option<Caps> {
     None
 }

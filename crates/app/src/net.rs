@@ -86,7 +86,7 @@ pub fn online() -> bool {
 }
 
 /// A change of the TV's connection: a return to online bumps [`online_gen`] and wakes the app.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 fn set_online(now: bool) {
     let was = ONLINE.swap(now, Ordering::Relaxed);
     if now != was {
@@ -99,13 +99,13 @@ fn set_online(now: bool) {
 }
 
 /// `isInternetConnectionAvailable` of a `getStatus` answer.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 fn available(msg: &str) -> Option<bool> {
     serde_json::from_str::<serde_json::Value>(msg).ok()?["isInternetConnectionAvailable"].as_bool()
 }
 
 /// Watches the TV's connection (once, in the background).
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 pub fn start() {
     plx_base::task::spawn("net", || {
         let luna = match crate::ls2::Luna::wide(plx_base::paths::app_id()) {

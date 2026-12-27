@@ -63,6 +63,9 @@ Windows desktop simulator (never touches the TV; needs tools/fetch-sim-deps.ps1 
   sim-shot [name]       save the simulator's next frame as target/shots/<name>.png
 ";
 
+/// The Python that has the `ziglang` wheel.
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("xtask: {e:#}");
@@ -224,16 +227,24 @@ fn luna(uri: &str, payload: &str) -> Result<String> {
 // ---------------------------------------------------------------- build & package
 
 fn build() -> Result<()> {
-    let st = Command::new("cargo")
-        .args(["build", "--release", "-p", "ytnative-app", "--target", TARGET])
-        .status()?;
+    let mut cargo = Command::new("cargo");
+    cargo.args(["build", "--release", "-p", "ytnative-app", "--target", TARGET]);
+    // .cargo/config.toml names the Windows wrappers; elsewhere the shell ones take their place.
+    if !cfg!(windows) {
+        let tools = std::env::current_dir()?.join("tools");
+        cargo
+            .env("CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_LINKER", tools.join("zig-cc-armv7.sh"))
+            .env("CC_armv7_unknown_linux_gnueabi", tools.join("zig-cc-armv7.sh"))
+            .env("AR_armv7_unknown_linux_gnueabi", tools.join("zig-ar.sh"));
+    }
+    let st = cargo.status()?;
     if !st.success() {
         bail!("cross build failed");
     }
     // Keep the linked binary (line tables + symbols) as ytnative.debug and ship a stripped copy.
     std::fs::create_dir_all(binary().parent().unwrap())?;
     std::fs::copy(linked_binary(), debug_binary())?;
-    let st = Command::new("python")
+    let st = Command::new(PYTHON)
         .args(["-m", "ziglang", "objcopy", "--strip-all"])
         .arg(linked_binary())
         .arg(binary())
@@ -265,7 +276,7 @@ fn textshape_lib() -> PathBuf {
 }
 
 fn build_textshape() -> Result<()> {
-    let st = Command::new("python")
+    let st = Command::new(PYTHON)
         .args(["-m", "ziglang", "cc", "-target", "arm-linux-gnueabi.2.17", "-mcpu=cortex_a9", "-shared", "-fPIC", "-O2"])
         .args(["-fvisibility=default", "-Wl,-soname,libass-plx.so.0", "-Wl,--allow-shlib-undefined", "-Wl,--build-id=sha1", "-s"])
         .args(["-Ithird_party/shaping/include", "native/textshape/ass_text.c", "-Ltarget/stubs"])
@@ -557,7 +568,7 @@ fn pull_sysroot() -> Result<()> {
 /// Link-only stub libraries (target/stubs/) from ci/symbols/*.txt; crates/app/build.rs runs the
 /// same generator, this is for running it by hand.
 fn stubs() -> Result<()> {
-    let st = Command::new("python").args(["tools/gen-stubs.py", "--out", "target/stubs"]).status().context("running python")?;
+    let st = Command::new(PYTHON).args(["tools/gen-stubs.py", "--out", "target/stubs"]).status().context("running python")?;
     if !st.success() {
         bail!("stub generation failed");
     }

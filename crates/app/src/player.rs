@@ -11,15 +11,15 @@
 //! The Windows simulator has no media pipeline: its `Player` (`sim/player.rs`) resolves the video
 //! for real (title, duration, captions, extras) and then runs a fake clock.
 
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 pub use crate::sim::player::Player;
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 use crate::ls2::Luna;
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::sync::{Arc, Mutex};
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 #[repr(C)]
 struct SdlRect {
     x: c_int,
@@ -28,17 +28,17 @@ struct SdlRect {
     h: c_int,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 type CreateFn = unsafe extern "C" fn(c_int) -> *const c_char;
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 type SetFn = unsafe extern "C" fn(*const c_char, *mut SdlRect, *mut SdlRect) -> c_int;
 /// (window, whole picture, part shown, where on the screen)
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 type CropFn = unsafe extern "C" fn(*const c_char, *mut SdlRect, *mut SdlRect, *mut SdlRect) -> c_int;
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 type DestroyFn = unsafe extern "C" fn(*const c_char);
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn sdl_sym<T>(name: &str) -> Option<T> {
     let c = CString::new(name).ok()?;
     let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c.as_ptr()) };
@@ -76,7 +76,7 @@ impl Zoom {
 }
 
 /// The part `[x, y, w, h]` of a `w`x`h` picture that `zoom` shows, in even pixels.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 fn zoom_crop(zoom: Zoom, w: i32, h: i32) -> [i32; 4] {
     let even = |v: i32| v & !1;
     let (cw, ch) = match zoom {
@@ -151,7 +151,7 @@ pub struct ExtrasPrefs {
     /// Use the subtitle state remembered for the video's channel, if any.
     pub channel_subtitles: bool,
     /// Report the playback to YouTube's watch history.
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(feature = "sim", allow(dead_code))]
     pub history: bool,
     /// The playlist the video plays in: the watch page then has its playlist panel and an up-next
     /// pick inside the playlist (without it, the pick is a recommendation).
@@ -225,7 +225,7 @@ pub struct Status {
     pub details: crate::video_details::Details,
     /// How much louder than YouTube's reference level the played audio is, in decibels (`None`:
     /// not reported); the "Same volume for every video" option turns the pipeline down by it.
-    #[cfg_attr(windows, allow(dead_code))] // the simulator has no pipeline to turn down
+    #[cfg_attr(feature = "sim", allow(dead_code))] // the simulator has no pipeline to turn down
     pub loudness_db: Option<f32>,
     /// A seek on its way: its target and when it was asked for (see [`Status::report_position`]).
     pub seek_hold: Option<(u64, std::time::Instant)>,
@@ -294,7 +294,7 @@ impl Status {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 pub struct Player {
     pub status: Arc<Mutex<Status>>,
     window: Option<CString>,
@@ -329,7 +329,7 @@ pub struct Player {
 /// left behind either finds the number moved on, or what it put there is taken out by that
 /// stop. Checked before taking the slot, it could pass, wait for the slot while a stop and the
 /// next start's worker went by, and then write over the newer result.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 fn publish<T>(slot: &Mutex<Option<T>>, live: &dyn Fn() -> bool, v: T) -> bool {
     let mut s = slot.lock().unwrap();
     if !live() {
@@ -342,7 +342,7 @@ fn publish<T>(slot: &Mutex<Option<T>>, live: &dyn Fn() -> bool, v: T) -> bool {
 /// Engine A's manifests of earlier starts (`play-N.mpd`, `live-N.m3u8`; each start writes its
 /// own, so a worker left behind cannot write over the one a newer start is loading, and the
 /// one-name files of earlier versions). Main thread, once the pipeline before is told to go.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn remove_manifests() {
     for e in std::fs::read_dir("/tmp/ytnative").into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -353,7 +353,7 @@ fn remove_manifests() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 struct Handoff {
     gen: u64,
     session: Arc<Mutex<Option<yt_core::session::Session>>>,
@@ -367,7 +367,7 @@ struct Handoff {
 /// it takes everything it can play: engine A has no video plane there. On webOS TV Lite (LG's
 /// budget sets, other brands') too: the system player there stops loading the video after a few seconds while
 /// it still reports playing (#56).
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn wants_feed(resolved: &yt_core::streams::Resolved, prefs: &crate::feed::Prefs, prefer: bool, for_speed: bool, acb: bool) -> bool {
     let Some(why) = feed_reason(resolved, prefs, prefer, for_speed, acb) else { return false };
     crate::log(&format!("player: engine B because of: {why}"));
@@ -375,7 +375,7 @@ fn wants_feed(resolved: &yt_core::streams::Resolved, prefs: &crate::feed::Prefs,
 }
 
 /// Why engine B takes this video (None: engine A plays it).
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn feed_reason(resolved: &yt_core::streams::Resolved, prefs: &crate::feed::Prefs, prefer: bool, for_speed: bool, acb: bool) -> Option<&'static str> {
     if !crate::feed::FeedPlayer::available() {
         return None;
@@ -401,17 +401,17 @@ fn feed_reason(resolved: &yt_core::streams::Resolved, prefs: &crate::feed::Prefs
 
 /// webOS TV Lite, on LG's budget sets (#62) and other brands' (JVC and others): `webos_name` in nyx's
 /// os_info is "webOS TV Lite" there and "webOS TV" on LG's own sets.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 pub(crate) fn tv_lite() -> bool {
     lite_name(&plx_platform::tv::device::info().name)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 fn lite_name(name: &str) -> bool {
     name.to_ascii_lowercase().contains("lite")
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 impl Player {
     pub fn new() -> Self {
         Player {
@@ -459,7 +459,7 @@ impl Player {
         self.stop();
         // Noted by `stop`: a restart has usually stopped the failed playback before it gets here.
         let refused = std::mem::take(&mut self.refused);
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         remove_manifests();
         if refused {
             // Reset on the worker: the session lock can be held across a network call.
@@ -483,7 +483,7 @@ impl Player {
         };
         drop(st);
         // 2019 Realtek TVs whose jail lacks /dev/rtkmem: the video path would abort the app.
-        #[cfg(not(windows))]
+        #[cfg(not(feature = "sim"))]
         if let Some(why) = crate::jail::blocks_video() {
             self.fail(&why);
             return;
@@ -848,13 +848,13 @@ impl Player {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
 /// Worker: resolve, write the manifest, load, subscribe, foreground, play.
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn run(
     luna: &'static Luna,
     video_id: &str,
@@ -1131,7 +1131,7 @@ fn run(
 
 /// Logs each kind of media event the first time it arrives in this run, so a problem report
 /// shows what a TV's pipeline reports (webOS TV Lite sets froze after seconds with no error, #56).
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn log_event_kind(v: &serde_json::Value) {
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let Some(obj) = v.as_object() else { return };
@@ -1144,7 +1144,7 @@ fn log_event_kind(v: &serde_json::Value) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn on_event(status: &Mutex<Status>, msg: &str) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
     log_event_kind(&v);
@@ -1187,7 +1187,7 @@ fn on_event(status: &Mutex<Status>, msg: &str) {
 /// Worker: reports playback to YouTube (watch history, resume position) on YouTube's own
 /// schedule until this playback stops (`gen` moves on with every start / stop, so the same video
 /// started again gets a tracker of its own instead of a second one).
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 fn track_history(video_id: &str, session: &Mutex<Option<yt_core::session::Session>>, status: &Arc<Mutex<Status>>, gen: &std::sync::atomic::AtomicU64, my_gen: u64) {
     // Signed out the reports come from the signed-out TV client, whose call needs the player
     // script prepared: done here, outside the session lock, as it is slow the first time (#69).

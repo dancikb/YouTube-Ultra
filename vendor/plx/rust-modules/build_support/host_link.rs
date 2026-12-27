@@ -74,6 +74,10 @@ pub fn emit(repo: &Path) {
 /// rename of a private file, so none sees another's partial download. The directory is relative to
 /// the repository, not `$HOME`, because some `make check` steps run with an empty home.
 fn stage_nanosvg(repo: &Path) {
+    // YouTube Ultra local change: the headers are committed in the repository's own vendor/nanosvg.
+    if repo.join("../nanosvg/nanosvgrast.h").is_file() {
+        return;
+    }
     // Both exist in every checkout, so `rerun-if-changed` can never name a missing path.
     println!("cargo:rerun-if-changed={}", repo.join("ci/dependencies.json").display());
     println!("cargo:rerun-if-changed={}", repo.join("ci/deps.py").display());
@@ -116,6 +120,7 @@ fn compile_svg(repo: &Path) {
         // Matches the Makefile's include set for this file.
         .arg(format!("-I{}", repo.join("src").display()))
         .arg(format!("-I{}", repo.join("vendor/nanosvg").display()))
+        .arg(format!("-I{}", repo.join("../nanosvg").display()))
         .status()
         .unwrap_or_else(|e| {
             panic!(

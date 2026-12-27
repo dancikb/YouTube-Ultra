@@ -33,7 +33,7 @@ static MINI: AtomicBool = AtomicBool::new(false);
 /// Search uses the TV's keyboard alone (on the TV, unless it never came up). The simulator keeps
 /// ytnative's keys, and so do the tests on every host (as on Windows, where CI runs them).
 pub fn exclusive() -> bool {
-    cfg!(not(windows)) && !cfg!(test) && may_open() && !MISSING.load(Ordering::SeqCst)
+    cfg!(not(feature = "sim")) && !cfg!(test) && may_open() && !MISSING.load(Ordering::SeqCst)
 }
 
 /// The TV's keyboard may be opened now: the setting, not over a video where it crashed, and
@@ -47,7 +47,7 @@ pub fn may_open() -> bool {
 /// again after the crash mark was cleared), so there it is not tried over a video at all; this
 /// does not go away with the mark.
 fn never_over_video() -> bool {
-    !cfg!(windows) && plx_platform::tv::device::info().major == 6
+    !cfg!(feature = "sim") && plx_platform::tv::device::info().major == 6
 }
 
 /// [`may_open`]'s rule: `wanted` by the setting, `mini`: the mini player is up, `crashed`: the
@@ -133,7 +133,7 @@ fn write_mark(v: &str) {
 /// Start-up (after the data folder is set): the TV's keyboard crashed the app on this TV, and the
 /// setting must be ytnative's keys.
 pub fn check_crash_mark() -> bool {
-    if cfg!(windows) {
+    if cfg!(feature = "sim") {
         return false;
     }
     let states: Vec<String> = marks().iter().map(|p| std::fs::read_to_string(p).unwrap_or_default()).collect();
@@ -168,7 +168,7 @@ fn crash_verdict(states: &[String]) -> (Option<&'static str>, bool, bool) {
 
 /// Settings: the TV's keyboard chosen again; the crash is forgotten.
 pub fn clear_crash_mark() {
-    for p in marks().iter().filter(|p| !cfg!(windows) && p.is_file()) {
+    for p in marks().iter().filter(|p| !cfg!(feature = "sim") && p.is_file()) {
         let _ = yt_core::fsutil::write_atomic(p, b"ok");
     }
     CRASHED_OVER_VIDEO.store(false, Ordering::SeqCst);
@@ -179,7 +179,7 @@ pub fn clear_crash_mark() {
 
 /// Main loop: around `SDL_StartTextInput` (`true` before, `false` once it returned).
 pub fn mark_opening(on: bool) {
-    if !cfg!(windows) {
+    if !cfg!(feature = "sim") {
         write_mark(opening_mark(on, video_open(), CRASHED_OVER_VIDEO.load(Ordering::SeqCst)));
     }
 }

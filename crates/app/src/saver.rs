@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 /// The TV's screen saver app (every saver, LG's or a Homebrew one, runs as it).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 const SAVER_APP: &str = "com.webos.app.screensaver";
 
 static POWER: AtomicBool = AtomicBool::new(false);
@@ -46,7 +46,7 @@ pub fn starts() -> u32 {
     STARTS.load(Relaxed)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 fn set(flag: &AtomicBool, now: bool) {
     if flag.swap(now, Relaxed) != now {
         if now {
@@ -58,21 +58,21 @@ fn set(flag: &AtomicBool, now: bool) {
 }
 
 /// tvpower's `getPowerState` answer says the saver shows: `None` when it has no state.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 fn power_saver(msg: &str) -> Option<bool> {
     let v: serde_json::Value = serde_json::from_str(msg).ok()?;
     Some(v["state"].as_str()? == "Screen Saver")
 }
 
 /// applicationManager's `running` answer lists the saver app: `None` when it has no list.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(feature = "sim", allow(dead_code))]
 fn saver_running(msg: &str) -> Option<bool> {
     let v: serde_json::Value = serde_json::from_str(msg).ok()?;
     Some(v["running"].as_array()?.iter().any(|a| a["id"].as_str() == Some(SAVER_APP)))
 }
 
 /// Watches the screen saver (once, in the background).
-#[cfg(not(windows))]
+#[cfg(not(feature = "sim"))]
 pub fn start() {
     plx_base::task::spawn("saver", || {
         let luna = match crate::ls2::Luna::wide(plx_base::paths::app_id()) {
@@ -95,7 +95,7 @@ pub fn start() {
     });
 }
 
-#[cfg(windows)]
+#[cfg(feature = "sim")]
 pub fn start() {}
 
 #[cfg(test)]
