@@ -853,6 +853,21 @@ fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// A download has one quality: it is played whatever quality the settings ask of a stream. One in
+/// VP9 or AV1 (above 1080p) goes to engine B, the only one of the two that takes it.
+#[cfg(not(feature = "sim"))]
+fn play_as_downloaded(r: &yt_core::streams::Resolved, prefs: &mut yt_core::streams::Prefs, feed: Option<(&mut crate::feed::Prefs, &mut bool)>) {
+    let Some(v) = r.adaptive.iter().find(|f| f["mimeType"].as_str().is_some_and(|m| m.starts_with("video/"))) else { return };
+    let (mime, h) = (v["mimeType"].as_str().unwrap_or(""), yt_core::mpd::rung(v));
+    prefs.max_height = prefs.max_height.max(h);
+    let Some((fp, prefer)) = feed else { return };
+    fp.max_height = fp.max_height.max(h as u32);
+    if !mime.contains("avc1") {
+        fp.codec = if mime.contains("av01") { crate::feed::VideoCodec::Av1 } else { crate::feed::VideoCodec::Vp9 };
+        *prefer = true;
+    }
+}
+
 /// Worker: resolve, write the manifest, load, subscribe, foreground, play.
 #[cfg(not(feature = "sim"))]
 fn run(
@@ -868,7 +883,14 @@ fn run(
     live: &dyn Fn() -> bool,
     gen: u64,
 ) -> anyhow::Result<bool> {
-    let resolved = {
+    // A video downloaded to this TV plays from here, with or without a connection.
+    let copy = crate::downloads::local(video_id, prefs.audio_only);
+    let offline = copy.is_some();
+    let (mut prefs, mut feed) = (prefs, feed);
+    let resolved = if let Some(r) = copy {
+        play_as_downloaded(&r, &mut prefs, feed.as_mut().map(|f| (&mut f.0, &mut f.1)));
+        r
+    } else {
         let mut g = session.lock().unwrap();
         crate::host::take_reset(&mut g);
         if g.is_none() {
@@ -905,7 +927,8 @@ fn run(
     // segments in (2026-12-17), and a live stream has no TV-client wait to save.
     let for_feed = !(prefs.audio_only && !resolved.is_live && resolved.audio_mpd(&prefs).is_some())
         && feed.as_ref().is_some_and(|(fp, prefer, for_speed, _)| feed_reason(&resolved, fp, *prefer, *for_speed, window_id.is_none()).is_some());
-    let resolved = if (resolved.is_live || !for_feed)
+    let resolved = if !offline
+        && (resolved.is_live || !for_feed)
         && yt_core::streams::fast_start()
         && !yt_core::streams::from_tv_client(&resolved)
         && start_ms.unwrap_or(0) <= RING_RESUME_LIMIT_MS

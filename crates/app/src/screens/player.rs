@@ -694,6 +694,18 @@ impl PlayerScreen {
                 self.osd_sel = None;
                 fx.push(Fx::Nav(NavOp::Present(YtArg::SleepMenu)));
             }
+            OSD_DOWNLOAD => {
+                let v = &cx.views.player.video_id;
+                let d = &cx.views.store.downloads;
+                if let Some(j) = d.job_of(v) {
+                    fx.push(Fx::App(YtFx::Toast(j.text())));
+                } else if d.saved(v).is_some() {
+                    fx.push(Fx::App(YtFx::Toast("Already downloaded".into())));
+                } else if !v.is_empty() {
+                    self.osd_sel = None;
+                    super::menu::ask_download(crate::host::Wanted::Video(v.clone()), cx, fx);
+                }
+            }
             OSD_QUEUE => {
                 self.enter_rows(cx);
             }

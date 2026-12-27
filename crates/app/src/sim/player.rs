@@ -51,7 +51,10 @@ impl Player {
         let max_h = prefs.max_height;
         let mpd_prefs = prefs.clone();
         let spawned = plx_base::task::spawn("play", move || {
-            let r = crate::host::with_session(&session, |s| s.resolve(&video_id));
+            let r = match crate::downloads::local(&video_id, prefs.audio_only) {
+                Some(r) => Ok(r),
+                None => crate::host::with_session(&session, |s| s.resolve(&video_id)),
+            };
             match r {
                 Ok(resolved) => {
                     {

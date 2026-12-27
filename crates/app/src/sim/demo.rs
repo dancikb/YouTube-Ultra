@@ -72,6 +72,34 @@ fn short(n: usize) -> Item {
         endpoint: Some(Endpoint::Watch { video_id: format!("short{n:06}"), playlist_id: None, params: None }), ..video(n * 3 + 1) }
 }
 
+/// The picture of a demo video by its id.
+pub fn thumb(id: &str) -> String {
+    let n: usize = id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0);
+    format!("demo:{}/{n}", if id.starts_with("short") { "short" } else { "video" })
+}
+
+/// A few finished downloads and one under way.
+pub fn downloads() -> crate::downloads::View {
+    use yt_core::downloads::{Entry, Kind};
+    let e = |it: Item, kind: Kind, height: u32, mb: u64, list: Option<&str>| Entry {
+        title: it.title,
+        author: it.channel.unwrap_or_default(),
+        secs: it.badge.as_deref().and_then(crate::store::parse_duration).unwrap_or(41_000) / 1000,
+        kind,
+        height,
+        want_height: height,
+        bytes: mb * 1_037_000,
+        playlist: list.map(|t| (t.into(), t.into())),
+        id: it.id,
+        ..Default::default()
+    };
+    let mut saved: Vec<Entry> = [3, 11, 24, 35, 47].iter().enumerate().map(|(i, n)| e(video(*n), Kind::Video, [1080, 2160, 720, 1080, 1080][i], 96 + 61 * i as u64, None)).collect();
+    saved.extend((0..6).map(|n| e(video(n * 3 + 50), Kind::Video, 1080, 140 + n as u64 * 9, Some("Sunday cooking"))));
+    saved.extend((3..7).map(|n| e(short(n), Kind::Short, 1080, 9 + n as u64, None)));
+    saved.extend([5, 13, 27].iter().map(|n| e(video(*n), Kind::Audio, 0, 14, None)));
+    crate::downloads::View::demo(saved, vec![e(video(18), Kind::Video, 1080, 326, None)])
+}
+
 fn playlist(n: usize, title: &str) -> Item {
     Item {
         kind: ItemKind::Playlist,

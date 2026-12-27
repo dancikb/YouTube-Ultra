@@ -183,10 +183,11 @@ fn face(i: usize, me: &PlayerScreen, cx: &Cx<'_, YtHost>) -> (Kind, Look) {
         OSD_REPEAT => s.playback_mode != PlaybackMode::PlayNext,
         OSD_DIM => me.dimmed || s.screen_off_armed,
         OSD_SLEEP => cx.views.store.sleep.is_some(),
+        OSD_DOWNLOAD => cx.views.store.downloads.saved(&st.video_id).is_some(),
         _ => false,
     };
     let off = (i == OSD_COMMENTS && no_comments(cx)) || (i == OSD_INFO && no_info(cx));
-    let filled = matches!(i, OSD_PLAY | OSD_PREV | OSD_NEXT) || (on && matches!(i, OSD_LIKE | OSD_DISLIKE | OSD_SAVE | OSD_SLEEP));
+    let filled = matches!(i, OSD_PLAY | OSD_PREV | OSD_NEXT) || (on && matches!(i, OSD_LIKE | OSD_DISLIKE | OSD_SAVE | OSD_SLEEP | OSD_DOWNLOAD));
     (kind, Look { focused: false, on, off, filled })
 }
 

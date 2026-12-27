@@ -9,6 +9,7 @@ mod ambient;
 mod christmas;
 mod crashtrace; // fatal-signal tracer -> /tmp/ytnative/crash.log (see `cargo xtask crash`)
 mod device;
+mod downloads;
 mod edge;
 #[cfg(not(feature = "sim"))]
 mod feed;
@@ -1156,6 +1157,8 @@ fn main() {
                     let c = ui::bg_rgb();
                     plx_gfx::gfx::frame_clear(c.0, c.1, c.2);
                 }
+                // Glass blurs this frame's page, not the one it was first drawn over.
+                plx_gfx::gfx::blur_invalidate();
                 preview::begin_draw();
                 plx_ui::guard(|| {
                     d.draw(&mut rig, true);

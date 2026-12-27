@@ -12,6 +12,11 @@ use yt_core::model::{Endpoint, ItemKind};
 /// plays inside a playlist of its own (a mix, a playlist card that starts its first video) starts
 /// that playlist instead.
 pub fn open_card_in(card: &Card, list: &[Card], fx: &mut Effects<'_, YtHost>) {
+    // A download under way: what can be done with it.
+    if card.item.id.starts_with(crate::downloads::JOB_ID) {
+        fx.push(Fx::Nav(NavOp::Present(YtArg::Menu(card.elem))));
+        return;
+    }
     if let Some(v) = card.video_id() {
         let q = match &card.item.endpoint {
             Some(Endpoint::Watch { playlist_id: Some(pl), .. }) if !pl.is_empty() => {
@@ -104,6 +109,7 @@ pub fn play_key_card(ev: &plx_machine::machine::ScreenEvent<YtHost>, cx: &Cx<'_,
 
 /// What activating a card does: play a video, open a channel / playlist, run a search.
 pub fn open_card(card: &Card, fx: &mut Effects<'_, YtHost>) {
+    crate::downloads::opened(&card.item.id);
     let arg = match (&card.item.endpoint, card.item.kind) {
         (Some(Endpoint::Watch { video_id, playlist_id, .. }), _) if !video_id.is_empty() => {
             YtArg::Player { video_id: video_id.clone(), playlist: playlist_id.clone() }
@@ -157,6 +163,7 @@ pub fn empty_text(key: &FeedKey) -> (&'static str, &'static str) {
         // Signed out (signed in, Home is never empty): YouTube recommends from what this TV
         // watched (#69).
         FeedKey::Section(crate::store::Section::Home) => ("Nothing here yet", "Home fills with recommendations once you watch a few videos."),
+        FeedKey::Section(crate::store::Section::Downloads) => ("No downloads yet", "Hold OK on a video and choose Download to watch it without a connection."),
         k if k.channel_sort() == Some(yt_core::channel_videos::Sort::Live) => ("No live streams on this channel", ""),
         _ => ("Nothing here yet", ""),
     }
@@ -216,11 +223,40 @@ fn toast_top(mini: bool, corner: u8, size: u8) -> f32 {
 
 /// [`toast`] with its top at `y` (the player raises it above its controls).
 pub fn toast_at(p: Painter, cx: &Cx<'_, YtHost>, y: f32) {
-    let Some((msg, _)) = &cx.views.store.toast else { return };
+    let Some((msg, _)) = &cx.views.store.toast else { return download_note(p, cx, y) };
     let w = toast_width(crate::i18n::tr(msg));
     let r = Rect::new((1920.0 - w) / 2.0, y, w, 70.0);
     crate::glass::panel(p, r, 35.0);
     ui::text(p, msg, 960.0, r.y + 19.0, 28, ui::WHITE, ui::ALIGN_CENTER, false);
+}
+
+/// The download under way, for a moment after it was started: its picture, how far it is, and the
+/// share of it in red along the bottom.
+fn download_note(p: Painter, cx: &Cx<'_, YtHost>, y: f32) {
+    let store = &cx.views.store;
+    let Some(j) = store.download_note.and(store.downloads.jobs.iter().find(|j| j.state == crate::downloads::JobState::Running)) else { return };
+    let r = Rect::new((1920.0 - 760.0) / 2.0, y - 40.0, 760.0, 110.0);
+    crate::glass::panel(p, r, 30.0);
+    let pic = Rect::new(r.x + 14.0, r.y + 14.0, 146.0, 82.0);
+    let tex = store.feed(&FeedKey::Section(crate::store::Section::Downloads)).and_then(|f| f.cards.iter().find(|c| c.item.id.starts_with(crate::downloads::JOB_ID) && c.video_id() == Some(&j.entry.id))).map_or(0, |c| plx_ui::tex::resolve_wh_on(0, &c.thumb, 480, 270, false).0);
+    if tex != 0 {
+        p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], pic, 16.0, ui::dimmed(ui::WHITE));
+    } else {
+        ui::fill(p, pic, 16.0, [1.0, 1.0, 1.0, 0.10]);
+    }
+    let x = pic.x + pic.w + 22.0;
+    let room = r.x + r.w - 30.0 - x;
+    ui::text_cut(p, cx.measure, &j.entry.title, x, r.y + 14.0, room, 25, ui::WHITE, ui::ALIGN_LEFT, true);
+    let waiting = store.downloads.jobs.iter().filter(|j| j.state == crate::downloads::JobState::Waiting).count();
+    let mut line = j.text();
+    if waiting > 0 {
+        line += &format!("  \u{00B7}  {}", crate::i18n::tr("{} waiting").replace("{}", &waiting.to_string()));
+    }
+    ui::text_raw(p, &line, x, r.y + 48.0, 22, ui::DIM, ui::ALIGN_LEFT, false);
+    ui::text_raw(p, &format!("{}%", j.percent()), x + room, r.y + 48.0, 22, ui::WHITE, ui::ALIGN_RIGHT, true);
+    let bar = Rect::new(x, r.y + 84.0, room, 6.0);
+    ui::fill(p, bar, 3.0, [1.0, 1.0, 1.0, 0.18]);
+    ui::fill(p, Rect::new(bar.x, bar.y, (bar.w * j.percent() as f32 / 100.0).max(6.0), bar.h), 3.0, ui::accent());
 }
 
 /// A toast's pill width for `text` at 28 px: Latin-like letters about 14 px, the full-width ones

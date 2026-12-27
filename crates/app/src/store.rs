@@ -26,6 +26,8 @@ pub enum Section {
     Shorts,
     /// The account's own uploads.
     MyVideos,
+    /// Videos kept on this TV (`crate::downloads`).
+    Downloads,
     /// YouTube Kids' home (`yt_core::kids`).
     Kids,
 }
@@ -38,6 +40,7 @@ impl Section {
         Section::Channels,
         Section::History,
         Section::Library,
+        Section::Downloads,
         Section::MyVideos,
         Section::Music,
         Section::Gaming,
@@ -57,6 +60,7 @@ impl Section {
             Section::Channels => "channels",
             Section::History => "history",
             Section::Library => "library",
+            Section::Downloads => "downloads",
             Section::Music => "music",
             Section::Gaming => "gaming",
             Section::News => "news",
@@ -92,6 +96,7 @@ impl Section {
             Section::Notifications => "Notifications",
             Section::Shorts => "Shorts",
             Section::MyVideos => "My videos",
+            Section::Downloads => "Downloads",
             Section::Kids => "Kids",
         }
     }
@@ -115,7 +120,7 @@ impl Section {
     /// What a YouTube Kids profile can open: its home, the channels it follows, its history and
     /// YouTube Kids' own home (the others answer "invalid argument" or nothing).
     pub fn for_kids(self) -> bool {
-        matches!(self, Section::Home | Section::Subscriptions | Section::Channels | Section::History | Section::Kids)
+        matches!(self, Section::Home | Section::Subscriptions | Section::Channels | Section::History | Section::Downloads | Section::Kids)
     }
 
     /// The section can be in the sidebar for this viewer (signed in or not, child mode or not, a
@@ -153,6 +158,8 @@ impl Section {
             Section::Shorts => "FEshorts",
             Section::Kids => "FEkids_home",
             Section::MyVideos => "FEmy_videos",
+            // On this TV: `crate::downloads::page`.
+            Section::Downloads => "FEdownloads",
         }
     }
 }
@@ -435,6 +442,10 @@ pub struct Store {
     /// "Play next": videos the viewer queued, played in order before YouTube's up next. For
     /// this run only, unless "Keep Play next after closing" is on.
     pub play_next: Vec<yt_core::local_playlists::Video>,
+    /// The downloads, as last changed.
+    pub downloads: crate::downloads::View,
+    /// Until when the download under way is shown over the page (it was just started).
+    pub download_note: Option<u32>,
     /// The playlists on this TV (saved by the Rig after every change).
     pub local: yt_core::local_playlists::Store,
     /// The video last selected in Subscriptions ("Remember position in Subscriptions", #38).
@@ -603,7 +614,7 @@ impl Store {
         let base = if append { self.cards(k).len() } else { 0 };
         // Lists rebuilt after an edit on this TV keep their cards' elements, so focus stays on
         // the same video (or list) when the order changes.
-        let reuse: HashMap<String, u32> = if !append && matches!(k, FeedKey::Local(_) | FeedKey::Section(Section::Library)) {
+        let reuse: HashMap<String, u32> = if !append && matches!(k, FeedKey::Local(_) | FeedKey::Section(Section::Library | Section::Downloads)) {
             self.cards(k).iter().map(|c| (c.item.id.clone(), c.elem)).collect()
         } else {
             Default::default()
@@ -1116,7 +1127,7 @@ impl<'a> Filter<'a> {
             hide_upcoming: (home && s.hide_upcoming_home) || (subs && s.hide_upcoming_subscriptions) || (channel && s.hide_upcoming_channels),
             hide_streams: subs && s.hide_streams_subscriptions,
             hide_ai: s.hide_ai_channels && k.recommends(),
-            everything: matches!(k, FeedKey::Local(_)),
+            everything: matches!(k, FeedKey::Local(_) | FeedKey::Section(Section::Downloads)),
         }
     }
 

@@ -73,6 +73,16 @@ enum Act {
     PlayWith(String, bool, bool),
     /// Add to / remove from "Play next": (video, add).
     PlayNext(Video, bool),
+    /// Into "Play next" before what is in it already.
+    PlayFirst(Video),
+    /// The download sheet, or the download itself when a quality is set.
+    Download(crate::host::Wanted),
+    /// Download up to this height (0: the sound alone).
+    DownloadAt(crate::host::Wanted, u32),
+    /// Delete a download, or stop one (by its key).
+    DownloadRemove(String),
+    DownloadRetry(String),
+    DownloadRemoveAll,
     Pin(String, String, Option<String>),
     /// Show this channel's videos in the TV's home row: (title, browse id, params).
     HomeFeed(String, String, Option<String>),
@@ -174,7 +184,9 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::OpenSection(s) => super::browse::section_icon(*s),
         Act::Play(_) | Act::PlayWith(..) | Act::PlayList(_, false) => K::Play,
         Act::PlayList(_, true) | Act::ShufflePlaylist | Act::Reshuffle => K::Shuffle,
-        Act::PlayNext(_, true) => K::ListPlus,
+        Act::PlayNext(_, true) | Act::PlayFirst(_) => K::ListPlus,
+        Act::Download(_) | Act::DownloadRetry(_) => K::Download,
+        Act::DownloadRemove(_) | Act::DownloadRemoveAll => K::Trash,
         Act::PlayNext(_, false) | Act::LocalRemove(..) | Act::HideContinue(..) => K::Minus,
         Act::QueueMove(..) | Act::LocalMove(..) => K::List,
         Act::Share(..) => K::Share,
@@ -386,31 +398,41 @@ const SUB_STYLES: &[&str] = &["outline", "shadow", "box"];
 const SUB_FONTS: &[&str] = &["default", "sans", "serif", "mono", "roboto"];
 
 /// Card-menu item kinds, in the default order, with their settings labels.
-pub const CARD_ITEMS: [(&str, &str); 23] = [
+pub const CARD_ITEMS: [(&str, &str); 25] = [
     ("play", "Card menu: Play"),
     ("play_start", "Card menu: Play from the start"),
-    ("play_private", "Card menu: Play without history"),
     ("play_next", "Card menu: Play next"),
+    ("play_last", "Card menu: Play last"),
     ("play_all", "Card menu: Play all and Shuffle"),
     ("tv_order", "Card menu: Remove and move videos in a playlist on this TV"),
     ("open", "Card menu: Open channel / playlist"),
     ("tv_manage", "Card menu: Rename and delete a playlist on this TV"),
-    ("groups", "Card menu: Channel groups"),
-    ("pin", "Card menu: Pin to the tab bar"),
     ("watch_later", "Card menu: Save to Watch later"),
     ("playlist", "Card menu: Save to playlist"),
-    ("watched", "Card menu: Mark as watched"),
-    ("copy_list", "Card menu: Copy a playlist"),
+    ("download", "Card menu: Download"),
+    ("share", "Card menu: Share"),
     ("youtube", "Card menu: YouTube's items"),
-    ("more_from", "Card menu: More from channel"),
-    ("block", "Card menu: Block channel"),
-    ("sponsorblock", "Card menu: SponsorBlock on this channel"),
+    ("watched", "Card menu: Mark as watched"),
+    ("groups", "Card menu: Channel groups"),
+    ("pin", "Card menu: Pin to the tab bar"),
+    ("copy_list", "Card menu: Copy a playlist"),
     ("subscribe", "Card menu: Subscribe / unsubscribe"),
+    ("more_from", "Card menu: More from channel"),
     ("info", "Card menu: Video info & chapters"),
     ("comments", "Card menu: Comments"),
-    ("share", "Card menu: Share"),
+    ("play_private", "Card menu: Play without history"),
+    ("sponsorblock", "Card menu: SponsorBlock on this channel"),
+    ("block", "Card menu: Block channel"),
     ("report_ai", "Card menu: Report as AI channel"),
 ];
+
+/// Downloads `w` at the quality set for downloads, or asks for one.
+pub fn ask_download(w: crate::host::Wanted, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+    match cx.views.store.settings.download_quality {
+        0 => fx.push(Fx::Nav(NavOp::Present(YtArg::Download(w)))),
+        q => fx.push(Fx::App(YtFx::Download(w, q))),
+    }
+}
 
 /// Moves section `key` one place up (`d` < 0) or down among the tabs, past any
 /// key of a section this build does not have.
@@ -618,7 +640,10 @@ impl MenuScreen {
                 if cx.views.store.play_next.iter().any(|q| q.video_id == v) {
                     tagged.push(("play_next", tr("Remove from Play next").to_string(), Act::PlayNext(video, false)));
                 } else {
-                    tagged.push(("play_next", tr("Play next").to_string(), Act::PlayNext(video, true)));
+                    tagged.push(("play_next", tr("Play next").to_string(), Act::PlayFirst(video.clone())));
+                    if !cx.views.store.play_next.is_empty() {
+                        tagged.push(("play_last", tr("Play last").to_string(), Act::PlayNext(video, true)));
+                    }
                 }
                 // A video of a playlist on this TV: take it out, or move it in the list.
                 let store = cx.views.store;
@@ -727,6 +752,21 @@ impl MenuScreen {
                 if !cx.views.store.kids {
                     tagged.push(("watch_later", tr("Save to Watch later").to_string(), Act::User(UserAction::WatchLater(v.to_string()))));
                 }
+                // The card's own download on the Downloads tab, else the video's.
+                let dl = &cx.views.store.downloads;
+                let own = crate::downloads::card_key(&card.item.id);
+                let key = if own != v && own.strip_suffix(".audio") == Some(v) { own.to_string() } else { v.to_string() };
+                let live = matches!(card.item.kind, yt_core::model::ItemKind::Live | yt_core::model::ItemKind::Upcoming);
+                if let Some(j) = dl.job(&key).or_else(|| dl.job_of(v)) {
+                    if matches!(j.state, crate::downloads::JobState::Failed(_)) {
+                        tagged.push(("download", tr("Try the download again").to_string(), Act::DownloadRetry(j.entry.key())));
+                    }
+                    tagged.push(("download", tr("Cancel download").to_string(), Act::DownloadRemove(j.entry.key())));
+                } else if let Some(s) = dl.saved.iter().find(|s| s.entry.key() == key) {
+                    tagged.push(("download", tr("Delete download").to_string(), Act::DownloadRemove(s.entry.key())));
+                } else if !live {
+                    tagged.push(("download", tr("Download").to_string(), Act::Download(crate::host::Wanted::Video(v.to_string()))));
+                }
                 tagged.push(("playlist", tr("Save to playlist\u{2026}").to_string(), Act::PickPlaylist(card.local_video().unwrap_or_else(|| Video::new(v)))));
             }
             // The card's own YouTube menu (Not interested, Don't recommend channel, Remove from
@@ -781,7 +821,9 @@ impl MenuScreen {
         }
         let s = &cx.views.store.settings;
         let rank = |k: &str| s.card_menu.iter().position(|x| x == k).unwrap_or(usize::MAX);
-        tagged.sort_by_key(|(k, _, _)| rank(k)); // stable: items of one kind keep their order
+        // The card of a download under way is about that first.
+        let job = card.is_some_and(|c| c.item.id.starts_with(crate::downloads::JOB_ID));
+        tagged.sort_by_key(|(k, _, _)| if job && *k == "download" { (0, 0) } else { (1, rank(k)) }); // stable: items of one kind keep their order
         let _ = kind;
         acts.extend(tagged.into_iter().filter(|(k, _, _)| !s.card_menu_hidden.iter().any(|h| h == k)).map(|(_, l, a)| (l, a)));
         acts.push((tr("Close").to_string(), Act::Close));
@@ -905,6 +947,41 @@ impl MenuScreen {
             .collect();
         let m = Self::make(entry, tr("Sleep timer").to_string(), acts).at_side();
         m.refocus.set(Some(cur));
+        m
+    }
+
+    /// Asks before every download is deleted; the harmless answer has the focus.
+    pub fn downloads_clear(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
+        let d = &cx.views.store.downloads;
+        let all = tr("Delete {} of downloads").replace("{}", &yt_core::downloads::size_text(d.bytes()));
+        let m = Self::make(entry, tr("Delete all downloads?").to_string(), vec![(all, Act::DownloadRemoveAll), (tr("Keep them").to_string(), Act::Close)]);
+        m.refocus.set(Some(1));
+        m
+    }
+
+    /// The download sheet: how good the picture is to be, with what that means, or the sound alone.
+    pub fn download(entry: EntryId, what: crate::host::Wanted, cx: &Cx<'_, YtHost>) -> Self {
+        use crate::host::Wanted;
+        let st = cx.views.player;
+        // The video playing tells which qualities it has.
+        let known = matches!(&what, Wanted::Video(v) if *v == st.video_id && !st.qualities.is_empty() && !crate::downloads::is_saved(v));
+        let tv = crate::downloads::max_height();
+        let mut acts: Vec<(String, Act)> = crate::downloads::QUALITIES
+            .iter()
+            .filter(|q| **q <= tv && (!known || st.qualities.iter().any(|x| x.0 == **q)))
+            .map(|&q| (format!("{q}p"), Act::DownloadAt(what.clone(), q)))
+            .collect();
+        acts.push((tr("Audio only").to_string(), Act::DownloadAt(what.clone(), 0)));
+        let title = match &what {
+            Wanted::Video(_) => tr("Download video"),
+            Wanted::List(_) => tr("Download playlist"),
+        };
+        let at = acts.iter().position(|(_, a)| matches!(a, Act::DownloadAt(_, 1080))).unwrap_or(0);
+        let mut m = Self::make(entry, title.to_string(), acts);
+        if known {
+            m = m.at_side();
+        }
+        m.refocus.set(Some(at));
         m
     }
 
@@ -1107,6 +1184,16 @@ impl MenuScreen {
                 (v, cur) if v.len() > 1 => format!("{}  \u{203A}", v[cur].0),
                 _ => format!("{}  \u{203A}", crate::i18n::tr(if s.subtitles { "On" } else { "Off" })),
             },
+            Act::DownloadAt(_, q) => tr(match q {
+                0 => "Sound, no picture",
+                2160 => "Sharpest, largest file",
+                1440 => "Sharper than Full HD",
+                1080 => "Full HD",
+                720 => "HD, about half the size",
+                480 => "Small file",
+                _ => "Smallest file",
+            })
+            .to_string(),
             Act::AudioOnly => format!("{}  \u{203A}", crate::i18n::tr(if cx.views.player.audio_only { "On" } else { "Off" })),
             Act::SubSize => format!("{}  \u{203A}", s.subtitle_size),
             Act::SubColor => format!("{}  \u{203A}", crate::i18n::tr(&s.subtitle_color)),
@@ -1452,8 +1539,33 @@ impl MenuScreen {
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
                 fx.push(Fx::Nav(NavOp::Push(YtArg::Info)));
             }
+            Act::Download(w) => {
+                // The sheet takes this menu's place.
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+                ask_download(w.clone(), cx, fx);
+            }
+            Act::DownloadAt(w, q) => {
+                fx.push(Fx::App(YtFx::Download(w.clone(), *q)));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::DownloadRemove(key) => {
+                fx.push(Fx::App(YtFx::DownloadRemove(key.clone())));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::DownloadRemoveAll => {
+                fx.push(Fx::App(YtFx::DownloadRemoveAll));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::DownloadRetry(key) => {
+                fx.push(Fx::App(YtFx::DownloadRetry(key.clone())));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::PlayFirst(v) => {
+                fx.push(Fx::App(YtFx::PlayNext { video: v.clone(), add: true, first: true }));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
             Act::PlayNext(v, add) => {
-                fx.push(Fx::App(YtFx::PlayNext { video: v.clone(), add: *add }));
+                fx.push(Fx::App(YtFx::PlayNext { video: v.clone(), add: *add, first: false }));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::VideoInfo(v) => {

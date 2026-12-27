@@ -28,9 +28,9 @@ const JOB: &str = "job.json";
 /// Kept free on the drive: a TV with a full disk misbehaves in ways nobody links to this app.
 pub const KEEP_FREE: u64 = 200 << 20;
 /// Bytes asked for at a time; between two of them a download can be stopped.
-const WINDOW: u64 = crate::demux::ranged::PARALLEL * crate::demux::ranged::MAX_RANGE;
+const WINDOW: u64 = 6 << 20;
 /// New connections after this many windows: YouTube slows a connection down as it carries more.
-const WINDOWS_PER_CLIENT: u32 = 2;
+const WINDOWS_PER_CLIENT: u32 = 4;
 /// Failures in a row without a byte in between before a download gives up.
 const TRIES: u32 = 5;
 const MAX_CAPTIONS: usize = 12;

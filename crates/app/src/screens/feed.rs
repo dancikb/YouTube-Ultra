@@ -66,11 +66,13 @@ const PIN_BTN: u32 = 0x7900_0004;
 const FILTER_BTN: u32 = 0x7900_0005;
 /// A channel group's rename and delete.
 const EDIT_BTN: u32 = 0x7900_0006;
+/// Downloads a playlist's videos.
+const DL_BTN: u32 = 0x7900_0007;
 const BTN_H: f32 = 56.0;
 
 /// The buttons of the page's own line (Subscribe; Play all and Shuffle; a channel's view chips).
 fn is_button(elem: u32) -> bool {
-    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || elem == FILTER_BTN || elem == EDIT_BTN || (SORT_BASE..SORT_BASE + SORTS as u32).contains(&elem)
+    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || elem == FILTER_BTN || elem == EDIT_BTN || elem == DL_BTN || (SORT_BASE..SORT_BASE + SORTS as u32).contains(&elem)
 }
 
 /// A channel sort's name in the interface language.
@@ -176,6 +178,9 @@ impl FeedScreen {
             } else {
                 (SHUFFLE_BTN, Some(K::Shuffle), tr("Shuffle").into(), false, false, false)
             });
+            if !self.key.is_queue() {
+                v.push((DL_BTN, Some(K::Download), tr("Download").into(), false, false, false));
+            }
         } else if matches!(self.key, FeedKey::Group(_)) {
             v.push((EDIT_BTN, Some(K::Pencil), tr("Edit group").into(), false, false, false));
         } else if let FeedKey::Search { params, .. } = &self.key {
@@ -423,6 +428,10 @@ impl Machine<YtHost> for FeedScreen {
             }
             ScreenEvent::Activate(e @ (PLAY_BTN | SHUFFLE_BTN)) => {
                 self.play_all(*e == SHUFFLE_BTN, cx, fx);
+                return Handled::Yes;
+            }
+            ScreenEvent::Activate(DL_BTN) => {
+                super::menu::ask_download(crate::host::Wanted::List(self.key.clone()), cx, fx);
                 return Handled::Yes;
             }
             ScreenEvent::Activate(FILTER_BTN) => {

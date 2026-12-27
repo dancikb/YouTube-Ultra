@@ -157,6 +157,7 @@ pub fn section_icon(s: Section) -> ui::icon::Kind {
         Section::Notifications => K::Bell,
         Section::Shorts => K::Shorts,
         Section::MyVideos => K::User,
+        Section::Downloads => K::Download,
         Section::Kids => K::Star,
     }
 }

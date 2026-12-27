@@ -80,6 +80,10 @@ pub enum YtArg {
     SpeedMenu,
     /// The player's sleep timer button: how long until it stops.
     SleepMenu,
+    /// The download sheet: which quality, or the sound alone.
+    Download(Wanted),
+    /// "Delete all downloads", asked once more.
+    DownloadsClear,
     /// The player's subtitles button: off, or one of the video's subtitle languages.
     SubtitleMenu,
     /// The player's quality button: the qualities the video has.
@@ -152,6 +156,8 @@ impl ScreenArg for YtArg {
             YtArg::Chapters => 16,
             YtArg::SpeedMenu => 17,
             YtArg::SleepMenu => 49,
+            YtArg::Download(_) => 50,
+            YtArg::DownloadsClear => 51,
             YtArg::SubtitleMenu => 38,
             YtArg::QualityMenu => 47,
             YtArg::BellMenu => 34,
@@ -195,6 +201,14 @@ pub enum PinPurpose {
     OpenSettings,
     /// Switch to an account protected by a password: (account id, stored hash).
     SwitchAccount(String, String),
+}
+
+/// What the download sheet is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    Video(String),
+    /// The videos of a playlist's page.
+    List(FeedKey),
 }
 
 /// What a name typed on the keyboard is for.
@@ -328,6 +342,12 @@ pub enum YtFx {
     Minimize,
     /// The sleep timer: this many minutes from now (0: off). See `store::SleepTimer`.
     SetSleep(u32),
+    /// Download it up to this height (0: the sound alone).
+    Download(Wanted, u32),
+    /// Delete a download or stop it (by its key), and try a failed one again.
+    DownloadRemove(String),
+    DownloadRetry(String),
+    DownloadRemoveAll,
     TogglePause,
     /// OK in the player: skip an offered SponsorBlock segment, else toggle pause.
     OkInPlayer,
@@ -358,7 +378,8 @@ pub enum YtFx {
     SignOut,
     Toast(String),
     /// Add the video to "Play next" (or take it out).
-    PlayNext { video: yt_core::local_playlists::Video, add: bool },
+    /// Into "Play next" (`first`: before what is in it already) or out of it.
+    PlayNext { video: yt_core::local_playlists::Video, add: bool, first: bool },
     /// Audio only on or off (the player's options): the playing video again from here.
     SetAudioOnly(bool),
     /// The live chat panel opened on (video id, the chat's first continuation if known), or
@@ -455,6 +476,8 @@ impl Mounter<YtHost> for Mount {
             YtArg::PlayerMenu => Box::new(screens::menu::MenuScreen::player(entry, cx)),
             YtArg::SpeedMenu => Box::new(screens::menu::MenuScreen::speeds(entry, cx)),
             YtArg::SleepMenu => Box::new(screens::menu::MenuScreen::sleep(entry, cx)),
+            YtArg::DownloadsClear => Box::new(screens::menu::MenuScreen::downloads_clear(entry, cx)),
+            YtArg::Download(w) => Box::new(screens::menu::MenuScreen::download(entry, w.clone(), cx)),
             YtArg::SubtitleMenu => Box::new(screens::menu::MenuScreen::subtitles(entry, cx)),
             YtArg::QualityMenu => Box::new(screens::menu::MenuScreen::qualities(entry, cx)),
             YtArg::BellMenu => Box::new(screens::menu::MenuScreen::bell(entry, cx)),
@@ -913,6 +936,7 @@ impl AppRig {
             rig.store.play_next = yt_core::local_playlists::load_queue();
         }
         rig.show_queue();
+        crate::downloads::rescan();
         rig.refresh_accounts();
         rig.refresh_groups();
         // Fetch the client profiles (remote override, cached) off the main thread.
@@ -1056,6 +1080,77 @@ impl AppRig {
         self.local_feeds();
         if self.store.feeds.contains_key(&FeedKey::Section(Section::Library)) {
             self.show_library();
+        }
+    }
+
+    /// The Downloads tab, from what is on this TV.
+    fn show_downloads(&mut self) {
+        let page = crate::downloads::page(&self.store.downloads);
+        self.store.apply(&FeedKey::Section(Section::Downloads), page, false);
+    }
+
+    /// Every frame: takes over what changed in the downloads.
+    fn follow_downloads(&mut self, now_ms: u32) {
+        let st = &self.player_view;
+        let streams = matches!(st.phase, Phase::Resolving | Phase::Loading | Phase::Playing) && !crate::downloads::is_saved(&st.video_id);
+        crate::downloads::hold(streams && !self.store.settings.download_while_watching);
+        if self.store.download_note.is_some_and(|until| now_ms > until) {
+            self.store.download_note = None;
+        }
+        let Some((view, notes)) = crate::downloads::take() else { return };
+        self.store.downloads = view;
+        self.show_downloads();
+        if let Some(n) = notes.into_iter().last() {
+            self.store.toast(n, now_ms);
+        }
+    }
+
+    /// The records of the videos asked for: the video by its card or as it plays, a playlist's
+    /// loaded videos.
+    fn to_download(&self, w: &Wanted, height: u32) -> Vec<yt_core::downloads::Entry> {
+        use yt_core::downloads::{Entry, Kind};
+        let of = |c: &crate::store::Card, playlist: Option<(String, String)>| {
+            let v = c.local_video()?;
+            let live = matches!(c.item.kind, yt_core::model::ItemKind::Live | yt_core::model::ItemKind::Upcoming);
+            (!live).then(|| Entry {
+                kind: match () {
+                    _ if height == 0 => Kind::Audio,
+                    _ if c.item.kind == yt_core::model::ItemKind::Short => Kind::Short,
+                    _ => Kind::Video,
+                },
+                id: v.video_id,
+                title: v.title,
+                author: v.channel,
+                secs: v.duration_secs,
+                want_height: height,
+                playlist,
+                ..Default::default()
+            })
+        };
+        match w {
+            Wanted::Video(id) => {
+                let card = self.store.feeds.values().flat_map(|f| f.cards.iter()).find(|c| c.video_id() == Some(id));
+                let st = &self.player_view;
+                let playing = (st.video_id == *id).then(|| Entry {
+                    id: id.clone(),
+                    title: st.title.clone(),
+                    author: st.author.clone(),
+                    secs: st.duration_ms / 1000,
+                    kind: if height == 0 { Kind::Audio } else { Kind::Video },
+                    want_height: height,
+                    ..Default::default()
+                });
+                let bare = || Entry { id: id.clone(), kind: if height == 0 { Kind::Audio } else { Kind::Video }, want_height: height, ..Default::default() };
+                vec![card.and_then(|c| of(c, None)).or(playing).unwrap_or_else(bare)]
+            }
+            Wanted::List(key) => {
+                let id = match key {
+                    FeedKey::Browse { id, .. } | FeedKey::Local(id) => id.clone(),
+                    _ => return Vec::new(),
+                };
+                let title = self.store.feed(key).map(|f| f.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| crate::i18n::tr("Playlist").to_string());
+                self.store.cards(key).iter().filter_map(|c| of(c, Some((id.clone(), title.clone())))).collect()
+            }
         }
     }
 
@@ -1881,6 +1976,7 @@ impl AppRig {
                 self.subtitle_language_was = self.store.settings.subtitle_language.clone();
             }
         }
+        self.follow_downloads(now_ms);
         if let Some((_, until)) = &self.store.toast {
             if now_ms > *until {
                 self.store.toast = None;
@@ -3257,7 +3353,12 @@ impl AppRig {
             self.phone_video = None;
         }
         self.speed_picked = false;
-        let audio_only = self.audio_only_pick.unwrap_or(self.store.settings.audio_only);
+        // A sound-only download opened from the Downloads tab.
+        let audio_copy = crate::downloads::as_audio(&video_id);
+        if audio_copy && !again {
+            self.audio_only_pick = None;
+        }
+        let audio_only = self.audio_only_pick.unwrap_or(self.store.settings.audio_only || audio_copy);
         self.audio_only_video = audio_only.then(|| video_id.clone());
         let s = &self.store.settings;
         let audio_track = self.audio_choice.as_ref().filter(|(v, _)| *v == video_id).map(|(_, t)| t.clone());
@@ -3958,6 +4059,40 @@ impl Rig<YtHost> for AppRig {
                 self.show_local(&key);
                 _out.invalidate(plx_machine::present::Provenance::Lifecycle);
             }
+            YtFx::Load(FeedKey::Section(Section::Downloads)) => {
+                self.show_downloads();
+                crate::downloads::rescan();
+                _out.invalidate(plx_machine::present::Provenance::Lifecycle);
+            }
+            YtFx::Download(w, height) => {
+                let usb = self.store.settings.download_usb;
+                let entries = self.to_download(&w, height);
+                let msg = match (entries.len(), crate::downloads::add(entries, usb)) {
+                    (0, _) => Some(crate::i18n::tr("Live streams cannot be downloaded").to_string()),
+                    (_, Err(e)) => Some(e),
+                    (_, Ok(0)) => Some(crate::i18n::tr("Already downloaded").to_string()),
+                    // One shows itself (`common::download_note`).
+                    (_, Ok(1)) => None,
+                    (_, Ok(n)) => Some(crate::i18n::tr("Downloading {} videos").replace("{}", &n.to_string())),
+                };
+                match msg {
+                    Some(m) => self.store.toast(m, self.now_ms),
+                    None => {
+                        self.store.toast = None;
+                        self.store.download_note = Some(self.now_ms.wrapping_add(7000));
+                    }
+                }
+            }
+            YtFx::DownloadRemove(key) => {
+                let running = self.store.downloads.job(&key).is_some();
+                crate::downloads::remove(&key);
+                self.store.toast(if running { "Download cancelled" } else { "Download deleted" }, self.now_ms);
+            }
+            YtFx::DownloadRetry(key) => crate::downloads::retry(&key),
+            YtFx::DownloadRemoveAll => {
+                crate::downloads::remove_all();
+                self.store.toast("All downloads deleted", self.now_ms);
+            }
             // Signed out: the Library shows the playlists on this TV only.
             YtFx::Load(FeedKey::Section(Section::Library)) if !self.store.signed_in => {
                 self.library_page = None;
@@ -4418,12 +4553,13 @@ impl Rig<YtHost> for AppRig {
                 self.spawn_live_chat(from, poll);
             }
             YtFx::LiveChat(None) => self.store.live_chat.close(),
-            YtFx::PlayNext { video, add } => {
+            YtFx::PlayNext { video, add, first } => {
                 self.store.play_next.retain(|v| v.video_id != video.video_id);
                 let msg = if add {
-                    self.store.play_next.push(video);
+                    let at = if first { 0 } else { self.store.play_next.len() };
+                    self.store.play_next.insert(at, video);
                     let n = self.store.play_next.len();
-                    if n == 1 { crate::i18n::tr("Plays next").to_string() } else { crate::i18n::tr("Plays next ({} in the queue)").replace("{}", &n.to_string()) }
+                    if first || n == 1 { crate::i18n::tr("Plays next").to_string() } else { crate::i18n::tr("Added to the queue, number {}").replace("{}", &n.to_string()) }
                 } else {
                     crate::i18n::tr("Removed from Play next").to_string()
                 };

@@ -172,6 +172,13 @@ fn fetch_one(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, Pos
     if let Some((w, h, rgba)) = crate::sim::demo::picture(url) {
         return Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() });
     }
+    // The picture of a download, on this TV.
+    if let Some(path) = url.strip_prefix(crate::downloads::FILE) {
+        let bytes = std::fs::read(path).map_err(|_| PosterError::Fetch)?;
+        let (w, h, rgba) = plx_gfx::img::img_decode_owned(&bytes).ok_or(PosterError::Decode)?;
+        let (w, h, rgba) = downscale(w, h, rgba);
+        return Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() });
+    }
     let bytes = yt_core::net::get_with_frontend_fallback(http, url, FETCH_TIMEOUT, crate::log).and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).map_err(|_| PosterError::Fetch)?;
     let (w, h, rgba) = plx_gfx::img::img_decode_owned(&bytes).ok_or(PosterError::Decode)?;
     // Storyboard sheets also light the bars around a narrow picture (ambient mode).

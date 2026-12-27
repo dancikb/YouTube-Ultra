@@ -128,6 +128,8 @@ pub fn switch(p: Painter, r: Rect, on: bool) {
 /// The page under a sheet, darkened.
 pub fn scrim(p: Painter, a: f32) {
     ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, a]);
+    // The sheet on it blurs the darkened page, not what the tab bar took of the bright one.
+    plx_gfx::gfx::blur_invalidate();
 }
 
 /// The shade scrolled content sinks into under the tab bar.

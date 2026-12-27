@@ -477,7 +477,20 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
         SettingsPage::Root => Vec::new(),
         SettingsPage::Excluded if s.sb_excluded_channels.is_empty() => vec![Info("SponsorBlock is on for every channel", |_| String::new())],
         SettingsPage::Excluded => (0..s.sb_excluded_channels.len()).map(Excluded).collect(),
-        SettingsPage::Downloads => Vec::new(),
+        SettingsPage::Downloads => vec![
+            Opt("Download quality", |s| if s.download_quality == 0 { "Ask each time".into() } else { format!("{}p", s.download_quality) }, |s, d| {
+                let all: Vec<u32> = std::iter::once(0).chain(crate::downloads::QUALITIES.into_iter().filter(|q| *q <= crate::downloads::max_height())).collect();
+                s.download_quality = cycle(&all, s.download_quality, d)
+            }),
+            Opt("Save downloads on", |s| if s.download_usb { "USB drive".into() } else { "This TV".into() }, |s, _| s.download_usb = !s.download_usb),
+            Opt("Download while watching", |s| on_off(s.download_while_watching), |s, _| s.download_while_watching = !s.download_while_watching),
+            Info("Used by downloads", |cx| yt_core::downloads::size_text(cx.views.store.downloads.bytes())),
+            Info("Free for downloads", |cx| {
+                let usb = cx.views.store.settings.download_usb;
+                crate::downloads::free(usb).map_or_else(|| crate::i18n::tr(if usb { "No USB drive" } else { "Unknown" }).to_string(), yt_core::downloads::size_text)
+            }),
+            Action("Delete all downloads", |fx| fx.push(Fx::Nav(NavOp::Present(YtArg::DownloadsClear)))),
+        ],
         SettingsPage::Player => vec![
             Page("Player buttons", SettingsPage::Buttons),
             Opt("OK button during playback", |s| s.ok_action.label().into(), |s, d| s.ok_action = cycle(OkAction::ALL, s.ok_action, d)),
@@ -1755,6 +1768,10 @@ fn hint(it: &Item) -> Option<&'static str> {
             "Hide AI channels (AiSList)" => "Leaves out channels on the community list of AI-made videos.",
             "Hide tab labels" => "Only the icons in the tab bar; the selected tab keeps its name.",
             "Link with TV code (after restart)" => "Lets the YouTube app on a phone play on this TV.",
+            "Download quality" => "Up to 1080p plays on every LG TV. Larger files need more room and a TV that shows 4K.",
+            "Save downloads on" => "A USB drive holds far more than the TV itself. Its downloads are there while the drive is plugged in.",
+            "Download while watching" => "Switch this off if videos stop to load while something downloads.",
+            "Free for downloads" => "The app always leaves 200 MB free on the drive.",
             "Problem report" => "A log to send along when something does not work.",
             _ => return None,
         },

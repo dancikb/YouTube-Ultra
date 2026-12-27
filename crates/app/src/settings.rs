@@ -614,6 +614,12 @@ pub struct Settings {
     pub ui_scale: u8,
     /// Card menu: item kinds in display order (see `screens::menu::CARD_ITEMS`) and the hidden ones.
     pub card_menu: Vec<String>,
+    /// The quality of new downloads (its height); 0 asks each time.
+    pub download_quality: u32,
+    /// New downloads go to the USB drive instead of the TV.
+    pub download_usb: bool,
+    /// Downloads go on while a video streams.
+    pub download_while_watching: bool,
     pub card_menu_hidden: Vec<String>,
     /// Cards per grid row / shelf: 3 (large), 4 (default) or 5 (small).
     pub card_columns: u8,
@@ -785,7 +791,7 @@ impl Default for Settings {
             original_titles: false,
             // The tabs, in their order; every other section is in the "More" sheet. The inbox is
             // the bell beside them.
-            sections: ["home", "shorts", "subscriptions", "library", "notifications"].map(String::from).to_vec(),
+            sections: ["home", "shorts", "subscriptions", "library", "downloads", "notifications"].map(String::from).to_vec(),
             boot_section: "home".into(),
             remember_subs_position: false,
             idle_blank_secs: 0,
@@ -803,6 +809,9 @@ impl Default for Settings {
             background: "black".into(),
             titles_under: true,
             ui_scale: 100,
+            download_quality: 0,
+            download_usb: false,
+            download_while_watching: true,
             card_menu: crate::screens::menu::CARD_ITEMS.iter().map(|(k, _)| k.to_string()).collect(),
             card_menu_hidden: Vec::new(),
             card_columns: 4,
