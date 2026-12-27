@@ -101,7 +101,7 @@ imports against its firmware symbol database; `cargo xtask fwcompat` is the loca
 ## The experimental app
 
 `cargo xtask ipk --experimental` packages the same code as "YouTube Ultra Experimental"
-(`io.github.dancikb.youtubeultraexperimental`), with its own icon, which installs beside
+(`io.github.dancikb.ultraexperimental`), with its own icon, which installs beside
 the normal app. What differs is in `crates/app/pkg-experimental` and `crates/app/src/flavor.rs`; its data, downloads and
 /tmp folder are its own, it says at every start what it is, and it neither checks for updates nor
 installs them. It is a build option, not a change of the normal app: a branch that was tried this
