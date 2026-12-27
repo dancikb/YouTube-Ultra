@@ -1,4 +1,3 @@
-- Fixed: video previews play again. YouTube refused the point in longer videos where they start, so only the still picture was shown
-- New: previews also play on channel and playlist pages and in search results
-- Changed: previews are on for everyone and start sooner once the focus rests on a video (switch them off in Settings > Home & feed)
-- Changed: the focus ring and round corners stay while a preview plays
+- Fixed: video previews start sooner and no longer ask for parts of the video that YouTube refuses
+- Changed: a preview starts at most 10 seconds into the video
+- Changed: the problem report now says why a preview did not play

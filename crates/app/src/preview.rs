@@ -12,9 +12,9 @@
 //! volume and takes no audio decoder; it is capped at 360p and cached per video, so a card focused
 //! again plays without asking YouTube a second time.
 //!
-//! The streams are the TV client's, as the player's are on this path: YouTube refuses the faster
-//! clients' addresses past about the first half minute, and a preview starts a tenth into the
-//! video. Those only serve a video the TV client does not give, from its start.
+//! YouTube refuses the addresses of the clients that answer at once from 50 to 70 seconds into a
+//! video on (2026-12-27), so a preview starts near its beginning ([`start_at`]). Past that the
+//! pipeline ends and the thumbnail comes back.
 //!
 //! webOS 4 has no exported window (its plane is ACB, bound only by engine B): there the setting
 //! has no effect. The simulator has no media pipeline: the gate runs and the hole opens, on black.
@@ -113,11 +113,12 @@ pub fn eligible(card: &Card) -> Option<&str> {
     card.video_id()
 }
 
-/// Where a preview starts: a tenth into the video (past the intro), from the start when the
-/// length is unknown or the video is short.
+/// Where a preview starts: a tenth into the video (past the intro) but at most ten seconds in,
+/// where YouTube still serves every client's addresses; from the start when the length is unknown
+/// or the video is short.
 pub fn start_at(duration_ms: Option<u64>) -> u64 {
     match duration_ms {
-        Some(d) if d >= 20_000 => d / 10,
+        Some(d) if d >= 20_000 => (d / 10).min(10_000),
         _ => 0,
     }
 }
@@ -149,20 +150,11 @@ pub fn video_only(mpd: &str) -> Option<String> {
     out.contains("contentType=\"video\"").then_some(out)
 }
 
-/// A preview's manifest.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
-pub struct Manifest {
-    pub mpd: String,
-    /// Its addresses serve the whole video; else only about the first half minute.
-    pub whole: bool,
-}
-
 /// Manifests by video, so a card focused again (or the next time past it) asks YouTube nothing.
 /// A video that cannot preview is remembered too, for a shorter while.
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
 pub struct Cache {
-    entries: Vec<(String, u64, Option<Manifest>)>,
+    entries: Vec<(String, u64, Option<String>)>,
 }
 
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
@@ -177,12 +169,12 @@ impl Cache {
     }
 
     /// `Some(Some(mpd))`: cached; `Some(None)`: known not to preview; `None`: not known.
-    pub fn get(&mut self, video_id: &str, now_secs: u64) -> Option<Option<Manifest>> {
+    pub fn get(&mut self, video_id: &str, now_secs: u64) -> Option<Option<String>> {
         self.entries.retain(|(_, at, m)| now_secs.saturating_sub(*at) < if m.is_some() { Self::TTL_SECS } else { Self::MISS_SECS });
         self.entries.iter().find(|e| e.0 == video_id).map(|e| e.2.clone())
     }
 
-    pub fn put(&mut self, video_id: &str, now_secs: u64, mpd: Option<Manifest>) {
+    pub fn put(&mut self, video_id: &str, now_secs: u64, mpd: Option<String>) {
         self.entries.retain(|e| e.0 != video_id);
         if self.entries.len() >= Self::CAP {
             self.entries.remove(0);
@@ -361,7 +353,7 @@ mod engine {
 
 #[cfg(not(feature = "sim"))]
 mod engine {
-    use super::{Cache, Manifest};
+    use super::Cache;
     use crate::ls2::Luna;
     use std::ffi::{c_char, c_int, CStr, CString};
     use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -505,7 +497,7 @@ mod engine {
     }
 
     /// The manifest for `video_id`, from the cache or resolved now.
-    fn manifest(video_id: &str, live: &dyn Fn() -> bool) -> anyhow::Result<Manifest> {
+    fn manifest(video_id: &str, live: &dyn Fn() -> bool) -> anyhow::Result<String> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let account = yt_core::accounts::current().ok().flatten().map(|a| a.id);
         // Another account: neither its session nor what it resolved serves this one.
@@ -532,15 +524,7 @@ mod engine {
             if g.is_none() {
                 *g = Some((account, yt_core::session::Session::new()?));
             }
-            let session = &mut g.as_mut().unwrap().1;
-            let found = session.resolve_tv(video_id).or_else(|e| {
-                if !live() {
-                    return Err(e);
-                }
-                crate::log(&format!("preview: {video_id}: TV client: {e:#}"));
-                session.resolve(video_id)
-            });
-            match found {
+            match g.as_mut().unwrap().1.resolve(video_id) {
                 Ok(r) => r,
                 Err(e) => {
                     // A refused stream may be the session's: the next preview starts a fresh one.
@@ -551,7 +535,6 @@ mod engine {
         };
         let prefs = yt_core::streams::Prefs { min_height: super::HEIGHT, max_height: super::HEIGHT, codec: "avc1", audio_track: None, audio_language: None, audio_only: false };
         let mpd = (!resolved.is_live && !resolved.is_upcoming).then(|| resolved.mpd(prefs)).flatten().and_then(|m| super::video_only(&m));
-        let mpd = mpd.map(|mpd| Manifest { mpd, whole: yt_core::streams::from_tv_client(&resolved) });
         CACHE.lock().unwrap().put(video_id, now, mpd.clone());
         mpd.ok_or_else(|| anyhow::anyhow!("this video has no preview"))
     }
@@ -570,8 +553,9 @@ mod engine {
         play: &Arc<Mutex<Play>>,
     ) -> anyhow::Result<()> {
         let live = || gen.load(SeqCst) == my;
-        let Manifest { mpd, whole } = manifest(video_id, &live)?;
-        let start_ms = if whole { start_ms } else { 0 };
+        let t0 = std::time::Instant::now();
+        let mpd = manifest(video_id, &live)?;
+        crate::log(&format!("preview: {video_id}: streams after {} ms", t0.elapsed().as_millis()));
         if !live() {
             return Ok(());
         }
@@ -585,7 +569,7 @@ mod engine {
         );
         let r = luna.call("luna://com.webos.media/load", &load);
         let v: serde_json::Value = serde_json::from_str(&r).unwrap_or_default();
-        let mid = v["mediaId"].as_str().ok_or_else(|| anyhow::anyhow!("the media service refused the load"))?.to_string();
+        let mid = v["mediaId"].as_str().ok_or_else(|| anyhow::anyhow!("the media service refused the load: {r}"))?.to_string();
         {
             let mut g = media_id.lock().unwrap();
             if !live() {
@@ -601,7 +585,8 @@ mod engine {
                 on_event(&p, msg);
             }
         });
-        luna.call("luna://com.webos.media/play", &format!(r#"{{"mediaId":{}}}"#, json_str(&mid)));
+        let r = luna.call("luna://com.webos.media/play", &format!(r#"{{"mediaId":{}}}"#, json_str(&mid)));
+        crate::log(&format!("preview: play -> {r}"));
         let wait = |secs: u64, until: &dyn Fn(&Play) -> bool| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
             while live() && std::time::Instant::now() < deadline {
@@ -622,6 +607,7 @@ mod engine {
         if live() && !p.done {
             if p.playing || p.position_ms > 0 {
                 p.ready = true;
+                crate::log(&format!("preview: playing from {} ms after {} ms", p.position_ms, t0.elapsed().as_millis()));
             } else {
                 anyhow::bail!("the preview did not start");
             }
@@ -638,6 +624,7 @@ mod engine {
         } else if v.get("playing").is_some() {
             p.playing = true;
         } else if v.get("endOfStream").is_some() || v.get("error").is_some() {
+            crate::log(&format!("preview: ended at {} ms: {msg}", p.position_ms));
             p.done = true;
         } else {
             return;
@@ -689,8 +676,9 @@ mod tests {
     }
 
     #[test]
-    fn start_position_is_a_tenth_in() {
-        assert_eq!(start_at(Some(600_000)), 60_000);
+    fn start_position_is_a_tenth_in_but_near_the_beginning() {
+        assert_eq!(start_at(Some(60_000)), 6_000);
+        assert_eq!(start_at(Some(600_000)), 10_000, "within what YouTube serves");
         assert_eq!(start_at(Some(10_000)), 0, "short videos from the start");
         assert_eq!(start_at(None), 0);
     }
@@ -731,7 +719,7 @@ mod tests {
     #[test]
     fn cache_keeps_manifests_and_misses_for_a_while() {
         let mut c = Cache::new();
-        let mpd = Manifest { mpd: "mpd".into(), whole: true };
+        let mpd = "mpd".to_string();
         c.put("a", 100, Some(mpd.clone()));
         c.put("b", 100, None);
         assert_eq!(c.get("a", 200), Some(Some(mpd)));
@@ -776,25 +764,25 @@ mod tests {
     #[test]
     #[ignore = "needs the network"]
     fn live_manifest() {
-        let ids = std::env::var("LIVE_ID").unwrap();
+        yt_core::streams::set_fast_start(true); // as the app does
         let mut session = yt_core::session::Session::new().unwrap();
-        for id in ids.split(',') {
-            let r = session.resolve_tv(id).unwrap();
+        let http = yt_core::net::builder().build().unwrap();
+        for id in std::env::var("LIVE_ID").unwrap().split(',') {
+            let t0 = std::time::Instant::now();
+            let r = session.resolve(id).unwrap();
+            let took = t0.elapsed();
             let prefs = yt_core::streams::Prefs { min_height: HEIGHT, max_height: HEIGHT, codec: "avc1", audio_track: None, audio_language: None, audio_only: false };
-            let mpd = r.mpd(prefs);
-            let v = mpd.as_deref().and_then(video_only);
-            println!("{id}");
-            let v = v.expect("a manifest");
-            // What the TV would ask for, along the video: the header, then a part at the start and further in.
+            assert!(r.mpd(prefs).as_deref().and_then(video_only).is_some(), "{id}: no manifest");
+            // The part a preview plays: from its start position to 40 s in.
             let f = r.adaptive.iter().find(|f| f["itag"] == 134 && f["url"].is_string()).unwrap();
-            let len: u64 = f["contentLength"].as_str().and_then(|l| l.parse().ok()).unwrap_or(0);
-            let http = yt_core::net::builder().build().unwrap();
-            for (what, at) in [("start", 0), ("2%", len / 50), ("5%", len / 20), ("10%", len / 10), ("50%", len / 2)] {
-                let got = http.get(f["url"].as_str().unwrap()).header("Range", format!("bytes={at}-{}", at + 199_999)).send().map(|a| a.status());
-                println!("  {what} (of {len}): {got:?}");
-                assert_eq!(got.unwrap().as_u16(), 206);
+            let len: u64 = f["contentLength"].as_str().and_then(|l| l.parse().ok()).unwrap();
+            let from = start_at(Some(r.length_secs * 1000)) / 1000;
+            for secs in [0, from, 40.min(r.length_secs - 1)] {
+                let at = len * secs / r.length_secs;
+                let got = http.get(f["url"].as_str().unwrap()).header("Range", format!("bytes={at}-{at}")).send().unwrap().status().as_u16();
+                assert_eq!(got, 206, "{id}: at {secs} s");
             }
-            println!("  from the TV client: {}, manifest {} bytes", yt_core::streams::from_tv_client(&r), v.len());
+            println!("{id}: {:?} in {took:?}, from {from} s", r.client);
         }
     }
 }
