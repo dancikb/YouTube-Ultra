@@ -9,13 +9,12 @@
 //! Only one pipeline ever runs: a preview plays only on a page of cards with nothing over it and
 //! the player closed, and the player stops it ([`stop`]) before its own pipeline starts. The
 //! manifest is video only (no audio set), so the preview is silent without touching the TV's
-//! volume and takes no audio decoder.
+//! volume and takes no audio decoder; it is capped at 360p and cached per video, so a card focused
+//! again plays without asking YouTube a second time.
 //!
-//! What plays is a clip of the opening seconds at 360p, fetched whole before the pipeline starts
-//! (`yt_core::clip`): the clients that answer at once give addresses YouTube serves only the first
-//! 50 to 70 seconds of (2026-12-27), and a TV's player that reads ahead past them stops with an
-//! error. A clip the pipeline does not take is offered in another form, see `engine::sources`.
-//! The last few clips are kept, so a card focused again plays without asking YouTube.
+//! YouTube refuses the addresses of the clients that answer at once from 50 to 70 seconds into a
+//! video on (2026-12-27), so a preview starts near its beginning ([`start_at`]). Past that the
+//! pipeline ends and the thumbnail comes back.
 //!
 //! webOS 4 has no exported window (its plane is ACB, bound only by engine B): there the setting
 //! has no effect. The simulator has no media pipeline: the gate runs and the hole opens, on black.
@@ -31,7 +30,7 @@ use std::cell::RefCell;
 pub const DWELL_MS: u32 = 1000;
 /// A preview stops after this long on screen (the thumbnail comes back): it is a glimpse, not a
 /// player left running on a page nobody is watching.
-pub const MAX_SHOW_MS: u32 = 30_000;
+pub const MAX_SHOW_MS: u32 = 60_000;
 /// The preview's quality: small cards need no more, and the download stays cheap.
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
 pub const HEIGHT: u64 = 360;
@@ -41,11 +40,13 @@ const SCREENS: &[&str] = &["browse", "feed"];
 /// would show the video over the title.
 const CONTENT_TOP: f32 = 118.0;
 
-/// The focused card as a frame drew it: its video and its thumbnail on the 1920x1080 canvas.
+/// The focused card as a frame drew it: its video, its thumbnail on the 1920x1080 canvas and
+/// where its preview starts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub video_id: String,
     pub rect: [f32; 4],
+    pub start_ms: u64,
 }
 
 impl Target {
@@ -112,6 +113,16 @@ pub fn eligible(card: &Card) -> Option<&str> {
     card.video_id()
 }
 
+/// Where a preview starts: a tenth into the video (past the intro) but at most ten seconds in,
+/// where YouTube still serves every client's addresses; from the start when the length is unknown
+/// or the video is short.
+pub fn start_at(duration_ms: Option<u64>) -> u64 {
+    match duration_ms {
+        Some(d) if d >= 20_000 => (d / 10).min(10_000),
+        _ => 0,
+    }
+}
+
 /// `r` (`[x, y, w, h]` on the authored 1920x1080 canvas) on the video plane's 1920x1080 screen,
 /// through the UI's viewport (`plx_base::surface::viewport`: the canvas scaled by "Screen size"
 /// and centred in the drawable, which fills the screen).
@@ -139,31 +150,36 @@ pub fn video_only(mpd: &str) -> Option<String> {
     out.contains("contentType=\"video\"").then_some(out)
 }
 
-/// Clips by video, so a card focused again (or the next time past it) asks YouTube nothing.
+/// Manifests by video, so a card focused again (or the next time past it) asks YouTube nothing.
+/// A video that cannot preview is remembered too, for a shorter while.
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
-pub struct Cache<T> {
-    entries: Vec<(String, T)>,
+pub struct Cache {
+    entries: Vec<(String, u64, Option<String>)>,
 }
 
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV engine
-impl<T: Clone> Cache<T> {
-    /// A clip is one or two megabytes, in memory (`/tmp`).
-    const CAP: usize = 6;
+impl Cache {
+    const CAP: usize = 16;
+    /// Stream URLs live about six hours; half an hour keeps well inside that.
+    const TTL_SECS: u64 = 1800;
+    const MISS_SECS: u64 = 600;
 
-    pub const fn new() -> Cache<T> {
+    pub const fn new() -> Cache {
         Cache { entries: Vec::new() }
     }
 
-    pub fn get(&self, video_id: &str) -> Option<T> {
-        self.entries.iter().find(|e| e.0 == video_id).map(|e| e.1.clone())
+    /// `Some(Some(mpd))`: cached; `Some(None)`: known not to preview; `None`: not known.
+    pub fn get(&mut self, video_id: &str, now_secs: u64) -> Option<Option<String>> {
+        self.entries.retain(|(_, at, m)| now_secs.saturating_sub(*at) < if m.is_some() { Self::TTL_SECS } else { Self::MISS_SECS });
+        self.entries.iter().find(|e| e.0 == video_id).map(|e| e.2.clone())
     }
 
-    pub fn put(&mut self, video_id: &str, clip: T) {
+    pub fn put(&mut self, video_id: &str, now_secs: u64, mpd: Option<String>) {
         self.entries.retain(|e| e.0 != video_id);
         if self.entries.len() >= Self::CAP {
             self.entries.remove(0);
         }
-        self.entries.push((video_id.to_string(), clip));
+        self.entries.push((video_id.to_string(), now_secs, mpd));
     }
 }
 
@@ -223,7 +239,8 @@ pub fn note_focused(card: &Card, screen: Rect, clip: Rect) {
     if !inside {
         return;
     }
-    let t = Target { video_id: video_id.to_string(), rect: [screen.x, screen.y, screen.w, screen.h] };
+    let duration = card.item.badge.as_deref().and_then(crate::store::parse_duration);
+    let t = Target { video_id: video_id.to_string(), rect: [screen.x, screen.y, screen.w, screen.h], start_ms: start_at(duration) };
     DRAWN.with(|d| *d.borrow_mut() = Some(t));
 }
 
@@ -236,7 +253,7 @@ pub fn frame(scene: &Scene, now: u32) {
         match st.gate.step(target.as_ref(), now) {
             Step::Start(t) => {
                 let plane = plane_rect(t.rect, plx_base::surface::viewport());
-                st.engine.start(&t.video_id, plane);
+                st.engine.start(&t.video_id, plane, t.start_ms);
             }
             Step::Stop => st.engine.stop(),
             Step::Nothing => {}
@@ -318,8 +335,8 @@ mod engine {
     }
 
     impl Engine {
-        pub fn start(&mut self, video_id: &str, plane: [i32; 4]) {
-            crate::log(&format!("preview: {video_id} would play at {plane:?}"));
+        pub fn start(&mut self, video_id: &str, plane: [i32; 4], start_ms: u64) {
+            crate::log(&format!("preview: {video_id} would play at {plane:?} from {start_ms} ms"));
             self.on = true;
         }
         pub fn stop(&mut self) {
@@ -341,9 +358,6 @@ mod engine {
     use std::ffi::{c_char, c_int, CStr, CString};
     use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
-    use yt_core::downloads::{Saved, Server};
-    use yt_core::streams::{Prefs, Resolved};
 
     #[repr(C)]
     struct SdlRect {
@@ -365,8 +379,7 @@ mod engine {
         serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
     }
 
-    const CLIPS: &str = "/tmp/ytnative/clips";
-    static CACHE: Mutex<Cache<Saved>> = Mutex::new(Cache::new());
+    static CACHE: Mutex<Cache> = Mutex::new(Cache::new());
     /// The previews' own YouTube session: resolving a preview never holds the player's session
     /// lock while the viewer starts a video.
     /// With the account it was made for: another account (a switch, a sign-in or sign-out) makes
@@ -378,9 +391,7 @@ mod engine {
     struct Play {
         playing: bool,
         position_ms: u64,
-        /// The pipeline ended or failed.
-        ended: bool,
-        /// Playing: the hole may open.
+        /// At the start position and playing: the hole may open.
         ready: bool,
         /// Ended, failed, or nothing to play: the pipeline is unloaded by the next frame.
         done: bool,
@@ -401,7 +412,7 @@ mod engine {
     }
 
     impl Engine {
-        pub fn start(&mut self, video_id: &str, plane: [i32; 4]) {
+        pub fn start(&mut self, video_id: &str, plane: [i32; 4], start_ms: u64) {
             self.stop();
             let (Some(create), Some(set)) = (sdl_sym::<CreateFn>(c"SDL_webOSCreateExportedWindow"), sdl_sym::<SetFn>(c"SDL_webOSSetExportedWindow")) else {
                 if !self.unavailable {
@@ -437,7 +448,7 @@ mod engine {
             let (gen, media_id, play, video_id) = (self.gen.clone(), self.media_id.clone(), self.play.clone(), video_id.to_string());
             let spawned = plx_base::task::spawn("preview", move || {
                 let live = || gen.load(SeqCst) == my;
-                if let Err(e) = run(luna, &video_id, &window_id, &gen, my, &media_id, &play) {
+                if let Err(e) = run(luna, &video_id, &window_id, start_ms, &gen, my, &media_id, &play) {
                     if live() {
                         crate::log(&format!("preview: {e:#}"));
                     }
@@ -485,124 +496,72 @@ mod engine {
         }
     }
 
-    /// Runs `f` on the previews' session, made anew after a failure or for another account.
-    fn with_session(f: impl FnOnce(&mut yt_core::session::Session) -> anyhow::Result<Resolved>, live: &dyn Fn() -> bool) -> anyhow::Result<Resolved> {
+    /// The manifest for `video_id`, from the cache or resolved now.
+    fn manifest(video_id: &str, live: &dyn Fn() -> bool) -> anyhow::Result<String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let account = yt_core::accounts::current().ok().flatten().map(|a| a.id);
-        let mut g = SESSION.lock().unwrap();
-        // The focus moved on while an earlier card's was being resolved.
-        anyhow::ensure!(live(), "no longer wanted");
-        if g.as_ref().is_some_and(|(made_for, _)| *made_for != account) {
-            *g = None;
-        }
-        if g.is_none() {
-            *g = Some((account, yt_core::session::Session::new()?));
-        }
-        let r = f(&mut g.as_mut().unwrap().1);
-        if r.is_err() {
-            // A refused stream may be the session's: the next preview starts a fresh one.
-            *g = None;
-        }
-        let r = r?;
-        anyhow::ensure!(!r.is_live && !r.is_upcoming, "a live stream has no preview");
-        Ok(r)
-    }
-
-    /// The clip of `video_id`, kept from before or fetched now.
-    fn clip(video_id: &str, live: &dyn Fn() -> bool) -> anyhow::Result<Saved> {
-        if let Some(c) = CACHE.lock().unwrap().get(video_id) {
-            return Ok(c);
-        }
-        let t0 = Instant::now();
-        let resolved = with_session(|s| s.resolve(video_id), live)?;
-        let took = t0.elapsed().as_millis();
-        let http = yt_core::net::client(Duration::from_secs(10));
-        let c = yt_core::clip::fetch(&http, &resolved, super::HEIGHT, super::MAX_SHOW_MS as u64 / 1000, std::path::Path::new(CLIPS))?;
-        crate::log(&format!("preview: {video_id}: {:?} after {took} ms, clip of {} s ({} bytes) after {} ms", resolved.client, c.entry.secs, c.entry.bytes, t0.elapsed().as_millis()));
-        let mut cache = CACHE.lock().unwrap();
-        cache.put(video_id, c.clone());
-        // The files of the clips that fell out.
-        for f in std::fs::read_dir(CLIPS).into_iter().flatten().flatten() {
-            if !f.file_name().to_str().is_some_and(|n| cache.get(n).is_some()) {
-                let _ = std::fs::remove_dir_all(f.path());
+        // Another account: neither its session nor what it resolved serves this one.
+        let other_account = |g: &Option<(Option<String>, yt_core::session::Session)>| g.as_ref().is_some_and(|(made_for, _)| *made_for != account);
+        {
+            let mut g = SESSION.lock().unwrap();
+            if other_account(&g) {
+                *g = None;
+                *CACHE.lock().unwrap() = Cache::new();
             }
         }
-        Ok(c)
+        if let Some(m) = CACHE.lock().unwrap().get(video_id, now) {
+            return m.ok_or_else(|| anyhow::anyhow!("this video has no preview"));
+        }
+        let resolved = {
+            let mut g = SESSION.lock().unwrap();
+            // The focus moved on while an earlier card's was being resolved.
+            if !live() {
+                anyhow::bail!("no longer wanted");
+            }
+            if other_account(&g) {
+                *g = None;
+            }
+            if g.is_none() {
+                *g = Some((account, yt_core::session::Session::new()?));
+            }
+            match g.as_mut().unwrap().1.resolve(video_id) {
+                Ok(r) => r,
+                Err(e) => {
+                    // A refused stream may be the session's: the next preview starts a fresh one.
+                    *g = None;
+                    return Err(e);
+                }
+            }
+        };
+        let prefs = yt_core::streams::Prefs { min_height: super::HEIGHT, max_height: super::HEIGHT, codec: "avc1", audio_track: None, audio_language: None, audio_only: false };
+        let mpd = (!resolved.is_live && !resolved.is_upcoming).then(|| resolved.mpd(prefs)).flatten().and_then(|m| super::video_only(&m));
+        CACHE.lock().unwrap().put(video_id, now, mpd.clone());
+        mpd.ok_or_else(|| anyhow::anyhow!("this video has no preview"))
     }
 
-    fn write_manifest(r: &Resolved) -> anyhow::Result<String> {
-        let prefs = Prefs { min_height: super::HEIGHT, max_height: super::HEIGHT, codec: "avc1", audio_track: None, audio_language: None, audio_only: false };
-        let mpd = r.mpd(prefs).as_deref().and_then(super::video_only).ok_or_else(|| anyhow::anyhow!("no H.264 stream"))?;
+    /// Worker: manifest, load into the window, play, and seek to the start position before the
+    /// hole opens (a seek sent right after play is ignored by the pipeline, see `player.rs`).
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        luna: &'static Luna,
+        video_id: &str,
+        window_id: &str,
+        start_ms: u64,
+        gen: &AtomicU64,
+        my: u64,
+        media_id: &Arc<Mutex<Option<String>>>,
+        play: &Arc<Mutex<Play>>,
+    ) -> anyhow::Result<()> {
+        let live = || gen.load(SeqCst) == my;
+        let t0 = std::time::Instant::now();
+        let mpd = manifest(video_id, &live)?;
+        crate::log(&format!("preview: {video_id}: streams after {} ms", t0.elapsed().as_millis()));
+        if !live() {
+            return Ok(());
+        }
+        std::fs::create_dir_all("/tmp/ytnative")?;
         let path = "/tmp/ytnative/preview.mpd";
         std::fs::write(path, mpd)?;
-        Ok(path.to_string())
-    }
-
-    /// What a preview plays, tried in this order until the pipeline takes one.
-    #[derive(Clone, Copy, Debug)]
-    enum Source {
-        /// The clip through a manifest, from this app's own server: what the player gets for a
-        /// downloaded video.
-        Clip,
-        /// The clip as a plain file.
-        File,
-        /// The TV client's addresses, which the player plays; they take a TV several seconds.
-        Stream,
-    }
-
-    /// Makes `source` ready and returns the path to load.
-    fn prepare(source: Source, video_id: &str, live: &dyn Fn() -> bool) -> anyhow::Result<String> {
-        static SERVER: std::sync::OnceLock<Option<Server>> = std::sync::OnceLock::new();
-        std::fs::create_dir_all("/tmp/ytnative")?;
-        match source {
-            Source::Clip => {
-                let c = clip(video_id, live)?;
-                let server = SERVER.get_or_init(|| Server::start().map_err(|e| crate::log(&format!("preview: no local server: {e:#}"))).ok());
-                write_manifest(&c.resolved(server.as_ref().ok_or_else(|| anyhow::anyhow!("no local server"))?))
-            }
-            Source::File => {
-                // Under a name that says what it is.
-                let path = "/tmp/ytnative/preview.mp4";
-                let c = CACHE.lock().unwrap().get(video_id).ok_or_else(|| anyhow::anyhow!("no clip"))?;
-                std::fs::copy(c.dir.join("video"), path)?;
-                Ok(path.to_string())
-            }
-            Source::Stream => write_manifest(&with_session(|s| s.resolve_tv(video_id), live)?),
-        }
-    }
-
-    /// Worker: plays the first source the pipeline takes; the hole opens once it plays.
-    fn run(luna: &'static Luna, video_id: &str, window_id: &str, gen: &AtomicU64, my: u64, media_id: &Arc<Mutex<Option<String>>>, play: &Arc<Mutex<Play>>) -> anyhow::Result<()> {
-        let live = || gen.load(SeqCst) == my;
-        let t0 = Instant::now();
-        crate::log(&format!("preview: {video_id}: starting"));
-        for source in [Source::Clip, Source::File, Source::Stream] {
-            let r = prepare(source, video_id, &live).and_then(|path| if live() { load(luna, &path, window_id, &live, media_id, play) } else { Ok(()) });
-            if !live() {
-                return Ok(());
-            }
-            match r {
-                Ok(()) => {
-                    crate::log(&format!("preview: {video_id}: playing ({source:?}) after {} ms", t0.elapsed().as_millis()));
-                    return Ok(());
-                }
-                Err(e) => crate::log(&format!("preview: {video_id}: {source:?} failed after {} ms: {e:#}", t0.elapsed().as_millis())),
-            }
-            // `stop` may have taken it meanwhile, and unloads it then.
-            let mid = {
-                let mut g = media_id.lock().unwrap();
-                if live() { g.take() } else { None }
-            };
-            if let Some(mid) = mid {
-                luna.call("luna://com.webos.media/unload", &format!(r#"{{"mediaId":{}}}"#, json_str(&mid)));
-            }
-            *play.lock().unwrap() = Play::default();
-        }
-        anyhow::bail!("{video_id}: nothing played")
-    }
-
-    /// Loads `path` into the window and plays it: returns once it plays (or is not wanted any
-    /// more), and an error when the pipeline refuses it.
-    fn load(luna: &'static Luna, path: &str, window_id: &str, live: &dyn Fn() -> bool, media_id: &Arc<Mutex<Option<String>>>, play: &Arc<Mutex<Play>>) -> anyhow::Result<()> {
         let load = format!(
             r#"{{"uri":"file://{path}","type":"media","payload":{{"option":{{"appId":{},"windowId":{}}}}}}}"#,
             json_str(plx_base::paths::app_id()),
@@ -626,22 +585,32 @@ mod engine {
                 on_event(&p, msg);
             }
         });
-        // As the player does: the pipeline belongs to the app in front.
-        luna.call("luna://com.webos.media/notifyForeground", &format!(r#"{{"connectionId":{}}}"#, json_str(&mid)));
         let r = luna.call("luna://com.webos.media/play", &format!(r#"{{"mediaId":{}}}"#, json_str(&mid)));
         crate::log(&format!("preview: play -> {r}"));
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while live() {
-            {
-                let mut p = play.lock().unwrap();
-                anyhow::ensure!(!p.ended, "the pipeline stopped");
-                if p.playing || p.position_ms > 0 {
-                    p.ready = true;
-                    return Ok(());
+        let wait = |secs: u64, until: &dyn Fn(&Play) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+            while live() && std::time::Instant::now() < deadline {
+                let p = play.lock().unwrap();
+                if p.done || until(&p) {
+                    break;
                 }
+                drop(p);
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
-            anyhow::ensure!(Instant::now() < deadline, "the pipeline did not start");
-            std::thread::sleep(Duration::from_millis(50));
+        };
+        wait(15, &|p| p.playing || p.position_ms > 0);
+        if start_ms > 2000 && live() {
+            luna.call("luna://com.webos.media/seek", &format!(r#"{{"mediaId":{},"position":{start_ms}}}"#, json_str(&mid)));
+            wait(5, &|p| p.position_ms + 1500 >= start_ms);
+        }
+        let mut p = play.lock().unwrap();
+        if live() && !p.done {
+            if p.playing || p.position_ms > 0 {
+                p.ready = true;
+                crate::log(&format!("preview: playing from {} ms after {} ms", p.position_ms, t0.elapsed().as_millis()));
+            } else {
+                anyhow::bail!("the preview did not start");
+            }
         }
         Ok(())
     }
@@ -656,9 +625,7 @@ mod engine {
             p.playing = true;
         } else if v.get("endOfStream").is_some() || v.get("error").is_some() {
             crate::log(&format!("preview: ended at {} ms: {msg}", p.position_ms));
-            p.ended = true;
-            // Before it played, the worker tries the next source.
-            p.done = p.ready;
+            p.done = true;
         } else {
             return;
         }
@@ -672,7 +639,7 @@ mod tests {
     use super::*;
 
     fn target(id: &str, x: f32) -> Target {
-        Target { video_id: id.into(), rect: [x, 300.0, 400.0, 225.0] }
+        Target { video_id: id.into(), rect: [x, 300.0, 400.0, 225.0], start_ms: 0 }
     }
 
     #[test]
@@ -709,6 +676,14 @@ mod tests {
     }
 
     #[test]
+    fn start_position_is_a_tenth_in_but_near_the_beginning() {
+        assert_eq!(start_at(Some(60_000)), 6_000);
+        assert_eq!(start_at(Some(600_000)), 10_000, "within what YouTube serves");
+        assert_eq!(start_at(Some(10_000)), 0, "short videos from the start");
+        assert_eq!(start_at(None), 0);
+    }
+
+    #[test]
     fn plane_rect_follows_the_screen_size_setting() {
         assert_eq!(plane_rect([100.0, 200.0, 400.0, 225.0], (0, 0, 1920, 1080)), [100, 200, 400, 225]);
         // 90 %: the canvas is 1728x972, centred.
@@ -742,14 +717,20 @@ mod tests {
     }
 
     #[test]
-    fn cache_keeps_the_last_clips() {
+    fn cache_keeps_manifests_and_misses_for_a_while() {
         let mut c = Cache::new();
-        for i in 0..Cache::<u32>::CAP as u32 + 2 {
-            c.put(&i.to_string(), i);
+        let mpd = "mpd".to_string();
+        c.put("a", 100, Some(mpd.clone()));
+        c.put("b", 100, None);
+        assert_eq!(c.get("a", 200), Some(Some(mpd)));
+        assert_eq!(c.get("b", 200), Some(None));
+        assert_eq!(c.get("b", 100 + Cache::MISS_SECS), None, "a miss is tried again later");
+        assert_eq!(c.get("a", 100 + Cache::TTL_SECS), None, "stream addresses expire");
+        for i in 0..Cache::CAP + 2 {
+            c.put(&i.to_string(), 5000, None);
         }
-        c.put("3", 33);
-        assert_eq!(c.entries.len(), Cache::<u32>::CAP);
-        assert_eq!((c.get("0"), c.get("3")), (None, Some(33)), "the oldest goes first");
+        assert_eq!(c.entries.len(), Cache::CAP);
+        assert_eq!(c.get("0", 5000), None, "the oldest goes first");
     }
 
     #[test]
@@ -777,5 +758,31 @@ mod tests {
         let mut members = card(ItemKind::Video, "1:00");
         members.item.members_only = true;
         assert_eq!(eligible(&members), None);
+    }
+
+    /// Real YouTube: `LIVE_ID=<video> cargo test -p ytnative-app --features sim live_manifest -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn live_manifest() {
+        yt_core::streams::set_fast_start(true); // as the app does
+        let mut session = yt_core::session::Session::new().unwrap();
+        let http = yt_core::net::builder().build().unwrap();
+        for id in std::env::var("LIVE_ID").unwrap().split(',') {
+            let t0 = std::time::Instant::now();
+            let r = session.resolve(id).unwrap();
+            let took = t0.elapsed();
+            let prefs = yt_core::streams::Prefs { min_height: HEIGHT, max_height: HEIGHT, codec: "avc1", audio_track: None, audio_language: None, audio_only: false };
+            assert!(r.mpd(prefs).as_deref().and_then(video_only).is_some(), "{id}: no manifest");
+            // The part a preview plays: from its start position to 40 s in.
+            let f = r.adaptive.iter().find(|f| f["itag"] == 134 && f["url"].is_string()).unwrap();
+            let len: u64 = f["contentLength"].as_str().and_then(|l| l.parse().ok()).unwrap();
+            let from = start_at(Some(r.length_secs * 1000)) / 1000;
+            for secs in [0, from, 40.min(r.length_secs - 1)] {
+                let at = len * secs / r.length_secs;
+                let got = http.get(f["url"].as_str().unwrap()).header("Range", format!("bytes={at}-{at}")).send().unwrap().status().as_u16();
+                assert_eq!(got, 206, "{id}: at {secs} s");
+            }
+            println!("{id}: {:?} in {took:?}, from {from} s", r.client);
+        }
     }
 }

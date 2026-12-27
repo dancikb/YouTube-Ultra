@@ -1,3 +1,3 @@
-- Fixed: video previews start much sooner. The opening seconds are fetched first and played from the TV itself
-- Changed: a preview shows the first 30 seconds of the video
+- Fixed: video previews start sooner and no longer ask for parts of the video that YouTube refuses
+- Changed: a preview starts at most 10 seconds into the video
 - Changed: the problem report now says why a preview did not play
