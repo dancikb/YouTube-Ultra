@@ -32,6 +32,8 @@ pub enum SettingsPage {
     Blocked,
     /// The blocked words (OK takes one off the list).
     Words,
+    /// The approved channels (OK takes one off the list).
+    Approved,
     /// SponsorBlock's seek-bar markers, per category.
     Markers,
     /// The card menu's items: shown or hidden, and their order.
@@ -856,6 +858,7 @@ impl AppRig {
         }
         crate::textin::set_wanted(settings.tv_keyboard);
         yt_core::streams::set_fast_start(settings.fast_start);
+        crate::approved::sync(&settings);
         let store = Store::new(settings);
         let mut rig = AppRig {
             video_target: [0.0, 0.0, 1920.0, 1080.0],
@@ -1074,6 +1077,7 @@ impl AppRig {
     /// rest (the language, the keyboard choice and whatever else is set up once at the start).
     fn reload_restored(&mut self) {
         self.store.settings = Settings::load();
+        crate::approved::sync(&self.store.settings);
         yt_core::streams::set_fast_start(self.store.settings.fast_start);
         // A channel's own subtitle choice in force goes with the settings it was laid over.
         self.subs_global = None;
@@ -4093,8 +4097,13 @@ fn local_subscriptions(http: &reqwest::blocking::Client) -> anyhow::Result<yt_co
 /// The pages that need no account (RSS feeds, YouTube Kids' home): fetched without holding the
 /// session, whose lock a video about to start waits for. None: not one of them.
 fn load_public_page(session: &Mutex<Option<yt_core::session::Session>>, key: &FeedKey, first: bool) -> Option<anyhow::Result<yt_core::model::Page>> {
+    let approved = crate::approved::in_force();
+    if let (Some(list), FeedKey::Section(Section::Channels)) = (&approved, key) {
+        return Some(Ok(crate::approved::channels_page(list)));
+    }
+    let home = approved.is_some() && *key == FeedKey::Section(Section::Home);
     let kids = *key == FeedKey::Section(Section::Kids);
-    if !kids && !(first && matches!(key, FeedKey::Group(_) | FeedKey::Section(Section::Subscriptions | Section::Notifications))) {
+    if !kids && !(first && home) && !(first && matches!(key, FeedKey::Group(_) | FeedKey::Section(Section::Subscriptions | Section::Notifications))) {
         return None;
     }
     let (http, signed_in) = match with_session(session, |s| Ok((s.http.clone(), s.signed_in()))) {
@@ -4102,6 +4111,8 @@ fn load_public_page(session: &Mutex<Option<yt_core::session::Session>>, key: &Fe
         Err(e) => return Some(Err(e)),
     };
     match key {
+        // Approved channels only: their newest videos.
+        FeedKey::Section(Section::Home) => approved.map(|l| yt_core::notifications::rss_page(&http, &l.into_iter().map(|c| c.id).collect::<Vec<_>>())),
         FeedKey::Section(Section::Kids) => Some(yt_core::kids::home(&http)),
         FeedKey::Group(id) => Some((|| {
             let store = yt_core::channel_groups::Store::load();
@@ -4488,6 +4499,10 @@ impl Rig<YtHost> for AppRig {
                 let words = self.store.settings.blocked_words.clone();
                 f(&mut self.store.settings);
                 self.save_settings();
+                // Other channels are allowed than before: every page loads again.
+                if crate::approved::sync(&self.store.settings) {
+                    self.clear_feeds();
+                }
                 yt_core::streams::set_fast_start(self.store.settings.fast_start);
                 // "The TV Home row shows" changed: the cards on the TV's home are the old feed's
                 // still; they go and the new feed's come at once (the next frame tick publishes).

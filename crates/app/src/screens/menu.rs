@@ -69,6 +69,8 @@ enum Act {
     OpenPlaylist(String),
     BlockChannel(String),
     UnblockChannel(String),
+    /// Onto the list of "Approved channels only", or off it.
+    Approve(yt_core::channel_groups::ChannelRef, bool),
     /// Play (video id) from the start and / or without watch history.
     PlayWith(String, bool, bool),
     /// Add to / remove from "Play next": (video, add).
@@ -202,6 +204,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::OpenChannel(_) | Act::MoreFrom(..) => K::User,
         Act::OpenPlaylist(_) => K::List,
         Act::BlockChannel(_) | Act::UnblockChannel(_) => K::Block,
+        Act::Approve(_, on) => if *on { K::Check } else { K::Block },
         Act::Pin(..) | Act::Unpin(_) => K::Pin,
         Act::HomeFeed(..) => K::Home,
         Act::AddToGroup(..) | Act::OpenGroup(_) => K::Folder,
@@ -440,18 +443,31 @@ pub fn ask_download(w: crate::host::Wanted, cx: &Cx<'_, YtHost>, fx: &mut Effect
 
 /// Moves section `key` one place up (`d` < 0) or down among the tabs, past any
 /// key of a section this build does not have.
-pub fn move_section(sections: &mut Vec<String>, key: &str, d: i32, signed_in: bool, child_mode: bool, kids: bool) {
+pub fn move_section(sections: &mut Vec<String>, key: &str, d: i32, signed_in: bool, child: crate::approved::Child, kids: bool) {
     let Some(i) = sections.iter().position(|k| k == key) else { return };
-    let real = |k: &String| shown_section(k, signed_in, child_mode, kids);
+    let real = |k: &String| shown_section(k, signed_in, child, kids);
     let j = if d < 0 { (0..i).rev().find(|&j| real(&sections[j])) } else { (i + 1..sections.len()).find(|&j| real(&sections[j])) };
     if let Some(j) = j {
         sections.swap(i, j);
     }
 }
 
+/// "Approve for child mode" (or the way back) for a channel: while "Approved channels only" is
+/// switched on and child mode is off, which only someone who can open Settings can bring about.
+fn approve_item(id: &str, name: &str, icon: Option<&str>, cx: &Cx<'_, YtHost>) -> Option<(String, Act)> {
+    let s = &cx.views.store.settings;
+    if !s.approved_only || s.child_mode || !id.starts_with("UC") {
+        return None;
+    }
+    let on = !crate::approved::contains(&s.approved_channels, id);
+    let label = crate::i18n::tr(if on { "Approve {} for child mode" } else { "Don't approve {} any more" }).replace("{}", name);
+    let c = yt_core::channel_groups::ChannelRef { id: id.into(), title: name.into(), icon: icon.map(str::to_string) };
+    Some((label, Act::Approve(c, on)))
+}
+
 /// Section key `k` is in the sidebar for this viewer (a known section, allowed now).
-fn shown_section(k: &str, signed_in: bool, child_mode: bool, kids: bool) -> bool {
-    crate::store::Section::from_key(k).is_some_and(|s| s.allowed(signed_in, child_mode, kids))
+fn shown_section(k: &str, signed_in: bool, child: crate::approved::Child, kids: bool) -> bool {
+    crate::store::Section::from_key(k).is_some_and(|s| s.allowed(signed_in, child, kids))
 }
 
 /// The videos of channel `name` in the lists loaded now, not marked yet.
@@ -517,7 +533,9 @@ impl MenuScreen {
         let s = &cx.views.store.settings;
         let mut acts: Vec<(String, Act)> = super::browse::untabbed(cx).into_iter().map(|x| (tr(&x.name(s)).to_string(), Act::OpenSection(x))).collect();
         if !cx.views.store.kids {
-            acts.extend(cx.views.store.groups.iter().map(|(id, t)| (t.clone(), Act::OpenGroup(id.clone()))));
+            if !crate::approved::on(&cx.views.store.settings) {
+                acts.extend(cx.views.store.groups.iter().map(|(id, t)| (t.clone(), Act::OpenGroup(id.clone()))));
+            }
         }
         Self::make(entry, tr("More").to_string(), acts)
     }
@@ -533,7 +551,7 @@ impl MenuScreen {
             acts.push((tr("Restore the original name").to_string(), Act::SectionResetName(key.to_string())));
         }
         let signed_in = cx.views.store.signed_in;
-        let shown: Vec<&String> = s.sections.iter().filter(|k| shown_section(k, signed_in, s.child_mode, cx.views.store.kids)).collect();
+        let shown: Vec<&String> = s.sections.iter().filter(|k| shown_section(k, signed_in, crate::approved::child(s), cx.views.store.kids)).collect();
         let at = shown.iter().position(|k| *k == key);
         if at.is_some_and(|i| i > 0) {
             acts.push((tr("Move left").to_string(), Act::SectionMove(key.to_string(), -1)));
@@ -714,6 +732,7 @@ impl MenuScreen {
                     tagged.push(("subscribe", label, Act::User(UserAction::Subscribe { channel_id: browse_id.clone(), subscribe: !subscribed })));
                 }
                 if browse_id.starts_with("UC") {
+                    tagged.extend(approve_item(browse_id, &card.title, card.item.thumbnail.as_deref(), cx).map(|(t, a)| ("block", t, a)));
                     for (gid, gt) in &cx.views.store.groups {
                         tagged.push(("groups", tr("Add to group \u{201C}{}\u{201D}").replace("{}", gt), Act::AddToGroup(Some(gid.clone()), browse_id.clone(), card.title.clone(), card.item.thumbnail.clone())));
                     }
@@ -794,6 +813,9 @@ impl MenuScreen {
             }
             if let Some(v) = card.video_id().filter(|_| !cx.views.store.settings.child_mode && !cx.views.store.kids) {
                 tagged.push(("report_ai", tr("Report as AI channel").to_string(), Act::ReportAi(v.to_string(), card.title.clone(), card.item.channel_id.clone())));
+            }
+            if let (Some(id), Some(ch)) = (&card.item.channel_id, &card.item.channel) {
+                tagged.extend(approve_item(id, ch, None, cx).map(|(t, a)| ("block", t, a)));
             }
             if let Some(ch) = card.item.channel.as_ref().filter(|_| !cx.views.store.settings.child_mode) {
                 // The channel's own page when the card's YouTube menu names it ("Go to channel"),
@@ -1102,6 +1124,8 @@ impl MenuScreen {
             }
             if !st.channel_id.is_empty() {
                 acts.push((tr("Open {}").replace("{}", &st.author), Act::OpenChannel(st.channel_id.clone())));
+                let face = st.extras.watch.as_ref().and_then(|w| w.channel_avatar.as_deref());
+                acts.extend(approve_item(&st.channel_id, &st.author, face, cx));
             }
         }
         acts.extend(vec![
@@ -1371,7 +1395,7 @@ impl MenuScreen {
             Act::SectionMove(key, d) => {
                 let (key, d, signed_in, kids) = (key.clone(), *d, cx.views.store.signed_in, cx.views.store.kids);
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
-                    let child = s.child_mode;
+                    let child = crate::approved::child(s);
                     move_section(&mut s.sections, &key, d, signed_in, child, kids)
                 }))));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
@@ -1398,6 +1422,12 @@ impl MenuScreen {
                 let id = id.clone();
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.unpin(&id)))));
                 fx.push(Fx::App(YtFx::Toast("Unpinned".into())));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::Approve(c, on) => {
+                let (c, on) = (c.clone(), *on);
+                fx.push(Fx::App(YtFx::Toast(tr(if on { "{} approved for child mode" } else { "{} not approved any more" }).replace("{}", &c.title))));
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| crate::approved::set(&mut s.approved_channels, c, on)))));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::BlockChannel(ch) => {

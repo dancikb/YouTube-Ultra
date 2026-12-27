@@ -55,6 +55,7 @@ impl Player {
                 Some(r) => Ok(r),
                 None => crate::host::with_session(&session, |s| s.resolve(&video_id)),
             };
+            let r = r.and_then(|v| crate::approved::check(&v.channel_id).map(|_| v));
             match r {
                 Ok(resolved) => {
                     {

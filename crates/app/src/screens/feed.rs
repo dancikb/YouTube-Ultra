@@ -178,7 +178,10 @@ impl FeedScreen {
                 let short: String = q.chars().take(18).collect();
                 format!("\u{201C}{}{}\u{201D}", short.trim_end(), if short.len() < q.len() { "\u{2026}" } else { "" })
             });
-            v.push((FIND_BTN, Some(K::Search), words.unwrap_or_else(|| tr("Search").into()), find.is_some(), false, false));
+            // (Child mode has no search.)
+            if !store.settings.child_mode {
+                v.push((FIND_BTN, Some(K::Search), words.unwrap_or_else(|| tr("Search").into()), find.is_some(), false, false));
+            }
             let pinned = self.pin_id().is_some_and(|id| store.settings.pinned.iter().any(|p| p.1 == id));
             v.push((PIN_BTN, Some(K::Pin), tr(if pinned { "Remove tab" } else { "Add as a tab" }).into(), pinned, false, false));
         } else if playlist_of(&self.key).is_some() && self.src(cx).cards.iter().any(|c| c.video_id().is_some()) {

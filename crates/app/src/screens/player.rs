@@ -2324,7 +2324,9 @@ fn has_chapters(cx: &Cx<'_, YtHost>) -> bool {
 fn refusal_text(reason: &str, signed_in: bool) -> Option<&'static str> {
     let r = reason.to_ascii_lowercase();
     let has = |k: &str| r.contains(k);
-    Some(if has("available to this channel's members") || has("members-only") {
+    Some(if r == crate::approved::REFUSED {
+        "This channel is not on the list of approved channels."
+    } else if has("available to this channel's members") || has("members-only") {
         "Only this channel's members can watch it."
     } else if has("not a bot") && signed_in {
         // Signed in already: a bot check of the whole connection, which passes after a while.

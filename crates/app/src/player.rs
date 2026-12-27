@@ -922,6 +922,7 @@ fn run(
             r => r?,
         }
     };
+    crate::approved::check(&resolved.channel_id)?;
     // Fast video start on engine A: it cannot move on to other URLs when the ring's are refused
     // (about half a minute in), only start the video again. So a video it will play is asked
     // from the TV client before it starts; the ring's answer stays if the TV client has none.
@@ -1371,6 +1372,9 @@ pub(crate) fn load_extras(video_id: &str, session: &Mutex<Option<yt_core::sessio
                 }
             }
             prefs.words.clean_watch(&mut w);
+            if let Some(list) = crate::approved::in_force() {
+                crate::approved::clean_watch(&list, &mut w);
+            }
             if prefs.hide_ai && crate::ai_channels::clean_watch(&mut w) {
                 // The page shows meanwhile; the pick is needed only when the video ends.
                 ex.watch = Some(w.clone());

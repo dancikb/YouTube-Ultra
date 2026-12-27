@@ -49,7 +49,7 @@ const CATS: [(SettingsPage, ui::icon::Kind, &str); 11] = [
 /// The category a page is shown under (a sub-page under the category that opens it).
 fn category_of(page: SettingsPage) -> usize {
     let p = match page {
-        SettingsPage::Blocked | SettingsPage::Words => SettingsPage::Content,
+        SettingsPage::Blocked | SettingsPage::Words | SettingsPage::Approved => SettingsPage::Content,
         SettingsPage::Markers | SettingsPage::Excluded => SettingsPage::SponsorBlock,
         SettingsPage::CardMenu => SettingsPage::Feed,
         SettingsPage::Buttons => SettingsPage::Player,
@@ -78,7 +78,7 @@ fn row_of_slot(slot: usize) -> usize {
 
 /// The pages a settings search looks through, in the order their results are listed (a sub-page
 /// right after the category that opens it). The blocked channels are content, not options.
-const SEARCHED: [SettingsPage; 15] = [
+const SEARCHED: [SettingsPage; 16] = [
     SettingsPage::Player,
     SettingsPage::Buttons,
     SettingsPage::Playback,
@@ -92,6 +92,7 @@ const SEARCHED: [SettingsPage; 15] = [
     SettingsPage::Interface,
     SettingsPage::Content,
     SettingsPage::Words,
+    SettingsPage::Approved,
     SettingsPage::Remote,
     SettingsPage::About,
 ];
@@ -262,6 +263,8 @@ enum Item {
     Blocked(usize),
     /// A blocked word (by index in the settings): OK takes it off the list.
     Word(usize),
+    /// An approved channel (by index in the settings): OK takes it off the list.
+    Approved(usize),
     /// A settings search result ([`Hit`]): OK goes to the option.
     Hit(SettingsPage, usize, &'static str),
     /// A card-menu item (by its place in `Settings::card_menu`): OK shows or hides it, Right
@@ -281,7 +284,7 @@ fn label_of(it: &Item, s: &Settings) -> Option<&'static str> {
         Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Reset(l, _) => Some(*l),
         Item::CardItem(i) => s.card_menu.get(*i).and_then(|k| card_label(k)),
         Item::Placed(o, i) => o.at(s, *i).and_then(|(_, k)| o.label(&k)),
-        Item::Blocked(_) | Item::Word(_) | Item::Excluded(_) | Item::Hit(..) => None,
+        Item::Blocked(_) | Item::Word(_) | Item::Approved(_) | Item::Excluded(_) | Item::Hit(..) => None,
     }
 }
 
@@ -422,6 +425,8 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             v.extend((0..s.blocked_words.len()).map(Word));
             v
         }
+        SettingsPage::Approved if s.approved_channels.is_empty() => vec![Info("No approved channels yet", |_| String::new())],
+        SettingsPage::Approved => (0..s.approved_channels.len()).map(Approved).collect(),
         SettingsPage::CardMenu => {
             let mut v: Vec<Item> = (0..s.card_menu.len()).map(CardItem).collect();
             v.push(Reset("Reset the card menu", |s| {
@@ -668,6 +673,8 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Action("Clear search history", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::ClearSearchHistory)))),
             Action("Import channel groups from USB", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::ImportGroups)))),
             Opt("Child mode (no search, no comments)", |s| on_off(s.child_mode), |s, _| s.child_mode = !s.child_mode),
+            Opt("Approved channels only", |s| on_off(s.approved_only), |s, _| s.approved_only = !s.approved_only),
+            Page("Approved channels", SettingsPage::Approved),
             Opt("Daily watch limit", |s| crate::watch_limit::label(s.watch_limit_mins), |s, d| s.watch_limit_mins = cycle(crate::watch_limit::CHOICES, s.watch_limit_mins, d)),
             Info("Watched today", |cx| crate::i18n::tr("{} min").replace("{}", &cx.views.store.watched_today.to_string())),
             Action("Set settings PIN", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::Pin(crate::host::PinPurpose::Set))))),
@@ -852,6 +859,7 @@ fn title(page: SettingsPage) -> &'static str {
         SettingsPage::About => "Account & about",
         SettingsPage::Blocked => "Blocked channels",
         SettingsPage::Words => "Blocked words",
+        SettingsPage::Approved => "Approved channels",
         SettingsPage::Markers => "Colours on the seek bar",
         SettingsPage::CardMenu => "Card menu",
     }
@@ -1038,6 +1046,13 @@ impl SettingsScreen {
                 } else if let Some(c) = reported_at(&cx.views.store.settings, *b).cloned() {
                     fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("{} unblocked").replace("{}", &c.name))));
                     fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.ai_reported.retain(|x| *x != c)))));
+                    fx.invalidate(plx_machine::present::Provenance::Input);
+                }
+            }
+            Some(Item::Approved(a)) if dir >= 0 => {
+                if let Some(c) = cx.views.store.settings.approved_channels.get(*a).cloned() {
+                    fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("{} not approved any more").replace("{}", &c.title))));
+                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| crate::approved::set(&mut s.approved_channels, c, false)))));
                     fx.invalidate(plx_machine::present::Provenance::Input);
                 }
             }
@@ -1641,6 +1656,7 @@ impl SettingsScreen {
                 Item::Page(..) | Item::Hit(..) => chevron(p, right, r, faint),
                 // The value is content (a code, an address, a version) or translated where made.
                 Item::Info(_, get) => value(p, m, &get(cx), right, ty, r.w, if lens { glass::LENS_INK } else { ui::DIM }, focused),
+                Item::Approved(_) => value(p, m, crate::i18n::tr("Remove"), right, ty, r.w, faint, focused),
                 Item::Blocked(_) | Item::Word(_) => value(p, m, crate::i18n::tr("Unblock"), right, ty, r.w, faint, focused),
                 Item::Excluded(_) => value(p, m, crate::i18n::tr("Skip here again"), right, ty, r.w, faint, focused),
                 Item::Action(..) | Item::Reset(..) => 0.0,
@@ -1683,6 +1699,7 @@ impl SettingsScreen {
                 // A channel's name: shown as it is.
                 Item::Blocked(b) => s.blocked_channels.get(*b).cloned().or_else(|| reported_at(s, *b).map(|c| format!("{} (AiSList)", c.name))).unwrap_or_default(),
                 Item::Word(w) => s.blocked_words.get(*w).cloned().unwrap_or_default(),
+                Item::Approved(a) => s.approved_channels.get(*a).map(|c| c.title.clone()).unwrap_or_default(),
                 Item::CardItem(c) => s.card_menu.get(*c).map(|k| card_name(k)).unwrap_or_default(),
                 Item::Placed(Order::Tabs, _) => name.as_deref().and_then(Section::from_key).map(|x| crate::i18n::tr(&x.name(s)).to_string()).unwrap_or_default(),
                 Item::Placed(o, _) => name.as_deref().and_then(|k| o.label(k)).unwrap_or_default().to_string(),
@@ -1802,6 +1819,7 @@ fn hint(it: &Item) -> Option<&'static str> {
             "Blank screen when idle (OLED)" => "A still page goes black after this long without a key, to spare the panel.",
             "When a Watch later video ends" => "Once watched to the end, a video can leave the Watch later list of your YouTube account.",
             "Daily watch limit" => "Videos stop after this long each day, on this TV. Set a settings PIN so that only you can add time.",
+            "Approved channels only" => "In child mode, only approved channels can be watched. To add one, switch child mode off and hold OK on the channel or one of its videos.",
             "Blocked words" => "Hides videos with a word or phrase in their title from Home, Subscriptions, search and suggestions.",
             "Hide AI channels (AiSList)" => "Leaves out channels on the community list of AI-made videos.",
             "Hide tab labels" => "Only the icons in the tab bar; the selected tab keeps its name.",

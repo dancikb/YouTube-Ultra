@@ -56,7 +56,7 @@ pub fn pick(s: Section) {
 /// The sections that can be opened but are not tabs, for the "More" sheet.
 pub fn untabbed(cx: &Cx<'_, YtHost>) -> Vec<Section> {
     let s = &cx.views.store.settings;
-    let can = |x: &Section| x.allowed(cx.views.store.signed_in, s.child_mode, cx.views.store.kids);
+    let can = |x: &Section| x.allowed(cx.views.store.signed_in, crate::approved::child(s), cx.views.store.kids);
     Section::ALL.iter().copied().filter(|x| *x != Section::Notifications && can(x) && !s.sections.iter().any(|k| k == x.key())).collect()
 }
 
@@ -261,7 +261,7 @@ fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
         .iter()
         .filter_map(|k| Section::from_key(k))
         // The inbox has the bell.
-        .filter(|sec| *sec != Section::Notifications && sec.allowed(store.signed_in, s.child_mode, store.kids))
+        .filter(|sec| *sec != Section::Notifications && sec.allowed(store.signed_in, crate::approved::child(s), store.kids))
         .map(NavItem::Section));
     if v.len() == lead {
         v.push(NavItem::Section(Section::Home));
@@ -270,13 +270,13 @@ fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
     // through YouTube Kids).
     if !store.kids {
         let account = store.account_id();
-        v.extend(s.pinned.iter().filter(|p| s.pin_shown_for(&p.1, &account)).map(|(t, id, p)| NavItem::Pinned(t.clone(), id.clone(), p.clone())));
+        v.extend(s.pinned.iter().filter(|p| s.pin_shown_for(&p.1, &account) && (!crate::approved::on(s) || crate::approved::contains(&s.approved_channels, &p.1))).map(|(t, id, p)| NavItem::Pinned(t.clone(), id.clone(), p.clone())));
     }
     v.push(NavItem::More);
     if !store.play_next.is_empty() {
         v.push(NavItem::Queue);
     }
-    if Section::Notifications.allowed(store.signed_in, s.child_mode, store.kids) && s.sections.iter().any(|k| k == Section::Notifications.key()) {
+    if Section::Notifications.allowed(store.signed_in, crate::approved::child(s), store.kids) && s.sections.iter().any(|k| k == Section::Notifications.key()) {
         v.push(NavItem::Bell);
     }
     v.push(NavItem::Account);

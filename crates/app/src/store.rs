@@ -1,6 +1,7 @@
 //! Everything the screens read: feeds (cards + paging state), settings, account and transient UI
 //! state. Owned by the Rig on the main thread; workers only ever post results back.
 
+use crate::approved::Child;
 use crate::settings::Settings;
 use std::collections::HashMap;
 use yt_core::model::{Endpoint, Item, ItemKind, Page};
@@ -123,10 +124,19 @@ impl Section {
         matches!(self, Section::Home | Section::Subscriptions | Section::Channels | Section::History | Section::Downloads | Section::Kids)
     }
 
-    /// The section can be in the sidebar for this viewer (signed in or not, child mode or not, a
-    /// YouTube Kids profile or not).
-    pub fn allowed(self, signed_in: bool, child_mode: bool, kids: bool) -> bool {
-        (signed_in || !self.needs_account()) && !(child_mode && self.hidden_in_child_mode()) && (!kids || self.for_kids())
+    /// What is left with "Approved channels only": the sections made from the list, and what was
+    /// saved from it.
+    fn for_approved(self) -> bool {
+        matches!(self, Section::Home | Section::Channels | Section::Downloads)
+    }
+
+    /// The section can be in the sidebar for this viewer (signed in or not, child mode, a YouTube
+    /// Kids profile or not).
+    pub fn allowed(self, signed_in: bool, child: Child, kids: bool) -> bool {
+        (signed_in || !self.needs_account())
+            && !(child != Child::Off && self.hidden_in_child_mode())
+            && (child != Child::Approved || self.for_approved())
+            && (!kids || self.for_kids())
     }
 
     /// The section to open at start (the "Start in" choice): Home in place of a section the
@@ -134,7 +144,7 @@ impl Section {
     /// the viewer took out of it is not opened on its own.
     pub fn boot(key: &str, s: &crate::settings::Settings, signed_in: bool, kids: bool) -> Section {
         match Section::from_key(key) {
-            Some(sec) if sec.allowed(signed_in, s.child_mode, kids) && (!sec.needs_account() || s.sections.iter().any(|k| k == sec.key())) => sec,
+            Some(sec) if sec.allowed(signed_in, crate::approved::child(s), kids) && (!sec.needs_account() || s.sections.iter().any(|k| k == sec.key())) => sec,
             _ => Section::Home,
         }
     }
@@ -1134,6 +1144,8 @@ struct Filter<'a> {
     everything: bool,
     /// The blocked words, where they count ([`FeedKey::hides_words`]).
     words: crate::words::Words,
+    /// "Approved channels only" is in force, on this channel's page (if it is one's).
+    approved: Option<Option<String>>,
 }
 
 impl<'a> Filter<'a> {
@@ -1165,6 +1177,7 @@ impl<'a> Filter<'a> {
             hide_ai: s.hide_ai_channels && k.recommends(),
             everything: matches!(k, FeedKey::Local(_) | FeedKey::Section(Section::Downloads)),
             words: if k.hides_words() { crate::words::Words::new(&s.blocked_words) } else { Default::default() },
+            approved: crate::approved::on(s).then(|| k.channel_id().map(str::to_string)),
         }
     }
 
@@ -1175,6 +1188,9 @@ impl<'a> Filter<'a> {
     }
 
     fn keep(&self, it: &Item) -> bool {
+        if self.approved.as_ref().is_some_and(|page| !crate::approved::allows(&self.s.approved_channels, it, page.as_deref())) {
+            return false;
+        }
         if self.everything {
             return true;
         }
@@ -1731,15 +1747,18 @@ mod tests {
     #[test]
     fn notifications_section_availability() {
         use super::Section;
-        assert!(Section::Notifications.allowed(true, false, false));
-        assert!(!Section::Notifications.allowed(false, false, false), "signed out");
-        assert!(!Section::Notifications.allowed(true, true, false), "child mode");
-        assert!(Section::Home.allowed(false, true, false));
+        assert!(Section::Notifications.allowed(true, Child::Off, false));
+        assert!(!Section::Notifications.allowed(false, Child::Off, false), "signed out");
+        assert!(!Section::Notifications.allowed(true, Child::On, false), "child mode");
+        assert!(Section::Home.allowed(false, Child::On, false));
         // A YouTube Kids profile: what it can open only.
-        assert!(!Section::Notifications.allowed(true, false, true));
-        assert!(!Section::Library.allowed(true, false, true));
-        assert!(!Section::Music.allowed(true, false, true));
-        assert!(Section::Home.allowed(true, false, true) && Section::History.allowed(true, false, true));
+        assert!(!Section::Notifications.allowed(true, Child::Off, true));
+        assert!(!Section::Library.allowed(true, Child::Off, true));
+        assert!(!Section::Music.allowed(true, Child::Off, true));
+        assert!(Section::Home.allowed(true, Child::Off, true) && Section::History.allowed(true, Child::Off, true));
+        // Approved channels only: what is made from the list.
+        assert!(Section::Home.allowed(true, Child::Approved, false) && Section::Channels.allowed(true, Child::Approved, false));
+        assert!(!Section::Subscriptions.allowed(true, Child::Approved, false) && !Section::Shorts.allowed(true, Child::Approved, false));
     }
 
     #[test]
