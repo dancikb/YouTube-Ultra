@@ -162,7 +162,8 @@ pub fn section_icon(s: Section) -> ui::icon::Kind {
     }
 }
 
-/// What stands on the bar: the tabs, then the round buttons at its right.
+/// What stands on the bar: Search (an icon before the tabs, one step from Home), the tabs, then
+/// the round buttons at its right.
 #[derive(Clone, Debug, PartialEq)]
 enum NavItem {
     Section(Section),
@@ -176,6 +177,8 @@ enum NavItem {
     Bell,
     Account,
     Settings,
+    /// "What's new", from an update until it is opened (or the app is closed).
+    News,
 }
 
 impl NavItem {
@@ -189,6 +192,8 @@ struct Bar {
     /// One per item. A tab scrolled out of its pill keeps the place it would have.
     cells: Vec<Rect>,
     tabs: Rect,
+    /// The part of the pill the tabs themselves scroll in: all of it but Search.
+    strip: Rect,
     /// The tabs are wider than their pill: it scrolls, its ends clipped.
     scrolls: bool,
     buttons: Rect,
@@ -246,15 +251,19 @@ pub struct BrowseScreen {
 fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
     let store = &cx.views.store;
     let s = &store.settings;
-    let mut v: Vec<NavItem> = s
+    let mut v: Vec<NavItem> = Vec::new();
+    if !s.child_mode {
+        v.push(NavItem::Search);
+    }
+    let lead = v.len();
+    v.extend(s
         .sections
         .iter()
         .filter_map(|k| Section::from_key(k))
         // The inbox has the bell.
         .filter(|sec| *sec != Section::Notifications && sec.allowed(store.signed_in, s.child_mode, store.kids))
-        .map(NavItem::Section)
-        .collect();
-    if v.is_empty() {
+        .map(NavItem::Section));
+    if v.len() == lead {
         v.push(NavItem::Section(Section::Home));
     }
     // A YouTube Kids profile: no pinned pages or channel groups (they load as signed out, not
@@ -267,14 +276,15 @@ fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
     if !store.play_next.is_empty() {
         v.push(NavItem::Queue);
     }
-    if !s.child_mode {
-        v.push(NavItem::Search);
-    }
     if Section::Notifications.allowed(store.signed_in, s.child_mode, store.kids) && s.sections.iter().any(|k| k == Section::Notifications.key()) {
         v.push(NavItem::Bell);
     }
     v.push(NavItem::Account);
     v.push(NavItem::Settings);
+    // Last, so the others keep their places when it goes.
+    if crate::whats_new::offered() {
+        v.push(NavItem::News);
+    }
     v
 }
 
@@ -363,15 +373,18 @@ impl BrowseScreen {
     /// they fit between the wordmark and the buttons, scrolled in a clipped pill when they do not.
     fn bar(&self, items: &[NavItem], cx: &Cx<'_, YtHost>) -> Bar {
         let n_tabs = items.iter().filter(|i| i.is_tab()).count();
-        let n_buttons = (items.len() - n_tabs) as f32;
+        // Search stands before the tabs, in their pill.
+        let lead = usize::from(items.first() == Some(&NavItem::Search));
+        let n_buttons = (items.len() - lead - n_tabs) as f32;
         let bw = n_buttons * CELL_H + (n_buttons - 1.0) * 4.0 + 2.0 * CELL_PAD;
         let buttons = Rect::new(1920.0 - LEFT - bw, BAR_Y, bw, BAR_H);
         let shown = self.shown_index(items);
         let labels = !cx.views.store.settings.hide_tab_labels;
-        let widths: Vec<f32> = items[..n_tabs]
+        let widths: Vec<f32> = items[lead..lead + n_tabs]
             .iter()
             .enumerate()
             .map(|(i, item)| {
+                let i = i + lead;
                 // Without labels the tab on screen still says where you are.
                 if labels || i == shown {
                     let max = 300.0;
@@ -382,27 +395,32 @@ impl BrowseScreen {
                 }
             })
             .collect();
-        let want = widths.iter().sum::<f32>() + 2.0 * CELL_PAD;
+        let lead_w = lead as f32 * CELL_H;
+        let want = lead_w + widths.iter().sum::<f32>() + 2.0 * CELL_PAD;
         let (lo, hi) = (LEFT + common::LOGO_W + 36.0, buttons.x - 36.0);
         let w = want.min(hi - lo);
         let x = (960.0 - w / 2.0).min(hi - w).max(lo);
         let tabs = Rect::new(x, BAR_Y, w, BAR_H);
-        let room = w - 2.0 * CELL_PAD;
+        let strip = Rect::new(x + lead_w, BAR_Y, w - lead_w, BAR_H);
+        let room = strip.w - 2.0 * CELL_PAD;
         // Scrolled so the focused tab (else the one on screen) is in the middle.
-        let at = cx.focus.current.filter(|k| k.entry == self.entry).and_then(|k| nav_index(k.elem, items)).filter(|i| *i < n_tabs).unwrap_or(shown.min(n_tabs - 1));
+        let at = cx.focus.current.filter(|k| k.entry == self.entry).and_then(|k| nav_index(k.elem, items)).filter(|i| items.get(*i).is_some_and(NavItem::is_tab)).unwrap_or(shown).clamp(lead, lead + n_tabs - 1) - lead;
         let total: f32 = widths.iter().sum();
         let mid: f32 = widths[..at].iter().sum::<f32>() + widths[at] / 2.0;
         let scroll = (mid - room / 2.0).clamp(0.0, (total - room).max(0.0));
         let mut cells = Vec::with_capacity(items.len());
-        let mut cx_ = x + CELL_PAD - scroll;
+        if lead > 0 {
+            cells.push(Rect::new(x + CELL_PAD, BAR_Y + CELL_PAD, CELL_H, CELL_H));
+        }
+        let mut cx_ = strip.x + CELL_PAD - scroll;
         for w in &widths {
             cells.push(Rect::new(cx_, BAR_Y + CELL_PAD, *w, CELL_H));
             cx_ += w;
         }
-        for i in 0..items.len() - n_tabs {
+        for i in 0..items.len() - lead - n_tabs {
             cells.push(Rect::new(buttons.x + CELL_PAD + i as f32 * (CELL_H + 4.0), BAR_Y + CELL_PAD, CELL_H, CELL_H));
         }
-        Bar { cells, tabs, scrolls: total > room + 0.5, buttons }
+        Bar { cells, tabs, strip, scrolls: total > room + 0.5, buttons }
     }
 
     fn nav_key(&self, i: usize) -> FocusKey<u32> {
@@ -516,6 +534,10 @@ impl BrowseScreen {
                 self.switch(Section::Notifications, cx, fx);
                 fx.push(Fx::App(YtFx::Load(self.key())));
             }
+            NavItem::News => {
+                crate::whats_new::taken();
+                fx.push(Fx::Nav(NavOp::Present(YtArg::WhatsNew)));
+            }
             NavItem::Settings => {
                 let locked = !cx.views.store.settings.settings_pin.is_empty();
                 fx.push(Fx::Nav(NavOp::Push(if locked {
@@ -610,6 +632,22 @@ impl BrowseScreen {
 }
 
 impl BrowseScreen {
+    /// The small popup under the "What's new" button (at `cell`).
+    fn draw_news(&self, f: &mut DrawFrame<'_, '_, YtHost>, cell: Rect, a: f32, key: FocusKey<u32>, focused: bool) {
+        let p = f.painter.alpha(a);
+        let title = crate::i18n::tr("Updated to version {}").replace("{}", crate::update::current_version());
+        let more = crate::i18n::tr("See what's new");
+        let w = ui::text_width(f.measure, &title, 25, true).max(ui::text_width(f.measure, more, 23, false)) + 56.0;
+        let r = Rect::new((cell.x + cell.w / 2.0 - w / 2.0).min(1920.0 - LEFT - w), BAR_Y + BAR_H + 12.0, w, 96.0);
+        glass::panel(p, r, 28.0);
+        if focused {
+            ui::fill(p, Rect::new(r.x + 6.0, r.y + 6.0, r.w - 12.0, r.h - 12.0), 22.0, [1.0, 1.0, 1.0, 0.10]);
+        }
+        ui::text_raw(p, &title, r.x + 28.0, r.y + 14.0, 25, ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text_raw(p, more, r.x + 28.0, r.y + 50.0, 23, [1.0, 1.0, 1.0, 0.8], ui::ALIGN_LEFT, false);
+        ui::stop(f, key, r, r);
+    }
+
     fn draw_bar(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let (p, cx) = (f.painter, f.cx);
         let items = nav_items(cx);
@@ -635,7 +673,7 @@ impl BrowseScreen {
         }
         self.lens = Some((x, w, a));
         {
-            let clip = Rect::new(bar.tabs.x + 4.0, 0.0, bar.tabs.w - 8.0, 200.0);
+            let clip = Rect::new(bar.strip.x + 4.0, 0.0, bar.strip.w - 8.0, 200.0);
             // The lens may be on its way between the pills: only the tabs themselves are clipped.
             let lens = Rect::new(x, to.y, w, to.h);
             let draw_lens = || {
@@ -683,6 +721,7 @@ impl BrowseScreen {
                 NavItem::Search => icon::Kind::Search,
                 NavItem::Bell => icon::Kind::Bell,
                 NavItem::Settings => icon::Kind::Gear,
+                NavItem::News => icon::Kind::Sparkles,
                 _ => icon::Kind::User,
             };
             // The account's own picture.
@@ -695,6 +734,14 @@ impl BrowseScreen {
                 let s = TAB_ICON;
                 icon::draw(p, kind, Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s), look.ink(), false);
             }
+            // After an update, for a while: what the new button is about. A click on it opens it.
+            if *item == NavItem::News {
+                if let Some(left) = crate::whats_new::popup_left(cx.views.now_ms) {
+                    self.draw_news(f, r, (left as f32 / 300.0).min(1.0), self.nav_key(i), focus == Some(i));
+                    ui::animating();
+                    continue;
+                }
+            }
             // A round button says its name under the bar while it has the focus.
             if focus == Some(i) {
                 let name = match item {
@@ -702,6 +749,7 @@ impl BrowseScreen {
                     NavItem::Search => crate::i18n::tr("Search").to_string(),
                     NavItem::Bell => crate::i18n::tr("Notifications").to_string(),
                     NavItem::Settings => crate::i18n::tr("Settings").to_string(),
+                    NavItem::News => crate::i18n::tr("What's new").to_string(),
                     _ => match (&cx.views.store.account, cx.views.store.signed_in) {
                         (Some(a), true) if !a.trim().is_empty() => a.clone(),
                         (_, true) => crate::i18n::tr("Account").to_string(),
@@ -717,7 +765,7 @@ impl BrowseScreen {
             }
         }
         for (i, item) in items.iter().enumerate() {
-            let clip = if item.is_tab() { bar.tabs } else { bar.buttons };
+            let clip = if item.is_tab() { bar.strip } else if *item == NavItem::Search { bar.tabs } else { bar.buttons };
             ui::stop(f, self.nav_key(i), bar.cells[i], clip);
         }
         if cx.views.store.settings.clock_on_pages {

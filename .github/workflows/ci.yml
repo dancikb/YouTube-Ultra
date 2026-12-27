@@ -1,8 +1,9 @@
-# Tests and the TV cross-build, by hand from the Actions tab (a private repository's runner
-# minutes are limited). The same commands work on a Windows or Linux PC.
+# Tests and the TV cross-build, for pull requests and by hand from the Actions tab. The same
+# commands work on a Windows or Linux PC.
 name: ci
 
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:

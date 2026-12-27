@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
-const REPO_URL: &str = "https://github.com/DancikBalancik/YouTube-Ultra";
+const REPO_URL: &str = "https://github.com/dancikb/YouTube-Ultra";
 
 pub fn manifest(ipk_url: Option<&str>, out: Option<&str>) -> Result<()> {
     let info = crate::appinfo()?;
@@ -22,7 +22,7 @@ pub fn manifest(ipk_url: Option<&str>, out: Option<&str>) -> Result<()> {
     // Must be https: and answer 200 (webosbrew lints it). Pinned to the release tag so an old
     // manifest keeps pointing at its own icon.
     let icon = std::env::var("YTNATIVE_ICON_URI")
-        .unwrap_or_else(|_| format!("https://raw.githubusercontent.com/DancikBalancik/YouTube-Ultra/v{version}/crates/app/pkg/icon.png"));
+        .unwrap_or_else(|_| format!("https://raw.githubusercontent.com/dancikb/YouTube-Ultra/v{version}/crates/app/pkg/icon.png"));
     let m = serde_json::json!({
         "id": id,
         "version": version,

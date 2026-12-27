@@ -194,12 +194,12 @@ impl Machine<YtHost> for WhatsNewScreen {
             // OK (on its release, so it doesn't reach the page under) closes it.
             ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Ok, edge, .. }, .. }) => {
                 if *edge == Edge::Up {
-                    fx.push(Fx::Nav(NavOp::Pop));
+                    fx.push(Fx::Nav(NavOp::Dismiss(self.entry)));
                 }
                 Handled::Yes
             }
             ScreenEvent::Input(InputEvent { kind: InputKind::Click { .. }, .. }) => {
-                fx.push(Fx::Nav(NavOp::Pop));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.entry)));
                 Handled::Yes
             }
             // Left / Right: nothing under the window moves.
@@ -249,9 +249,8 @@ impl Screen<YtHost> for WhatsNewScreen {
         let room = total.min(MAX_BODY);
         let panel = Rect::new(PANEL_X, ((1080.0 - (HEAD_H + room + FOOT_H)) / 2.0).round(), PANEL_W, HEAD_H + room + FOOT_H);
         let body_top = panel.y + HEAD_H;
-        let bg = [0.11, 0.11, 0.12];
-        ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.7]);
-        ui::fill(p, panel, 44.0, [bg[0], bg[1], bg[2], 1.0]);
+        crate::glass::scrim(p, 0.45);
+        crate::glass::panel(p, panel, 44.0);
         ui::text(p, "What's new", TEXT_X, panel.y + 48.0, 44, ui::WHITE, ui::ALIGN_LEFT, true);
         // The versions it covers: "0.2.97" or "0.2.95 – 0.2.97".
         let span = match (self.versions.last(), self.versions.first()) {
@@ -276,18 +275,12 @@ impl Screen<YtHost> for WhatsNewScreen {
         }
         let max = self.max_first();
         if max > 0 {
-            // The scroll bar, and a fade where more text is above or below.
+            // The scroll bar.
             let track = Rect::new(panel.x + panel.w - PAD + 8.0, body_top, 6.0, room);
             ui::fill(p, track, 3.0, [1.0, 1.0, 1.0, 0.12]);
             let h = (track.h * room / total).clamp(40.0, track.h);
             let y = track.y + (track.h - h) * (first as f32 / max as f32);
             ui::fill(p, Rect::new(track.x, y, track.w, h), 3.0, ui::WHITE);
-            if first > 0 {
-                p.rect(Rect::new(panel.x, body_top - 6.0, panel.w - PAD, 36.0), 0.0, [bg[0], bg[1], bg[2], 1.0], [bg[0], bg[1], bg[2], 0.0], 0.0);
-            }
-            if first < max {
-                p.rect(Rect::new(panel.x, body_top + room - 40.0, panel.w - PAD, 44.0), 0.0, [bg[0], bg[1], bg[2], 0.0], [bg[0], bg[1], bg[2], 1.0], 0.0);
-            }
         }
         let hint = if max > 0 { "Up / Down scrolls. OK or BACK closes." } else { "OK or BACK closes." };
         ui::text(p, hint, TEXT_X, panel.y + panel.h - 62.0, 24, ui::FAINT, ui::ALIGN_LEFT, false);

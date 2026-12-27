@@ -1,35 +1,31 @@
-//! "What's new" after an update: at the first start of a new version, the release notes of every
-//! version since the one last seen, on a list screen (never over a video), unless switched off
+//! "What's new" after an update: at the first start of a new version the bar gets a button with a
+//! small popup under it for a few seconds; it opens the release notes of every version since the
+//! one last seen. Nothing opens by itself. Settings has the notes too, and can switch the popup off
 //! (Settings → Account & about → Show what's new after an update).
 //!
 //! The notes come from the GitHub releases (they cover versions that were skipped); without
 //! network, from the notes built into this version (`docs/release-notes.md` at its release
 //! commit). A first install shows nothing: there is nothing it changed for the viewer.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// The notes of this build: the file at the commit it was built from (for a release, that
-/// release's notes; the release workflow empties the file only after tagging).
+/// release's notes).
 const BUILT_IN: &str = include_str!("../../../docs/release-notes.md");
-const RELEASES: &str = "https://api.github.com/repos/DancikBalancik/YouTube-Ultra/releases?per_page=40";
-/// How long the window waits for the releases from GitHub before showing the built-in notes
-/// (it takes the downloaded ones over if they come while it is open).
-const WAIT_MS: u32 = 5000;
+const RELEASES: &str = "https://api.github.com/repos/dancikb/YouTube-Ultra/releases?per_page=40";
+/// How long the popup stays (the button stays until it is used, or the app is closed).
+const POPUP_MS: u32 = 15_000;
 
 /// One version's notes: (version, markdown).
 pub type Notes = Vec<(String, String)>;
 
-struct Pending {
-    /// The version seen before this one ("" when not known: from a build without this window).
-    from: String,
-    /// App time (ms) the wait for GitHub started; set at the first `due` check.
-    since: Option<u32>,
-}
-
-static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+/// The button is on the bar.
+static OFFERED: AtomicBool = AtomicBool::new(false);
+/// App time (ms) the popup was first drawn, 0 before.
+static SHOWN_AT: AtomicU32 = AtomicU32::new(0);
 /// The releases downloaded from GitHub (`None` while not there, or if they could not be had).
 static FETCHED: Mutex<Option<Notes>> = Mutex::new(None);
-static FETCH_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Bumped when the notes shown change (the window lays its text out again).
 static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -45,23 +41,33 @@ pub fn on_start(settings: &mut crate::settings::Settings, existed: bool) -> bool
     let upgraded = if from.is_empty() { existed } else { crate::update::newer(current, &from) };
     if upgraded && settings.show_whats_new {
         crate::log(&format!("whats new: {from:?} -> {current}"));
-        *PENDING.lock().unwrap() = Some(Pending { from: from.clone(), since: None });
+        OFFERED.store(true, Ordering::Relaxed);
         fetch(from);
     }
     true
 }
 
-/// The window is due now (`now`: app time, ms): the notes from GitHub came (or could not be had),
-/// or the wait is over. Taken once.
-pub fn take_due(now: u32) -> bool {
-    let mut p = PENDING.lock().unwrap();
-    let Some(pend) = p.as_mut() else { return false };
-    let since = *pend.since.get_or_insert(now);
-    if FETCH_DONE.load(std::sync::atomic::Ordering::Relaxed) || now.wrapping_sub(since) >= WAIT_MS {
-        *p = None;
-        return true;
-    }
-    false
+/// An update is to be told about: the bar has its button.
+pub fn offered() -> bool {
+    OFFERED.load(Ordering::Relaxed)
+}
+
+/// The button was used: it goes.
+pub fn taken() {
+    OFFERED.store(false, Ordering::Relaxed);
+}
+
+/// How long (ms) the popup under the button still stays, counted from when it is first asked for
+/// (`now`: app time, ms); `None` once it is over.
+pub fn popup_left(now: u32) -> Option<u32> {
+    let at = match SHOWN_AT.load(Ordering::Relaxed) {
+        0 => {
+            SHOWN_AT.store(now.max(1), Ordering::Relaxed);
+            now
+        }
+        t => t,
+    };
+    POPUP_MS.checked_sub(now.wrapping_sub(at)).filter(|left| *left > 0)
 }
 
 /// What the window shows: the downloaded notes since the last version seen, else this build's.
@@ -92,7 +98,6 @@ fn fetch(from: String) {
             }
             Err(e) => crate::log(&format!("whats new: no releases from GitHub ({e:#}); built-in notes")),
         }
-        FETCH_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
         plx_machine::present::wake_from_worker();
     });
 }
@@ -228,17 +233,24 @@ mod tests {
         // A first install: remembered, nothing shown.
         assert!(on_start(&mut s, false));
         assert_eq!(s.last_seen_version, cur);
-        assert!(PENDING.lock().unwrap().is_none());
+        assert!(!offered());
         // The same version again: nothing to do.
         assert!(!on_start(&mut s, true));
         // A downgrade: remembered, nothing shown.
         s.last_seen_version = "99.0.0".into();
         assert!(on_start(&mut s, true));
-        assert!(PENDING.lock().unwrap().is_none());
+        assert!(!offered());
         // Switched off: nothing shown.
         s.last_seen_version = "0.0.1".into();
         s.show_whats_new = false;
         assert!(on_start(&mut s, true));
-        assert!(PENDING.lock().unwrap().is_none());
+        assert!(!offered());
+    }
+
+    #[test]
+    fn the_popup_goes_by_itself() {
+        assert_eq!(popup_left(1000), Some(POPUP_MS));
+        assert_eq!(popup_left(1000 + POPUP_MS - 1), Some(1));
+        assert_eq!(popup_left(1000 + POPUP_MS), None);
     }
 }

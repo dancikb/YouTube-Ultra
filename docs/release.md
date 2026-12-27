@@ -1,18 +1,14 @@
 # Releasing YouTube Ultra
 
-> YTNative's release workflows (`release.yml`, `daily-release.yml`) are not in this repository: it is
-> private, and releases are made by hand with `cargo xtask ipk`. This page describes how they worked,
-> for when a public release is wanted.
-
 ## What a release is
 
-A GitHub release `vX.Y.Z` with four files, all produced by `.github/workflows/release.yml`:
+A GitHub release `vX.Y.Z` with these files, all produced by `.github/workflows/release.yml`:
 
 | File | What it is for |
 |---|---|
-| `io.github.dancikbalancik.youtubeultra_X.Y.Z_arm.ipk` | the package (stripped binary + `crates/app/pkg/*`) |
-| `io.github.dancikbalancik.youtubeultra.manifest.json` | webOS Homebrew Channel package manifest (id, version, `type: native`, title, `iconUri`, `sourceUrl`, `rootRequired: false`, `ipkUrl`, `ipkHash.sha256`, `ipkSize`) |
-| `repo.json` | the one-package Homebrew Channel repository index (also published on GitHub Pages as `api/apps.json`) |
+| `io.github.dancikb.youtubeultra_X.Y.Z_arm.ipk` | the package (stripped binary + `crates/app/pkg/*`) |
+| `io.github.dancikb.youtubeultra.manifest.json` | webOS Homebrew Channel package manifest (id, version, `type: native`, title, `iconUri`, `sourceUrl`, `rootRequired: false`, `ipkUrl`, `ipkHash.sha256`, `ipkSize`) |
+| `repo.json` | the one-package Homebrew Channel repository index (the workflow also commits it to `main` as `homebrew/apps.json`) |
 | `ytnative-X.Y.Z.debug` | the unstripped twin of the shipped binary, for symbolizing crash logs (docs/debugging.md) |
 | `SHA256SUMS` | checksums of the above |
 
@@ -55,20 +51,20 @@ Guards:
    ```
 3. Commit, then tag and push the tag:
    ```bash
-   git tag -a v0.2.0 -m "YouTube Ultra 0.2.0"
-   git push origin v0.2.0
+   git tag -a v1.2.0 -m "YouTube Ultra 1.2.0"
+   git push origin main v1.2.0
    ```
-   The `release` workflow builds on `windows-latest` (Rust msvc host + zig from the `ziglang`
-   wheel, stub-only link), runs the yt-core tests, writes the IPK, manifest and `repo.json`,
-   uploads them as workflow artifacts and creates the GitHub release.
-   Then empty `docs/release-notes.md` on main and push that (the tag keeps the notes): the next
-   daily release would list these changes again otherwise.
+   The `release` workflow runs the tests, builds with zig from the `ziglang` wheel (stub-only
+   link), writes the IPK, manifest and `repo.json`, creates the GitHub release with
+   `docs/release-notes.md` as its text, and last commits `homebrew/apps.json` to `main`.
+   TVs see the new version from then on, so pull before the next commit. Replace the notes when
+   the next version starts.
 4. A dry run without a release: Actions > release > "Run workflow" (workflow_dispatch) uploads the
    same files as artifacts only.
 
 `cargo xtask release-manifest [ipk-url] [out]` produces the manifest and `repo.json` locally from
 `target/ipk/`. By default `ipkUrl` is the absolute, tag-pinned
-`https://github.com/DancikBalancik/YouTube-Ultra/releases/download/vX.Y.Z/<ipk>`, so a manifest can never
+`https://github.com/dancikb/YouTube-Ultra/releases/download/vX.Y.Z/<ipk>`, so a manifest can never
 point at a different IPK than the one it hashes; `YTNATIVE_ICON_URI` overrides the icon URL (it
 must be https and answer 200).
 
@@ -76,22 +72,20 @@ must be https and answer 200).
 
 ### Homebrew Channel (rooted or not; `rootRequired: false`)
 
-Custom repository (works today, no review needed):
+Custom repository:
 
 1. Install the [webOS Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)
    (it needs Developer Mode or root).
 2. Homebrew Channel > Settings > **Add repository**, URL
-   `https://dancikbalancik.github.io/YouTube-Ultra/api/apps.json`.
+   `https://raw.githubusercontent.com/dancikb/YouTube-Ultra/main/homebrew/apps.json`.
 3. YouTube Ultra appears in the list; install it. Updates appear when a newer release is published.
 
-The repository is published by the `pages` job of the release workflow (GitHub Pages, source
-"GitHub Actions"). `api/apps.json` (also served as `repo.json`) has the same shape as
-`repo.webosbrew.org/api/apps.json`: `paging` plus `packages`, each with the full manifest embedded;
-the manifest's `ipkUrl` is absolute and tag-pinned. The same `repo.json` is attached to the
-release too (`releases/latest/download/repo.json`).
+`homebrew/apps.json` has the same shape as `repo.webosbrew.org/api/apps.json`: `paging` plus
+`packages`, each with the full manifest embedded; the manifest's `ipkUrl` is absolute and
+tag-pinned. The same file is attached to the release (`repo.json`).
 
-Official listing (later): fork `webosbrew/apps-repo`, add `packages/io.github.dancikbalancik.youtubeultra.yml`
-(title, iconUri, `manifestUrl: https://github.com/DancikBalancik/YouTube-Ultra/releases/latest/download/io.github.dancikbalancik.youtubeultra.manifest.json`,
+Official listing (later): fork `webosbrew/apps-repo`, add `packages/io.github.dancikb.youtubeultra.yml`
+(title, iconUri, `manifestUrl: https://github.com/dancikb/YouTube-Ultra/releases/latest/download/io.github.dancikb.youtubeultra.manifest.json`,
 category, `pool: main`, description) and open a PR. Its CI resolves the binary's DT_NEEDED and
 imports against its firmware symbol database; `cargo xtask fwcompat` is the local equivalent.
 
@@ -100,6 +94,6 @@ imports against its firmware symbol database; `cargo xtask fwcompat` is the loca
 1. Enable Developer Mode on the TV (LG Developer Mode app; the session must be renewed every
    50 hours unless the TV is rooted).
 2. Download the `.ipk` from the release and install it with LG's CLI:
-   `ares-install --device <tv> io.github.dancikbalancik.youtubeultra_X.Y.Z_arm.ipk`
+   `ares-install --device <tv> io.github.dancikb.youtubeultra_X.Y.Z_arm.ipk`
    (or, from a checkout with SSH set up, `cargo xtask install`).
-3. Launch it from the launcher, or `ares-launch --device <tv> io.github.dancikbalancik.youtubeultra`.
+3. Launch it from the launcher, or `ares-launch --device <tv> io.github.dancikb.youtubeultra`.

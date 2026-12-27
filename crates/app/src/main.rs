@@ -6,11 +6,11 @@
 mod ai_channels;
 mod audio_only;
 mod ambient;
-mod christmas;
 mod crashtrace; // fatal-signal tracer -> /tmp/ytnative/crash.log (see `cargo xtask crash`)
 mod device;
 mod downloads;
 mod edge;
+mod festive;
 #[cfg(not(feature = "sim"))]
 mod feed;
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV-only feed engine
@@ -359,9 +359,8 @@ fn main() {
         let mut input_echo = 0u8;
         let mut clock_minute = 0u64;
         let mut perf = Perf::default();
-        let mut christmas = christmas::Splash::default();
+        let mut splash = festive::Splash::default();
         // A key pressed over the hat is not released yet.
-        let mut christmas_key = false;
         let mut pointer_at: Option<(f32, f32)> = None;
         let (mut edge_v, mut edge_h) = (edge::Glide::default(), edge::Glide::default());
         let (mut cursor_motion_at, mut cursor_hidden) = (0u32, true);
@@ -375,7 +374,7 @@ fn main() {
         }
         // The simulator would register a second "TV" for phone casting on the signed-in account;
         // opt in with YTNATIVE_SIM_LOUNGE=1.
-        update::start_auto_check();
+        update::start_auto_check(rig.store.settings.auto_update);
         recommended::start(recommended::wanted(&rig.store.settings), sdl::SDL_GetTicks());
         let lounge_on = rig.store.settings.lounge_enabled && (!cfg!(feature = "sim") || std::env::var_os("YTNATIVE_SIM_LOUNGE").is_some());
         let mut lounge = if lounge_on {
@@ -619,6 +618,7 @@ fn main() {
                             who_due = Some(now.wrapping_add(1000));
                         }
                         foreground = true;
+                        update::start_auto_check(rig.store.settings.auto_update);
                         viewer_back = true;
                         // The time away is not idle time in front of the app: no blank the moment
                         // it is back, and no black "screen off" over the video paused meanwhile.
@@ -889,13 +889,18 @@ fn main() {
 
             // The automatic update check found a newer version: ask, on a list screen (never over a
             // video; the question waits until the player is closed).
-            if !rig.player.active() && matches!(d.top_screen().map(|s| s.name()), Some("browse" | "feed")) && update::take_prompt() {
+            if !rig.player.active() && matches!(d.top_screen().map(|s| s.name()), Some("browse" | "feed")) && update::take_prompt(rig.store.settings.auto_update) {
                 d.request(MachineId::Nav, NavOp::Present(YtArg::UpdatePrompt));
             }
-            // The first start after an update: what's new, on a list screen (never over a video;
-            // after "Who's watching?", which is its own screen).
-            if !rig.player.active() && matches!(d.top_screen().map(|s| s.name()), Some("browse" | "feed")) && whats_new::take_due(now) {
-                d.request(MachineId::Nav, NavOp::Push(YtArg::WhatsNew));
+            // A newer version installs itself once the app has been left alone for a while.
+            if !foreground
+                && rig.store.settings.auto_update
+                && !rig.player.active()
+                && !rig.mini.on
+                && !downloads::busy()
+                && away_since.and_then(|t| t.elapsed().ok()).is_some_and(|d| d >= update::LEFT_FOR)
+            {
+                update::install_unasked();
             }
             // Back after a long time away: "Who's watching?" on a list screen (never over a video).
             if who_due.is_some_and(|due| now.wrapping_sub(due) as i32 >= 0) {
@@ -1090,19 +1095,6 @@ fn main() {
             // edge scroll with arrows that carry no code).
             let remote_key = inputs.iter().any(|e| matches!(e.kind, plx_machine::machine::InputKind::Key { sym, wcode, .. } if sym != 0 || wcode != 0));
             let pressed = mouse_down || inputs.iter().any(|e| matches!(e.kind, plx_machine::machine::InputKind::Key { edge: plx_machine::machine::Edge::Down, sym, wcode, .. } if sym != 0 || wcode != 0));
-            // "What's new" is still under the hat: the key that ends the hat must not close it unseen.
-            let news = |d: &Dispatcher<YtHost>| d.top_screen().map(|s| s.name()) == Some("whats_new") || d.surfaces_up().iter().any(|(_, n)| *n == "whats_new");
-            // (Its release too: OK closes that page on the release.)
-            if christmas_key || (christmas.covers() && news(&d)) {
-                inputs.retain(|e| match e.kind {
-                    plx_machine::machine::InputKind::Key { edge, .. } => {
-                        christmas_key = edge != plx_machine::machine::Edge::Up;
-                        false
-                    }
-                    plx_machine::machine::InputKind::Click { .. } => false,
-                    _ => true,
-                });
-            }
             let step_t0 = Instant::now();
             let r = d.frame_with(&mut rig, tick, inputs, results, &mut NoTap, false);
             perf.step(step_t0.elapsed().as_micros() as u64);
@@ -1174,7 +1166,7 @@ fn main() {
                 let (mut fw, mut fh) = (0, 0);
                 sdl::SDL_GL_GetDrawableSize(win, &mut fw, &mut fh);
                 sdl::glViewport(0, 0, fw, fh);
-                christmas.draw(&rig.store, pressed || !matches!(top, None | Some("browse" | "whats_new")) || d.surfaces_up().iter().any(|(_, n)| *n != "whats_new"), now);
+                splash.draw(&rig.store, pressed || !matches!(top, None | Some("browse")) || !d.surfaces_up().is_empty(), now);
                 sdl::glViewport(x, y, w, h);
                 tvhealth::draw();
                 #[cfg(feature = "sim")]
@@ -1225,6 +1217,9 @@ fn main() {
         #[cfg(not(feature = "sim"))]
         {
             rig.player.stop();
+            if rig.store.settings.auto_update {
+                update::install_on_exit();
+            }
             libc::_exit(0);
         }
         #[cfg(feature = "sim")]

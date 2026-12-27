@@ -1,7 +1,7 @@
 {
-  "id": "io.github.dancikbalancik.youtubeultra",
-  "version": "1.0.1",
-  "vendor": "DancikBalancik",
+  "id": "io.github.dancikb.youtubeultra",
+  "version": "1.1.0",
+  "vendor": "dancikb",
   "type": "native",
   "main": "ytnative",
   "title": "YouTube Ultra",

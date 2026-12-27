@@ -34,19 +34,57 @@ code as the TV build.
 - **SponsorBlock** with a colour of your own for each kind, and OK right after a skip to go back.
 - **Play next** and **Play last** for the queue.
 - **Settings** in eleven plain pages, with search.
+- **Updates** that install themselves after you leave the app.
 
 ## Install
 
-There is no public release: build the package yourself (see [Building](#building)), or use the
-`.ipk` you were given. The TV needs [Developer Mode](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app)
-or a rooted system.
+Your TV needs webOS 4 or newer (details under [Requirements](#requirements)). Pick one way:
 
-```bash
-ares-install --device <tv> io.github.dancikbalancik.youtubeultra_<version>_arm.ipk
-```
+### With Homebrew Channel (recommended)
 
-It has its own app id, so it installs beside YTNative. A settings backup made in YTNative can be
-restored in YouTube Ultra.
+Works on rooted and unrooted TVs, and it is what lets YouTube Ultra update itself.
+
+1. Install [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel) on the TV. Its
+   page explains how, with root or with LG's Developer Mode.
+2. In Homebrew Channel, open **Settings > Add repository** and enter:
+
+   ```
+   https://raw.githubusercontent.com/dancikb/YouTube-Ultra/main/homebrew/apps.json
+   ```
+
+3. Go back to the list, choose **YouTube Ultra** and install it.
+
+### From a computer, with LG's Developer Mode
+
+1. On the TV, install the **Developer Mode** app from LG's store and follow
+   [LG's steps](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app) to
+   switch it on.
+2. On the computer, install [LG's command line tools](https://webostv.developer.lge.com/develop/tools/cli-installation)
+   and add the TV with `ares-setup-device`.
+3. Download the `.ipk` file from the [latest release](https://github.com/dancikb/YouTube-Ultra/releases/latest).
+4. Install it:
+
+   ```bash
+   ares-install --device <your TV> io.github.dancikb.youtubeultra_<version>_arm.ipk
+   ```
+
+On a TV that is not rooted, LG removes Developer Mode apps when the session runs out, so extend it
+in the Developer Mode app from time to time.
+
+### Updates
+
+YouTube Ultra looks for a new version about once a day. With Homebrew Channel on the TV it installs
+the version after you leave the app, never while you watch. Afterwards a small popup under the tab
+bar leads to what changed. **Settings > Account & about** has the switch (Update automatically; off,
+the app asks first), a check by hand and the list of changes.
+
+Without Homebrew Channel, install the new `.ipk` over the old one. Your settings and sign-in stay.
+
+### Coming from YTNative or an older YouTube Ultra
+
+YouTube Ultra has an ID of its own and installs beside YTNative. Versions 1.0.0 and 1.0.1 of
+YouTube Ultra had another ID as well. In either case, back up the settings in the old app, restore
+them in the new one (Settings > Account & about, on a USB drive), sign in, and remove the old app.
 
 ### Requirements
 
@@ -81,7 +119,7 @@ restored in YouTube Ultra.
 - Home, Subscriptions, Shorts, Channels, History, Library/playlists, My videos, Notifications,
   Music, Gaming, News, Podcasts, Live, Movies, Sports, Kids (YouTube Kids), pinned
   playlists/channels, channel groups and search (suggestions, filters, search history; typed on
-  the TV's own keyboard or on YouTube Ultra's, Settings > Interface > Search keyboard). Each can be a tab or stay under More.
+  the TV's own keyboard or on YouTube Ultra's, Settings > Appearance > Search keyboard). Each can be a tab or stay under More.
 - Mark as watched (a video, or a channel's loaded videos), Share as a QR code, original
   (untranslated) titles.
 - BACK goes up to the tab bar; a double BACK exits.
@@ -89,7 +127,7 @@ restored in YouTube Ultra.
 - Titles under thumbnails, configurable card size, OLED black background, accent colours,
   optional clock on the video lists.
 - Optional video previews: a muted preview plays in the card the focus rests on (Settings >
-  Interface, off by default).
+  Home & feed, off by default).
 - Content filters: hide Shorts, watched videos, upcoming streams, mixes, per section; block
   channels.
 - Multiple accounts and brand accounts, settings PIN, child mode.
@@ -133,7 +171,8 @@ restored in YouTube Ultra.
   suggestions and autoplay; your subscriptions, playlists and history show everything. "Report as
   AI channel" in a video's menu shows a QR code that opens AiSList's form filled in, and hides the
   channel on this TV at once. The settings show how many videos were hidden so far.
-- Accent and background colours (true black for OLED among them).
+- Accent and background colours (true black for OLED among them), and a hat on the logo at
+  Halloween, Christmas and New Year (Settings > Appearance > Festive logos).
 
 **Extras**
 - **SponsorBlock** (per-category skip / ask / off, segment markers on the seek bar),
@@ -169,7 +208,7 @@ restored in YouTube Ultra.
 - **Video:** either a generated DASH manifest played by LG's media service, or demuxed MP4/WebM
   access units fed to LG's `StarfishMediaAPIs` (hardware decode of H.264/VP9/AV1, HDR metadata
   from the bitstream).
-- **Build:** cross-compiled from Windows for 32-bit ARM with `zig` as the linker. CI links against
+- **Build:** cross-compiled from Windows or Linux for 32-bit ARM with `zig` as the linker. CI links against
   stub libraries generated from symbol lists, so no LG binary is ever needed or committed.
 
 ## Building
@@ -180,7 +219,7 @@ Requirements: Rust (see `rust-toolchain.toml`), `python -m pip install ziglang==
 rustup target add armv7-unknown-linux-gnueabi
 cargo test -p yt-core          # library tests
 cargo xtask build              # cross-build for the TV (+ DT_NEEDED check)
-cargo xtask ipk                # package target/ipk/io.github.dancikbalancik.youtubeultra_<ver>_arm.ipk
+cargo xtask ipk                # package target/ipk/io.github.dancikb.youtubeultra_<ver>_arm.ipk
 cargo xtask install            # install on your TV over SSH (rooted TV; see docs/debugging.md)
 ```
 
@@ -198,7 +237,7 @@ The binary and crates keep the name `ytnative` inside, so changes from YTNative 
 
 ## Documentation
 
-- [docs/release.md](docs/release.md): how a release is packaged.
+- [docs/release.md](docs/release.md): how a release is made.
 - [docs/debugging.md](docs/debugging.md): logs, crash symbolizing, TV tooling.
 - [docs/feed-engine.md](docs/feed-engine.md): the hardware-decoder playback engine.
 - [PLAN.md](PLAN.md): YTNative's original plan.

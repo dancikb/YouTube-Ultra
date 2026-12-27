@@ -706,7 +706,7 @@ impl Screen<YtHost> for SearchScreen {
             ui::fill(p, Rect::new(field.x - 4.0, field.y - 4.0, field.w + 8.0, field.h + 8.0), field.h / 2.0 + 4.0, ui::WHITE);
             ui::fill(p, field, field.h / 2.0, [0.13, 0.13, 0.14, 1.0]);
         } else {
-            ui::fill(p, field, field.h / 2.0, [1.0, 1.0, 1.0, 0.10]);
+            crate::glass::panel(p, field, field.h / 2.0);
         }
         let glyph = if self.naming.is_none() { ui::icon::Kind::Search } else { ui::icon::Kind::Pencil };
         ui::icon::draw(p, glyph, Rect::new(field.x + 34.0, field.y + 28.0, 36.0, 36.0), ui::DIM, false);

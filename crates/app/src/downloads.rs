@@ -95,6 +95,11 @@ fn changed() {
     plx_machine::present::wake_from_worker();
 }
 
+/// A download is running or waiting its turn.
+pub fn busy() -> bool {
+    STATE.lock().unwrap().as_ref().is_some_and(|s| s.view.jobs.iter().any(|j| matches!(j.state, JobState::Running | JobState::Waiting)))
+}
+
 /// The list and what to say, when anything changed since the last call.
 pub fn take() -> Option<(View, Vec<String>)> {
     with(|s| std::mem::take(&mut s.changed).then(|| (s.view.clone(), std::mem::take(&mut s.notes))))

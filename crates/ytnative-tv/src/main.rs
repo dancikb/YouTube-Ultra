@@ -178,7 +178,7 @@ fn main() {
         None => ("@/tmp/ytnative/last_streams.txt:3".to_string(), 60),
     };
     let url = resolve_url(&url_arg);
-    let app_id = std::env::var("APPID").unwrap_or_else(|_| "io.github.dancikbalancik.youtubeultra".into());
+    let app_id = std::env::var("APPID").unwrap_or_else(|_| "io.github.dancikb.youtubeultra".into());
     log!("=== tvplay start: appId={app_id} secs={secs} url={}...", prefix(&url, 90));
     if url.is_empty() {
         log!("no URL");

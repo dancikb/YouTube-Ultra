@@ -1700,6 +1700,7 @@ impl AppRig {
         self.now_ms = now_ms;
         crate::ui::set_accent(&self.store.settings.accent);
         crate::glass::set_on(self.store.settings.liquid_glass);
+        crate::festive::refresh(self.store.settings.festive_logos, now_ms);
         crate::ui::set_card_cols(self.store.settings.card_columns);
         crate::ui::set_background(self.store.settings.background_name());
         {

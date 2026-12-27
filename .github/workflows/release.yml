@@ -1,0 +1,81 @@
+# A pushed tag vX.Y.Z builds the TV package, publishes the GitHub release and then the Homebrew
+# Channel index (homebrew/apps.json on main), which TVs with this repository added read. A run by
+# hand from the Actions tab builds the same files as artifacts only. See docs/release.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # the release, and the index on main
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches appinfo.json
+        id: app
+        run: |
+          id=$(jq -r .id crates/app/pkg/appinfo.json)
+          version=$(jq -r .version crates/app/pkg/appinfo.json)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but crates/app/pkg/appinfo.json says $version"; exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: SDL2 (the simulator, for the app's tests)
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libsdl2-ttf-dev
+      - name: zig (via the ziglang wheel)
+        run: python3 -m pip install --break-system-packages ziglang==0.13.0
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add armv7-unknown-linux-gnueabi
+      - run: cargo test -p yt-core
+      - run: cargo test -p ytnative-app --features sim
+      - name: TV build, DT_NEEDED check, IPK
+        run: cargo xtask ipk
+      - name: Homebrew Channel manifest and index
+        run: cargo xtask release-manifest
+      - name: Collect the files
+        env:
+          ID: ${{ steps.app.outputs.id }}
+          VERSION: ${{ steps.app.outputs.version }}
+        run: |
+          mkdir dist
+          cp "target/ipk/${ID}_${VERSION}_arm.ipk" "target/ipk/${ID}.manifest.json" target/ipk/repo.json dist/
+          # The unstripped twin of the shipped binary: `cargo xtask crash <log>` needs it.
+          cp target/armv7-unknown-linux-gnueabi/release/dist/ytnative.debug "dist/ytnative-${VERSION}.debug"
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-ultra-release
+          path: dist/*
+      - name: GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A repeated run finds the release there already, and gives it this build's files.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "YouTube Ultra ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+          fi
+      - name: Homebrew Channel index on main
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch origin main
+          git switch -C main origin/main
+          mkdir -p homebrew
+          cp dist/repo.json homebrew/apps.json
+          git add homebrew/apps.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --cached --quiet || git commit -m "Homebrew Channel index: $GITHUB_REF_NAME"
+          git push origin main

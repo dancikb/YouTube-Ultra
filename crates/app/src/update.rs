@@ -1,14 +1,23 @@
 //! Updates from GitHub releases: a check reads the latest release's Homebrew Channel manifest,
 //! the install hands it to Homebrew Channel's service (`org.webosbrew.hbchannel.service/install`),
 //! which downloads the package, checks its SHA-256 and installs it. The app is not allowed to
-//! install packages itself, and installing closes it.
+//! install packages itself, and installing closes it. So with "Update automatically" on, a found
+//! version is installed once the app is left (closed, or in the background for a while), and the
+//! viewer is only asked when that did not work.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const MANIFEST: &str = "https://github.com/DancikBalancik/YouTube-Ultra/releases/latest/download/io.github.dancikbalancik.youtubeultra.manifest.json";
+const MANIFEST: &str = "https://github.com/dancikb/YouTube-Ultra/releases/latest/download/io.github.dancikb.youtubeultra.manifest.json";
 /// The automatic check runs at a start at most this often.
 const AUTO_EVERY_SECS: u64 = 20 * 3600;
+/// The automatic install waits until the app has been in the background this long: a viewer who only
+/// had a look at the TV's menu finds it as it was.
+pub const LEFT_FOR: Duration = Duration::from_secs(60);
+/// On the way out, how long Homebrew Channel may take to accept the install.
+#[cfg(not(feature = "sim"))]
+const HANDOVER: Duration = Duration::from_millis(2500);
 pub const NEEDS_HBCHANNEL: &str = "Homebrew Channel is needed to install updates";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,11 +55,60 @@ pub fn found_version() -> Option<String> {
 }
 
 /// The automatic check found a newer version and nobody has been asked yet.
-static PROMPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PROMPT: AtomicBool = AtomicBool::new(false);
 
-/// Whether to ask now (once): the caller shows the prompt.
-pub fn take_prompt() -> bool {
-    PROMPT.swap(false, std::sync::atomic::Ordering::Relaxed)
+/// Homebrew Channel took the install on: it goes on without this app.
+static ACCEPTED: AtomicBool = AtomicBool::new(false);
+/// The install running (or last run) was the automatic one.
+static UNASKED: AtomicBool = AtomicBool::new(false);
+
+/// Whether to ask now (once): the caller shows the prompt. With automatic updates on (`auto`) only
+/// about a version that could not be installed by itself.
+pub fn take_prompt(auto: bool) -> bool {
+    if auto && !(PROMPT.load(Ordering::Relaxed) && found_version().is_some_and(|v| failed_before(&v))) {
+        return false;
+    }
+    PROMPT.swap(false, Ordering::Relaxed)
+}
+
+/// The version whose automatic install failed: it is asked about instead.
+fn failed_path() -> std::path::PathBuf {
+    yt_core::paths::data_file("update-failed")
+}
+
+fn failed_before(version: &str) -> bool {
+    std::fs::read_to_string(failed_path()).is_ok_and(|v| v.trim() == version)
+}
+
+/// An install failed: noted when nobody had asked for it.
+fn failed(why: String) {
+    if UNASKED.swap(false, Ordering::Relaxed) {
+        if let Some(v) = found_version() {
+            let _ = std::fs::write(failed_path(), v);
+        }
+        PROMPT.store(true, Ordering::Relaxed);
+    }
+    set(State::InstallFailed(why));
+}
+
+/// The app was left with nothing playing: installs what the check found. Tried once a version.
+pub fn install_unasked() {
+    if !matches!(state(), State::Available(_)) || found_version().is_none_or(|v| failed_before(&v)) {
+        return;
+    }
+    UNASKED.store(true, Ordering::Relaxed);
+    install();
+}
+
+/// The app is closing: installs what the check found, and waits only until Homebrew Channel has
+/// taken it on (its service then downloads and installs by itself).
+#[cfg(not(feature = "sim"))]
+pub fn install_on_exit() {
+    install_unasked();
+    let start = std::time::Instant::now();
+    while UNASKED.load(Ordering::Relaxed) && !ACCEPTED.load(Ordering::Relaxed) && start.elapsed() < HANDOVER {
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 pub fn state() -> State {
@@ -95,10 +153,11 @@ fn fetch_latest() -> anyhow::Result<Release> {
 
 /// Checks in the background; the About page shows the result.
 pub fn check_now() {
-    check(false);
+    check(false, false);
 }
 
-fn check(prompt: bool) {
+/// `prompt`: ask about a newer version; `auto`: it is to install itself.
+fn check(prompt: bool, auto: bool) {
     {
         let mut s = STATE.lock().unwrap();
         if matches!(*s, State::Checking | State::Downloading(_) | State::Installing) {
@@ -109,8 +168,9 @@ fn check(prompt: bool) {
     plx_machine::present::wake_from_worker();
     let started = plx_base::task::spawn("update-check", move || {
         let r = fetch_latest();
-        // A check that failed (the TV's network not up yet) is tried again at the next start.
-        if r.is_ok() {
+        // A check that failed (the TV's network not up yet) is tried again at the next start, and
+        // so is one whose version still has to install itself.
+        if r.as_ref().is_ok_and(|rel| !auto || !newer(&rel.version, current_version())) {
             let _ = std::fs::write(stamp_path(), now_secs().to_string());
         }
         *FOUND.lock().unwrap() = r.as_ref().ok().filter(|rel| newer(&rel.version, current_version())).cloned();
@@ -118,7 +178,7 @@ fn check(prompt: bool) {
             Ok(rel) if newer(&rel.version, current_version()) => {
                 crate::log(&format!("update: version {} available", rel.version));
                 if prompt {
-                    PROMPT.store(true, std::sync::atomic::Ordering::Relaxed);
+                    PROMPT.store(true, Ordering::Relaxed);
                 }
                 State::Available(rel)
             }
@@ -147,15 +207,18 @@ fn stamp_path() -> std::path::PathBuf {
     yt_core::paths::data_file("update-checked")
 }
 
-/// At start: checks when the last check is older than `AUTO_EVERY_SECS` (in the simulator only
+/// At start, and when the app comes back to the front: checks when the last check is older than `AUTO_EVERY_SECS` (in the simulator only
 /// with `YTNATIVE_SIM_UPDATE` set).
-pub fn start_auto_check() {
+pub fn start_auto_check(auto: bool) {
+    if found() {
+        return;
+    }
     if cfg!(feature = "sim") && std::env::var_os("YTNATIVE_SIM_UPDATE").is_none() {
         return;
     }
     let last = std::fs::read_to_string(stamp_path()).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
     if now_secs().saturating_sub(last) >= AUTO_EVERY_SECS {
-        check(true);
+        check(true, auto);
     }
 }
 
@@ -203,11 +266,11 @@ pub fn install() {
             }
         };
         if !sent {
-            set(State::InstallFailed(NEEDS_HBCHANNEL.into()));
+            failed(NEEDS_HBCHANNEL.into());
         }
     }
     #[cfg(feature = "sim")]
-    set(State::InstallFailed("only possible on the TV".into()));
+    failed("only possible on the TV".into());
 }
 
 /// The bus refused this client the call (rather than the service failing it).
@@ -239,7 +302,7 @@ fn send_install(luna: &'static crate::ls2::Luna, payload: String, retry: bool) -
                         }
                     };
                     if !sent {
-                        set(State::InstallFailed(NEEDS_HBCHANNEL.into()));
+                        failed(NEEDS_HBCHANNEL.into());
                     }
                 });
                 return;
@@ -248,7 +311,13 @@ fn send_install(luna: &'static crate::ls2::Luna, payload: String, retry: bool) -
         }
         // A late reply never turns a failure back into progress.
         if !matches!(state(), State::InstallFailed(_) | State::Installed) {
-            set(s);
+            match s {
+                State::InstallFailed(e) => failed(e),
+                s => {
+                    ACCEPTED.store(true, Ordering::Relaxed);
+                    set(s);
+                }
+            }
         }
     })
 }

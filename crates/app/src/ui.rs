@@ -1486,6 +1486,7 @@ pub mod icon {
     const SHARE: &str = r##"<path d="M12 15V3"/><path d="m7.500 7.500 4.500-4.500 4.500 4.500"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>"##;
     const PENCIL: &str = r##"<path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 0l.5.5a2.100 2.100 0 0 1 0 3L8.500 19z"/>"##;
     const BLOCK: &str = r##"<circle cx="12" cy="12" r="9.500"/><path d="m5.500 5.500 13 13"/>"##;
+    const SPARKLES: &str = r##"<path d="M9.94 15.5a2 2 0 0 0-1.44-1.44l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0l1.58 6.13a2 2 0 0 0 1.44 1.44l6.13 1.58a.5.5 0 0 1 0 .96l-6.13 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/>"##;
     #[derive(Clone, Copy, PartialEq, Debug)]
     pub enum Kind {
         ThumbUp,
@@ -1581,6 +1582,7 @@ pub mod icon {
         Share,
         Pencil,
         Block,
+        Sparkles,
     }
 
     fn svg(k: Kind, filled: bool) -> &'static str {
@@ -1592,7 +1594,7 @@ pub mod icon {
                 THUMB_UP, THUMB_DOWN, CHAT, GEAR, PLAY, PAUSE, PREV, NEXT, LIST, HOME, FLAME, SUBS, USERS, HISTORY, LIBRARY, MUSIC, GAMEPAD,
                 NEWS, MIC, LIVE, FILM, TROPHY, TRENDING, SEARCH, USER, STAR, FOLDER, REPEAT, REPEAT1, AUTOPLAY, PAUSE_END, GAUGE,
                 LIST_PLUS, BELL, INFO, SHIELD, SCREEN_OFF, CLOCK, LIST_END, SHUFFLE, LIST_REVERSE, LEAVE, CIRCLE_PLAY, CAPTIONS, FILTER,
-                MONITOR, CAST, CHEVRON, CLOSE, EXPAND, PIN, HD, GRID, DOWNLOAD, MOON, BACK10, FWD10, CHECK, TRASH, MINUS, PLUS, DOTS, SLIDERS, SHORTS, PALETTE, SPEAKER, CHEV_UP, CHEV_DOWN, CHEV_LEFT, CHEV_RIGHT, SHARE, PENCIL, BLOCK,
+                MONITOR, CAST, CHEVRON, CLOSE, EXPAND, PIN, HD, GRID, DOWNLOAD, MOON, BACK10, FWD10, CHECK, TRASH, MINUS, PLUS, DOTS, SLIDERS, SHORTS, PALETTE, SPEAKER, CHEV_UP, CHEV_DOWN, CHEV_LEFT, CHEV_RIGHT, SHARE, PENCIL, BLOCK, SPARKLES,
             ] {
                 v.push(format!("{HEAD}{body}</svg>"));
                 v.push(format!("{}{body}</svg>", HEAD.replace(r##"fill="none""##, r##"fill="#ffffff""##)));
@@ -1673,6 +1675,7 @@ pub mod icon {
             Kind::Share => 140,
             Kind::Pencil => 142,
             Kind::Block => 144,
+            Kind::Sparkles => 146,
         };
         &all[i + filled as usize]
     }

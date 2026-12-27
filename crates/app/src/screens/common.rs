@@ -137,6 +137,7 @@ pub const LOGO_W: f32 = 250.0;
 pub fn logo(p: Painter, x: f32, y: f32) {
     ui::fill(p, Rect::new(x, y + 1.0, 54.0, 38.0), 12.0, ui::accent());
     ui::icon::draw(p, ui::icon::Kind::Play, Rect::new(x + 18.0, y + 10.0, 20.0, 20.0), ui::WHITE, true);
+    crate::festive::hat(p, Rect::new(x, y + 1.0, 54.0, 38.0));
     let w = ui::text_raw(p, "YouTube", x + 66.0, y, 30, ui::WHITE, ui::ALIGN_LEFT, true);
     ui::text_raw(p, "Ultra", x + 66.0 + w + 8.0, y, 30, ui::DIM, ui::ALIGN_LEFT, false);
 }

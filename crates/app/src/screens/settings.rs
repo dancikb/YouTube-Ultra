@@ -681,6 +681,7 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
         SettingsPage::Interface => {
             let mut v = vec![
             Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
+            Opt("Festive logos", |s| on_off(s.festive_logos), |s, _| s.festive_logos = !s.festive_logos),
             Opt(ACCENT, |s| s.accent.clone(), |s, d| {
                 const C: &[&str] = &["red", "blue", "green", "purple", "orange"];
                 let i = C.iter().position(|c| *c == s.accent).unwrap_or(0) as i32;
@@ -798,10 +799,14 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Action("Problem report", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::ProblemReport)))),
             Info("Version", |_| app_version().into()),
             Info("Update", |_| update_text()),
+            Opt("Update automatically", |s| on_off(s.auto_update), |s, _| s.auto_update = !s.auto_update),
             Action("Check for updates", |_| crate::update::check_now()),
-            Action("What's new", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::WhatsNew)))),
+            Action("What's new", |fx| {
+                crate::whats_new::taken();
+                fx.push(Fx::Nav(NavOp::Present(YtArg::WhatsNew)));
+            }),
             Opt("Show what's new after an update", |s| on_off(s.show_whats_new), |s, _| s.show_whats_new = !s.show_whats_new),
-            Info("Source", |_| "github.com/DancikBalancik/YouTube-Ultra".into()),
+            Info("Source", |_| "github.com/dancikb/YouTube-Ultra".into()),
             ];
             // Below "Check for updates", so the focus stays on it when this row appears.
             if crate::update::found() {
@@ -1501,7 +1506,10 @@ impl SettingsScreen {
                 if focused {
                     glass::lens(p, r, r.h / 2.0);
                 } else {
-                    ui::fill(p, r, r.h / 2.0, if selected { glass::REST_LENS } else { [1.0, 1.0, 1.0, 0.09] });
+                    glass::panel(p, r, r.h / 2.0);
+                    if selected {
+                        ui::fill(p, r, r.h / 2.0, glass::REST_LENS);
+                    }
                 }
                 ui::icon::draw(p, ui::icon::Kind::Search, Rect::new(r.x + 24.0, r.y + 15.0, 28.0, 28.0), if focused { ink } else { ui::DIM }, false);
                 // The words typed are shown as they are.
@@ -1720,7 +1728,7 @@ fn sample_of(label: &str) -> fn(&str) -> Option<[f32; 4]> {
 
 /// The glass a pane's rows stand on.
 fn pane(p: Painter, r: Rect) {
-    ui::fill(p, Rect::new(r.x - PANE_PAD, r.y - PANE_PAD, r.w + 2.0 * PANE_PAD, r.h + 2.0 * PANE_PAD - 6.0), 34.0, [1.0, 1.0, 1.0, 0.065]);
+    glass::panel(p, Rect::new(r.x - PANE_PAD, r.y - PANE_PAD, r.w + 2.0 * PANE_PAD, r.h + 2.0 * PANE_PAD - 6.0), 34.0);
 }
 
 fn switch_at(right: f32, r: Rect) -> Rect {
@@ -1750,6 +1758,8 @@ fn hint(it: &Item) -> Option<&'static str> {
         Item::Placed(Order::Buttons, _) => "OK moves the button to the other line or hides it. To change its order, press Right, then Up or Down, then OK.",
         Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) => match *l {
             "Liquid Glass" => "Bars and menus blur what is behind them. Switch it off if moving around feels slow on this TV.",
+            "Festive logos" => "The logo wears a hat at Halloween, Christmas and New Year.",
+            "Update automatically" => "A new version installs itself after you leave the app. Off: the app asks first.",
             "Mini player" => "BACK keeps the video playing in a small window while you look around.",
             "Confirm seeking with OK" => "Left and Right only move the target on the seek bar; OK jumps there, BACK cancels.",
             "Most replayed graph above the seek bar" => "The curve of the parts people watch again, shown while seeking.",

@@ -408,6 +408,8 @@ pub struct Settings {
     pub hide_tab_labels: bool,
     /// The glass blurs what is under it (off: a plain dark glass, for a slow TV).
     pub liquid_glass: bool,
+    /// The logo wears a hat at Halloween, Christmas and New Year (`festive.rs`).
+    pub festive_logos: bool,
     /// Signed out, the sign-in screen opens at start (off: the app is used without an account,
     /// signing in stays in Settings) (#45).
     pub ask_sign_in: bool,
@@ -417,7 +419,9 @@ pub struct Settings {
     /// OK on the sidebar's account goes to the next account (after the last one a guest, then the
     /// first again) instead of opening the list to pick from (#87).
     pub account_one_press: bool,
-    /// "What's new" (the release notes) at the first start after an update (`whats_new.rs`).
+    /// A newer version installs itself when the app is left (`update.rs`); off: it asks.
+    pub auto_update: bool,
+    /// The "What's new" button and popup at the first start after an update (`whats_new.rs`).
     pub show_whats_new: bool,
     /// Videos start on the faster clients, and move on to the TV client's URLs (prepared in the
     /// background) when YouTube cuts those off; off: the TV client first (slower start).
@@ -698,9 +702,11 @@ impl Default for Settings {
             clock_on_pages: false,
             hide_tab_labels: false,
             liquid_glass: true,
+            festive_logos: true,
             ask_sign_in: true,
             ask_who_at_start: false,
             account_one_press: false,
+            auto_update: true,
             show_whats_new: true,
             fast_start: true,
             last_seen_version: String::new(),
