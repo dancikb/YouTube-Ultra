@@ -500,7 +500,37 @@ fn build(client: Client, video_id: &str, pr: Value) -> Resolved {
     }
 }
 
+/// Marks a voice-boost copy that is played ([`Resolved::use_voice_boost`]).
+const VOICES: &str = "ytnativeVoices";
+
 impl Resolved {
+    /// YouTube offers a voice-boost copy of the sound (speech raised, the rest lowered).
+    pub fn has_voice_boost(&self) -> bool {
+        self.adaptive.iter().any(|f| f["isVb"].as_bool() == Some(true) || f[VOICES].as_bool() == Some(true))
+    }
+
+    /// Plays the voice-boost copies: they take the place of the audio they were made from, so
+    /// everything that picks a format picks among them. A language without one keeps its own.
+    pub fn use_voice_boost(&mut self) {
+        let boosted = |f: &Value| f["isVb"].as_bool() == Some(true);
+        let key = |f: &Value, by_type: bool| {
+            let mime = f["mimeType"].as_str().unwrap_or_default().split(';').next().unwrap_or_default().to_string();
+            (f["audioTrack"]["id"].as_str().map(str::to_string), if by_type { mime } else { String::new() })
+        };
+        let copies: std::collections::HashSet<_> = self.adaptive.iter().filter(|f| boosted(f)).map(|f| key(f, true)).collect();
+        // (AAC is what every engine plays: with a copy in it, the other codecs are not needed.)
+        let aac: std::collections::HashSet<_> =
+            self.adaptive.iter().filter(|f| boosted(f) && f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/mp4"))).map(|f| key(f, false)).collect();
+        self.adaptive.retain(|f| {
+            let audio = f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/"));
+            !audio || boosted(f) || !(copies.contains(&key(f, true)) || aac.contains(&key(f, false)))
+        });
+        for f in self.adaptive.iter_mut().filter(|f| boosted(f)) {
+            f["isVb"] = Value::Bool(false);
+            f[VOICES] = Value::Bool(true);
+        }
+    }
+
     /// DASH manifest for engine A (URI + firmware dashdemux2).
     pub fn mpd(&self, prefs: Prefs) -> Option<String> {
         let dur = self
@@ -788,3 +818,63 @@ mod reason_tests {
     }
 }
 
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn audio(itag: u64, mime: &str, track: Option<&str>, boosted: bool) -> Value {
+        let mut f = json!({ "itag": itag, "mimeType": mime, "bitrate": 100 });
+        if let Some(t) = track {
+            f["audioTrack"] = json!({ "id": t });
+        }
+        if boosted {
+            f["isVb"] = json!(true);
+        }
+        f
+    }
+
+    fn resolved(adaptive: Vec<Value>) -> Resolved {
+        Resolved {
+            client: Client::Tv,
+            video_id: String::new(),
+            title: String::new(),
+            author: String::new(),
+            channel_id: String::new(),
+            length_secs: 0,
+            is_live: false,
+            is_upcoming: false,
+            adaptive,
+            hls: None,
+            dash_live: None,
+            sabr: None,
+            expires_secs: 0,
+            captions: vec![],
+            translations: vec![],
+            storyboard_spec: None,
+            raw: Value::Null,
+            age_restricted: None,
+        }
+    }
+
+    #[test]
+    fn the_voice_boost_copy_takes_the_originals_place() {
+        const AAC: &str = "audio/mp4; codecs=\"mp4a.40.2\"";
+        const OPUS: &str = "audio/webm; codecs=\"opus\"";
+        let video = json!({ "itag": 137, "mimeType": "video/mp4; codecs=\"avc1\"" });
+        let mut r = resolved(vec![video, audio(140, AAC, Some("en.4"), false), audio(140, AAC, Some("en.4"), true), audio(251, OPUS, Some("en.4"), false), audio(140, AAC, Some("de.3"), false)]);
+        assert!(r.has_voice_boost());
+        r.use_voice_boost();
+        let left: Vec<(u64, Option<&str>)> = r.adaptive.iter().map(|f| (f["itag"].as_u64().unwrap(), f["audioTrack"]["id"].as_str())).collect();
+        assert_eq!(left, [(137, None), (140, Some("en.4")), (140, Some("de.3"))]);
+        assert!(!crate::sabr::formats::is_variant(&r.adaptive[1]), "it is picked like any audio");
+        assert!(r.has_voice_boost());
+        // Without copies nothing changes; one in Opus alone leaves the AAC for engine A.
+        let mut r = resolved(vec![audio(140, AAC, None, false), audio(251, OPUS, None, false)]);
+        r.use_voice_boost();
+        assert_eq!((r.adaptive.len(), r.has_voice_boost()), (2, false));
+        let mut r = resolved(vec![audio(140, AAC, None, false), audio(251, OPUS, None, false), audio(251, OPUS, None, true)]);
+        r.use_voice_boost();
+        assert_eq!(r.adaptive.iter().map(|f| f["itag"].as_u64().unwrap()).collect::<Vec<_>>(), [140, 251]);
+    }
+}

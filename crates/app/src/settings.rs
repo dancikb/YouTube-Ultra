@@ -658,6 +658,8 @@ pub struct Settings {
     pub settings_pin: String,
     /// The TV's capabilities were read once (first start) and the playback settings set from them.
     pub device_checked: bool,
+    /// Play YouTube's voice-boost sound where a video has it.
+    pub clear_voices: bool,
     /// Every video starts as sound alone over a black screen (the player's options switch it per
     /// run; see `audio_only.rs`).
     pub audio_only: bool,
@@ -853,6 +855,7 @@ impl Default for Settings {
             settings_pin: String::new(),
             device_checked: false,
             audio_only: false,
+            clear_voices: false,
             video_details: false,
             live_chat: true,
             notifications_offered: true,

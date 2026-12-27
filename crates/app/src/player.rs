@@ -214,6 +214,8 @@ pub struct Status {
     pub paid_promotion: bool,
     /// A finished live stream (or premiere): it may have a chat replay.
     pub was_live: bool,
+    /// YouTube offers its sound with the voices raised ("Clear voices").
+    pub voice_boost: bool,
     /// Age-restricted (`Resolved::age_restricted`): `None` until the video is resolved.
     pub age_restricted: Option<bool>,
     /// Engine B: paused while the download catches up (since this app time, ms), the picture
@@ -600,7 +602,7 @@ impl Player {
                 }
                 if let Reserve::Ready(r) = std::mem::replace(&mut *reserve.lock().unwrap(), Reserve::None) {
                     crate::log(&format!("player: {vid}: stream URL refused at {at} ms; moving on to the TV client's prepared URLs (waited {} ms)", wait.elapsed().as_millis()));
-                    return Some(*r);
+                    return Some(voices(*r));
                 }
                 crate::log(&format!("player: {vid}: stream URL refused at {at} ms; resolving again through the TV client"));
                 {
@@ -628,7 +630,7 @@ impl Player {
                 match fresh {
                     Ok((s, r)) => {
                         *sess.lock().unwrap() = Some(s);
-                        Some(r)
+                        Some(voices(r))
                     }
                     Err(e) => {
                         crate::log(&format!("player: re-resolve failed: {e:#}"));
@@ -860,6 +862,22 @@ fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// "Clear voices", as the workers see it.
+static CLEAR_VOICES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_clear_voices(on: bool) {
+    CLEAR_VOICES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What was resolved, with the sound the viewer wants of it.
+fn voices(mut r: yt_core::streams::Resolved) -> yt_core::streams::Resolved {
+    if CLEAR_VOICES.load(std::sync::atomic::Ordering::Relaxed) {
+        crate::log(&format!("player: clear voices: {}", if r.has_voice_boost() { "playing the voice-boost sound" } else { "YouTube offers none for this video" }));
+        r.use_voice_boost();
+    }
+    r
+}
+
 /// A finished live stream or premiere.
 pub fn was_live(r: &yt_core::streams::Resolved) -> bool {
     !r.is_live && !r.is_upcoming && r.raw["videoDetails"]["isLiveContent"].as_bool() == Some(true)
@@ -917,7 +935,8 @@ fn run(
                 let delay = crate::settings::AUDIO_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed) != 0;
                 *for_speed || !crate::feed::FeedPlayer::available() || !(*prefer || window_id.is_none() || delay || tv_lite())
             });
-        if start_ms.unwrap_or(0) > RING_RESUME_LIMIT_MS || system_player {
+        // The TV client's answer is also the likelier one to have the voice-boost sound.
+        if start_ms.unwrap_or(0) > RING_RESUME_LIMIT_MS || system_player || CLEAR_VOICES.load(std::sync::atomic::Ordering::Relaxed) {
             yt_core::streams::prefer_tv_client_once();
         }
         match g.as_mut().unwrap().resolve(video_id) {
@@ -965,6 +984,7 @@ fn run(
     } else {
         resolved
     };
+    let resolved = if offline { resolved } else { voices(resolved) };
     {
         // Checked under the status lock: a start or stop bumps the number before it resets the
         // status, so a worker left behind never writes into the next video's.
@@ -977,6 +997,7 @@ fn run(
         s.duration_ms = resolved.length_secs * 1000;
         s.paid_promotion = resolved.raw.get("paidContentOverlay").is_some();
         s.was_live = was_live(&resolved);
+        s.voice_boost = resolved.has_voice_boost();
         s.age_restricted = resolved.age_restricted;
         // The track engine A's manifest plays (a dubbed track has a loudness of its own); a live
         // stream plays YouTube's HLS renditions, which the player response's figure describes.

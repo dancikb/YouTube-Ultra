@@ -156,6 +156,7 @@ enum Act {
     RepeatMode,
     /// Sound alone over a black screen (it restarts the video at the same position).
     AudioOnly,
+    ClearVoices,
     /// The "Video details" panel on / off.
     VideoDetails,
     /// The playing playlist's shuffle on / off.
@@ -227,6 +228,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::Speed => K::Gauge,
         Act::AudioTrack => K::Speaker,
         Act::AudioOnly => K::Music,
+        Act::ClearVoices => K::Mic,
         Act::ZoomMode => K::Expand,
         Act::Sleep => K::Moon,
         Act::Quality | Act::MaxQuality => K::Hd,
@@ -405,7 +407,7 @@ fn step_setting(act: &Act, s: &mut crate::settings::Settings, dir: i32) {
 fn repeats(act: &Act) -> bool {
     !matches!(
         act,
-        Act::AudioOnly | Act::VideoDetails | Act::Bell | Act::ShufflePlaylist | Act::Reshuffle | Act::SubBold | Act::SbChannel(_) | Act::Subtitles | Act::Filter(4..=6)
+        Act::AudioOnly | Act::ClearVoices | Act::VideoDetails | Act::Bell | Act::ShufflePlaylist | Act::Reshuffle | Act::SubBold | Act::SbChannel(_) | Act::Subtitles | Act::Filter(4..=6)
     )
 }
 
@@ -1155,6 +1157,7 @@ impl MenuScreen {
             (tr("Playback speed").to_string(), Act::Speed),
             (tr("Audio language").to_string(), Act::AudioTrack),
             (tr("Audio only").to_string(), Act::AudioOnly),
+            (tr("Clear voices").to_string(), Act::ClearVoices),
             (tr("Video zoom").to_string(), Act::ZoomMode),
             (tr("Sleep timer").to_string(), Act::Sleep),
             (tr("Quality").to_string(), Act::Quality),
@@ -1277,6 +1280,11 @@ impl MenuScreen {
                 _ => "Smallest file",
             })
             .to_string(),
+            Act::ClearVoices => format!("{}  \u{203A}", tr(match (s.clear_voices, cx.views.player.voice_boost) {
+                (false, _) => "Off",
+                (true, true) => "On",
+                (true, false) => "Not in this video",
+            })),
             Act::AudioOnly => format!("{}  \u{203A}", crate::i18n::tr(if cx.views.player.audio_only { "On" } else { "Off" })),
             Act::Length => format!("{}  \u{203A}", tr(crate::length::label(&s.video_length))),
             Act::SubSize => format!("{}  \u{203A}", s.subtitle_size),
@@ -1496,6 +1504,7 @@ impl MenuScreen {
                     fx.push(Fx::App(YtFx::SetAudioTrack(next)));
                 }
             }
+            Act::ClearVoices => fx.push(Fx::App(YtFx::SetClearVoices(!cx.views.store.settings.clear_voices))),
             Act::AudioOnly => fx.push(Fx::App(YtFx::SetAudioOnly(!cx.views.player.audio_only))),
             Act::Bell => {
                 let st = cx.views.player;

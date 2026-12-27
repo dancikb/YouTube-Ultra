@@ -565,6 +565,7 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                 cycle_lang(&l, &mut s.audio_language, d);
             }),
             Opt("Audio only", |s| on_off(s.audio_only), |s, _| s.audio_only = !s.audio_only),
+            Opt("Clear voices", |s| on_off(s.clear_voices), |s, _| s.clear_voices = !s.clear_voices),
             Opt("Same volume for every video", |s| on_off(s.same_volume), |s, _| s.same_volume = !s.same_volume),
             Opt("Audio delay", |s| format!("{:+} ms", s.audio_delay_ms).replace("+0 ms", "0 ms"), |s, d| {
                 let steps: Vec<i32> = (-10..=10).map(|i| i * 50).collect();
@@ -1826,6 +1827,7 @@ fn hint(it: &Item) -> Option<&'static str> {
             "When a Watch later video ends" => "Once watched to the end, a video can leave the Watch later list of your YouTube account.",
             "Daily watch limit" => "Videos stop after this long each day, on this TV. Set a settings PIN so that only you can add time.",
             "Approved channels only" => "In child mode, only approved channels can be watched. To add one, switch child mode off and hold OK on the channel or one of its videos.",
+            "Clear voices" => "Raises speech over music and noise, in the videos YouTube offers it for.",
             "Second language" => "Shows subtitles in another language too, smaller, above the first. Only when the video has them.",
             "Blocked words" => "Hides videos with a word or phrase in their title from Home, Subscriptions, search and suggestions.",
             "Hide AI channels (AiSList)" => "Leaves out channels on the community list of AI-made videos.",
