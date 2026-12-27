@@ -2,3 +2,4 @@
 - Changed: a preview starts at most 10 seconds into the video
 - Changed: the problem report now says why a preview did not play
 - New: while seeking, the title of the chapter you are seeking to is shown above the preview picture
+- Fixed: a video removed from the open playlist with "Save to playlist…" now disappears from the page right away
