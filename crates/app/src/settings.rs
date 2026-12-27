@@ -419,6 +419,8 @@ pub struct Settings {
     /// OK on the sidebar's account goes to the next account (after the last one a guest, then the
     /// first again) instead of opening the list to pick from (#87).
     pub account_one_press: bool,
+    /// No "Guest" among the accounts to switch to, for who never watches without one (#94).
+    pub hide_guest: bool,
     /// A newer version installs itself when the app is left (`update.rs`); off: it asks.
     pub auto_update: bool,
     /// The "What's new" button and popup at the first start after an update (`whats_new.rs`).
@@ -729,6 +731,7 @@ impl Default for Settings {
             ask_who_at_start: false,
             account_one_press: false,
             auto_update: true,
+            hide_guest: false,
             show_whats_new: true,
             fast_start: true,
             last_seen_version: String::new(),

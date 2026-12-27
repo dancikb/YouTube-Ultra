@@ -558,8 +558,7 @@ impl BrowseScreen {
             }
             NavItem::Account => {
                 let store = &cx.views.store;
-                if store.settings.account_one_press && !store.accounts.is_empty() {
-                    super::accounts::switch_to_next(cx, fx);
+                if store.settings.account_one_press && !store.accounts.is_empty() && super::accounts::switch_to_next(cx, fx) {
                     return;
                 }
                 // A drop-down of the accounts and Guest (back to one of them, #79); a held OK opens

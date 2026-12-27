@@ -3,3 +3,8 @@
 - Changed: the problem report now says why a preview did not play
 - New: while seeking, the title of the chapter you are seeking to is shown above the preview picture
 - Fixed: a video removed from the open playlist with "Save to playlist…" now disappears from the page right away
+- New: "Save to Watch later" in the menus turns into "Remove from Watch later" when the video is already there
+- New: every video on the page of one of your own playlists can be removed from that playlist, also far down a long one
+- New setting: "Hide the guest in the account switcher", off by default
+- New: Left closes the player's chapter list too, as Back does
+- Changed: the setting for switching accounts with one press now says that holding OK opens the list
