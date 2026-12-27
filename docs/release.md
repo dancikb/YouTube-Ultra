@@ -1,4 +1,8 @@
-# Releasing ytnative
+# Releasing YouTube Ultra
+
+> YTNative's release workflows (`release.yml`, `daily-release.yml`) are not in this repository: it is
+> private, and releases are made by hand with `cargo xtask ipk`. This page describes how they worked,
+> for when a public release is wanted.
 
 ## What a release is
 
@@ -6,8 +10,8 @@ A GitHub release `vX.Y.Z` with four files, all produced by `.github/workflows/re
 
 | File | What it is for |
 |---|---|
-| `io.github.danzig666.ytnative_X.Y.Z_arm.ipk` | the package (stripped binary + `crates/app/pkg/*`) |
-| `io.github.danzig666.ytnative.manifest.json` | webOS Homebrew Channel package manifest (id, version, `type: native`, title, `iconUri`, `sourceUrl`, `rootRequired: false`, `ipkUrl`, `ipkHash.sha256`, `ipkSize`) |
+| `io.github.dancikbalancik.youtubeultra_X.Y.Z_arm.ipk` | the package (stripped binary + `crates/app/pkg/*`) |
+| `io.github.dancikbalancik.youtubeultra.manifest.json` | webOS Homebrew Channel package manifest (id, version, `type: native`, title, `iconUri`, `sourceUrl`, `rootRequired: false`, `ipkUrl`, `ipkHash.sha256`, `ipkSize`) |
 | `repo.json` | the one-package Homebrew Channel repository index (also published on GitHub Pages as `api/apps.json`) |
 | `ytnative-X.Y.Z.debug` | the unstripped twin of the shipped binary, for symbolizing crash logs (docs/debugging.md) |
 | `SHA256SUMS` | checksums of the above |
@@ -51,7 +55,7 @@ Guards:
    ```
 3. Commit, then tag and push the tag:
    ```bash
-   git tag -a v0.2.0 -m "ytnative 0.2.0"
+   git tag -a v0.2.0 -m "YouTube Ultra 0.2.0"
    git push origin v0.2.0
    ```
    The `release` workflow builds on `windows-latest` (Rust msvc host + zig from the `ziglang`
@@ -64,7 +68,7 @@ Guards:
 
 `cargo xtask release-manifest [ipk-url] [out]` produces the manifest and `repo.json` locally from
 `target/ipk/`. By default `ipkUrl` is the absolute, tag-pinned
-`https://github.com/danzig666/ytnative/releases/download/vX.Y.Z/<ipk>`, so a manifest can never
+`https://github.com/DancikBalancik/YouTube-Ultra/releases/download/vX.Y.Z/<ipk>`, so a manifest can never
 point at a different IPK than the one it hashes; `YTNATIVE_ICON_URI` overrides the icon URL (it
 must be https and answer 200).
 
@@ -77,8 +81,8 @@ Custom repository (works today, no review needed):
 1. Install the [webOS Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)
    (it needs Developer Mode or root).
 2. Homebrew Channel > Settings > **Add repository**, URL
-   `https://danzig666.github.io/ytnative/api/apps.json`.
-3. ytnative appears in the list; install it. Updates appear when a newer release is published.
+   `https://dancikbalancik.github.io/YouTube-Ultra/api/apps.json`.
+3. YouTube Ultra appears in the list; install it. Updates appear when a newer release is published.
 
 The repository is published by the `pages` job of the release workflow (GitHub Pages, source
 "GitHub Actions"). `api/apps.json` (also served as `repo.json`) has the same shape as
@@ -86,8 +90,8 @@ The repository is published by the `pages` job of the release workflow (GitHub P
 the manifest's `ipkUrl` is absolute and tag-pinned. The same `repo.json` is attached to the
 release too (`releases/latest/download/repo.json`).
 
-Official listing (later): fork `webosbrew/apps-repo`, add `packages/io.github.danzig666.ytnative.yml`
-(title, iconUri, `manifestUrl: https://github.com/danzig666/ytnative/releases/latest/download/io.github.danzig666.ytnative.manifest.json`,
+Official listing (later): fork `webosbrew/apps-repo`, add `packages/io.github.dancikbalancik.youtubeultra.yml`
+(title, iconUri, `manifestUrl: https://github.com/DancikBalancik/YouTube-Ultra/releases/latest/download/io.github.dancikbalancik.youtubeultra.manifest.json`,
 category, `pool: main`, description) and open a PR. Its CI resolves the binary's DT_NEEDED and
 imports against its firmware symbol database; `cargo xtask fwcompat` is the local equivalent.
 
@@ -96,6 +100,6 @@ imports against its firmware symbol database; `cargo xtask fwcompat` is the loca
 1. Enable Developer Mode on the TV (LG Developer Mode app; the session must be renewed every
    50 hours unless the TV is rooted).
 2. Download the `.ipk` from the release and install it with LG's CLI:
-   `ares-install --device <tv> io.github.danzig666.ytnative_X.Y.Z_arm.ipk`
+   `ares-install --device <tv> io.github.dancikbalancik.youtubeultra_X.Y.Z_arm.ipk`
    (or, from a checkout with SSH set up, `cargo xtask install`).
-3. Launch it from the launcher, or `ares-launch --device <tv> io.github.danzig666.ytnative`.
+3. Launch it from the launcher, or `ares-launch --device <tv> io.github.dancikbalancik.youtubeultra`.

@@ -799,4 +799,43 @@ mod tests {
     fn sizes_read_well() {
         assert_eq!((size_text(95_700_000), size_text(9_440_000), size_text(1_240_000_000), size_text(432_100_000)), ("95.7 MB".into(), "9.4 MB".into(), "1.24 GB".into(), "432 MB".into()));
     }
+
+    /// A real download: `LIVE_ID` (a video id) at `LIVE_HEIGHT`, into `LIVE_DIR`, then read back
+    /// from our own server as a player does.
+    #[test]
+    #[ignore]
+    fn live_download() {
+        struct Live(crate::session::Session, u64);
+        impl Host for Live {
+            fn resolve(&mut self, id: &str) -> Result<Resolved> {
+                self.0.resolve_tv(id).or_else(|_| self.0.resolve(id))
+            }
+            fn stop(&self) -> Option<Stop> {
+                None
+            }
+            fn progress(&mut self, _e: &Entry, done: u64) {
+                self.1 = done;
+            }
+        }
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
+        let root = PathBuf::from(env("LIVE_DIR", &std::env::temp_dir().join("live-download").to_string_lossy()));
+        let e = Entry { id: env("LIVE_ID", "jNQXAC9IVRw"), want_height: env("LIVE_HEIGHT", "1080").parse().unwrap(), ..Default::default() };
+        let dir = enqueue(&root, &e).unwrap();
+        let mut host = Live(crate::session::Session::new().unwrap(), 0);
+        let t = std::time::Instant::now();
+        assert!(matches!(run(&dir, e, &mut host).unwrap(), Outcome::Done(_)));
+        let s = saved(&[root]).remove(0);
+        println!("{}p{} {} in {:.1}s, {} captions, thumb {:?}, storyboard {:?}", s.entry.height, s.entry.fps, size_text(s.entry.bytes), t.elapsed().as_secs_f32(), s.entry.captions.len(), s.thumb().is_some(), s.entry.storyboard.is_some());
+        assert_eq!(host.1, s.entry.bytes);
+        let server = Server::start().unwrap();
+        let r = s.resolved(&server);
+        for f in &r.adaptive {
+            let url = f["url"].as_str().unwrap();
+            println!("{url}");
+            if env("LIVE_FFPROBE", "") == "1" {
+                let o = std::process::Command::new("ffmpeg").env("no_proxy", "127.0.0.1").args(["-v", "error", "-ss", "5", "-i", url, "-t", "5", "-f", "null", "-"]).output().unwrap();
+                assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+            }
+        }
+    }
 }
