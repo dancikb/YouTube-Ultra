@@ -33,7 +33,7 @@ code as the TV build.
   otherwise) and play without a connection.
 - **SponsorBlock** with a colour of your own for each kind, and OK right after a skip to go back.
 - **Play next** and **Play last** for the queue.
-- **Settings** in twelve plain pages, with search.
+- **Settings** in eleven plain pages, with search.
 
 ## Install
 
