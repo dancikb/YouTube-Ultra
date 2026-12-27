@@ -1,7 +1,8 @@
 //! Modal menus: a card's actions (hold OK on a card) and the player options (Up in the player).
-//! A panel on the right; OK runs an action, Left/Right change a player option in place.
+//! A sheet of glass, in the middle of a page or at the right of the video; OK runs an action, Left/Right change a player option in place.
 
 use crate::host::{LocalOp, NamePurpose, UserAction, YtArg, YtFx, YtHost};
+use crate::glass;
 use crate::i18n::tr;
 use crate::settings::{PlaybackMode, SLEEP_MINS, SPEEDS};
 use crate::store::FeedKey;
@@ -18,7 +19,14 @@ use yt_core::model::Endpoint;
 
 const G: GroupId = GroupId(1);
 const BASE: u32 = 0x5000_0000;
-const PANEL: Rect = Rect::new(1300.0, 0.0, 620.0, 1080.0);
+const ROW_H: f32 = 62.0;
+/// Rows a sheet shows before it scrolls.
+const MAX_ROWS: usize = 12;
+/// The sheet's title line and the air under its last row.
+const HEAD: f32 = 94.0;
+const FOOT: f32 = 26.0;
+/// How far a sheet over the video keeps from the screen's edges.
+const EDGE: f32 = 56.0;
 
 /// The bell's choices in YouTube's order, with the names they are shown by.
 const BELL_CHOICES: [(&str, &str); 3] = [
@@ -34,15 +42,19 @@ enum Act {
     Share(String, String),
     /// AiSList's form for a video's channel (as `YtArg::ReportAi`).
     ReportAi(String, String, Option<String>),
-    /// A sidebar section: reload it.
+    /// The "More" sheet: a section, shown on the root screen.
+    OpenSection(crate::store::Section),
+    /// The "More" sheet: a channel group's page (held OK opens its menu).
+    OpenGroup(String),
+    /// A tab: reload it.
     SectionRefresh(crate::store::Section),
-    /// A sidebar section: a new name (key, current name).
+    /// A tab: a new name (key, current name).
     SectionRename(String, String),
-    /// A sidebar section: its own name again.
+    /// A tab: its own name again.
     SectionResetName(String),
-    /// A sidebar section: one place up (-1) or down (1) among the shown sections.
+    /// A tab: one place up (-1) or down (1) among the shown sections.
     SectionMove(String, i32),
-    /// A sidebar section: out of the sidebar (back from Settings › Interface).
+    /// A tab: out of the bar (it stays in the "More" sheet).
     SectionHide(String),
     /// A local channel group: a new name (group id, current name).
     GroupRename(String, String),
@@ -152,6 +164,57 @@ enum Act {
     InstallUpdate,
 }
 
+/// The picture before a row's words. A list of plain choices (speeds, qualities) has none.
+fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
+    use ui::icon::Kind as K;
+    use yt_core::actions::Rating;
+    Some(match act {
+        Act::OpenSection(s) => super::browse::section_icon(*s),
+        Act::Play(_) | Act::PlayWith(..) | Act::PlayList(_, false) => K::Play,
+        Act::PlayList(_, true) | Act::ShufflePlaylist | Act::Reshuffle => K::Shuffle,
+        Act::PlayNext(_, true) => K::ListPlus,
+        Act::PlayNext(_, false) | Act::LocalRemove(..) | Act::HideContinue(..) => K::Minus,
+        Act::QueueMove(..) | Act::LocalMove(..) => K::List,
+        Act::Share(..) => K::Share,
+        Act::ReportAi(..) => K::Info,
+        Act::SectionRefresh(_) | Act::SectionResetName(_) => K::Repeat,
+        Act::SectionRename(..) | Act::GroupRename(..) | Act::RenameLocal(..) => K::Pencil,
+        Act::SectionMove(_, d) => if *d < 0 { K::ChevronLeft } else { K::ChevronRight },
+        Act::SectionHide(_) => K::Minus,
+        Act::GroupDelete(..) | Act::DeleteLocal(..) => K::Trash,
+        Act::MarkWatched(_, on) => if *on { K::Check } else { K::History },
+        Act::OpenChannel(_) | Act::MoreFrom(..) => K::User,
+        Act::OpenPlaylist(_) => K::List,
+        Act::BlockChannel(_) | Act::UnblockChannel(_) => K::Block,
+        Act::Pin(..) | Act::Unpin(_) => K::Pin,
+        Act::HomeFeed(..) => K::Home,
+        Act::AddToGroup(..) | Act::OpenGroup(_) => K::Folder,
+        Act::SearchFor(_) => K::Search,
+        Act::User(UserAction::Rate(_, Rating::Dislike)) => K::ThumbDown,
+        Act::User(UserAction::Rate(..)) => K::ThumbUp,
+        Act::User(UserAction::WatchLater(_)) => K::Clock,
+        Act::User(UserAction::Subscribe { .. }) => K::Subs,
+        Act::User(_) => K::Info,
+        Act::Comments(_) | Act::Replies(..) | Act::LiveChat => K::Chat,
+        Act::JumpTo(_) => K::Clock,
+        Act::VideoInfo(_) | Act::Info | Act::VideoDetails => K::Info,
+        Act::PickPlaylist(_) | Act::NewPlaylist(..) | Act::NewLocal(_) | Act::SaveQueue | Act::CopyToTv(..) | Act::CopyToYouTube(_) => K::ListPlus,
+        Act::Speed => K::Gauge,
+        Act::AudioTrack => K::Speaker,
+        Act::AudioOnly => K::Music,
+        Act::ZoomMode => K::Expand,
+        Act::Sleep => K::Moon,
+        Act::Quality | Act::MaxQuality => K::Hd,
+        Act::Subtitles | Act::SubSize | Act::SubColor | Act::SubStyle | Act::SubFont | Act::SubBold => K::Captions,
+        Act::RepeatMode => K::Autoplay,
+        Act::Bell => K::Bell,
+        Act::SbChannel(_) => K::Shield,
+        Act::Close => K::Close,
+        Act::InstallUpdate => K::Download,
+        _ => return None,
+    })
+}
+
 struct State(String);
 impl LogicalState for State {
     fn write(&self, c: &mut Canon) {
@@ -175,6 +238,8 @@ pub struct MenuScreen {
     refocus: std::cell::Cell<Option<usize>>,
     /// The row of a "Delete" the first OK was pressed on (the second one deletes).
     armed: Option<usize>,
+    /// The sheet floats at the right, clear of the video, instead of in the middle of the page.
+    side: bool,
     /// Opened over the player (a suggestion's menu): playing replaces the video that plays.
     over_player: bool,
     state: State,
@@ -329,7 +394,7 @@ pub const CARD_ITEMS: [(&str, &str); 23] = [
     ("open", "Card menu: Open channel / playlist"),
     ("tv_manage", "Card menu: Rename and delete a playlist on this TV"),
     ("groups", "Card menu: Channel groups"),
-    ("pin", "Card menu: Pin to sidebar"),
+    ("pin", "Card menu: Pin to the tab bar"),
     ("watch_later", "Card menu: Save to Watch later"),
     ("playlist", "Card menu: Save to playlist"),
     ("watched", "Card menu: Mark as watched"),
@@ -345,7 +410,7 @@ pub const CARD_ITEMS: [(&str, &str); 23] = [
     ("report_ai", "Card menu: Report as AI channel"),
 ];
 
-/// Moves section `key` one place up (`d` < 0) or down among the sidebar's sections, past any
+/// Moves section `key` one place up (`d` < 0) or down among the tabs, past any
 /// key of a section this build does not have.
 pub fn move_section(sections: &mut Vec<String>, key: &str, d: i32, signed_in: bool, child_mode: bool, kids: bool) {
     let Some(i) = sections.iter().position(|k| k == key) else { return };
@@ -385,15 +450,51 @@ impl MenuScreen {
             closed_row: std::cell::Cell::new(0),
             refocus: std::cell::Cell::new(None),
             armed: None,
+            side: false,
             over_player: false,
             state: State(title.clone()),
             title,
+            list: VList { entry, group: G, base: BASE, rect: Self::rows_rect(acts.len(), false), row_h: ROW_H, text_size: 27, top: Default::default() },
             acts,
-            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 24.0, 130.0, PANEL.w - 48.0, 920.0), row_h: 54.0, text_size: 26, top: Default::default() },
         }
     }
 
-    /// A sidebar section's menu (SmartTube's): refresh, rename, move up / down, hide.
+    /// A menu of the player: beside the picture.
+    fn at_side(mut self) -> Self {
+        self.side = true;
+        self.fit();
+        self
+    }
+
+    /// The room of the rows of a sheet with `n` of them.
+    fn rows_rect(n: usize, side: bool) -> Rect {
+        let w = if side { 600.0 } else { 700.0 };
+        let h = n.clamp(1, MAX_ROWS) as f32 * ROW_H;
+        let x = if side { 1920.0 - EDGE - w } else { (1920.0 - w) / 2.0 };
+        Rect::new(x + 20.0, (1080.0 - HEAD - h - FOOT) / 2.0 + HEAD, w - 40.0, h)
+    }
+
+    /// The sheet follows the number of its rows.
+    fn fit(&mut self) {
+        self.list.rect = Self::rows_rect(self.acts.len(), self.side);
+    }
+
+    fn sheet(&self) -> Rect {
+        let r = self.list.rect;
+        Rect::new(r.x - 20.0, r.y - HEAD, r.w + 40.0, r.h + HEAD + FOOT)
+    }
+
+    /// Everything that is not a tab: the other sections, and the local channel groups.
+    pub fn more(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
+        let s = &cx.views.store.settings;
+        let mut acts: Vec<(String, Act)> = super::browse::untabbed(cx).into_iter().map(|x| (tr(&x.name(s)).to_string(), Act::OpenSection(x))).collect();
+        if !cx.views.store.kids {
+            acts.extend(cx.views.store.groups.iter().map(|(id, t)| (t.clone(), Act::OpenGroup(id.clone()))));
+        }
+        Self::make(entry, tr("More").to_string(), acts)
+    }
+
+    /// A tab's menu: refresh, rename, move up / down, hide.
     pub fn section(entry: EntryId, key: &str, cx: &Cx<'_, YtHost>) -> Self {
         let s = &cx.views.store.settings;
         let Some(sec) = crate::store::Section::from_key(key) else { return Self::make(entry, tr("Options").to_string(), vec![(tr("Close").to_string(), Act::Close)]) };
@@ -407,19 +508,19 @@ impl MenuScreen {
         let shown: Vec<&String> = s.sections.iter().filter(|k| shown_section(k, signed_in, s.child_mode, cx.views.store.kids)).collect();
         let at = shown.iter().position(|k| *k == key);
         if at.is_some_and(|i| i > 0) {
-            acts.push((tr("Move up").to_string(), Act::SectionMove(key.to_string(), -1)));
+            acts.push((tr("Move left").to_string(), Act::SectionMove(key.to_string(), -1)));
         }
         if at.is_some_and(|i| i + 1 < shown.len()) {
-            acts.push((tr("Move down").to_string(), Act::SectionMove(key.to_string(), 1)));
+            acts.push((tr("Move right").to_string(), Act::SectionMove(key.to_string(), 1)));
         }
         if shown.len() > 1 {
-            acts.push((tr("Hide from the sidebar").to_string(), Act::SectionHide(key.to_string())));
+            acts.push((tr("Hide from the tab bar").to_string(), Act::SectionHide(key.to_string())));
         }
         acts.push((tr("Close").to_string(), Act::Close));
         Self::make(entry, crate::i18n::tr(&name).to_string(), acts)
     }
 
-    /// A local channel group's menu in the sidebar: rename, delete (#45).
+    /// A local channel group's menu: rename, delete (#45).
     pub fn group(entry: EntryId, id: &str, cx: &Cx<'_, YtHost>) -> Self {
         let Some((_, title)) = cx.views.store.groups.iter().find(|(g, _)| g == id) else {
             return Self::make(entry, tr("Options").to_string(), vec![(tr("Close").to_string(), Act::Close)]);
@@ -434,10 +535,10 @@ impl MenuScreen {
         m
     }
 
-    /// A pinned channel's or playlist's menu in the sidebar: unpin (#78).
+    /// A pinned channel's or playlist's menu: unpin (#78).
     pub fn pinned(entry: EntryId, id: &str, cx: &Cx<'_, YtHost>) -> Self {
         let title = cx.views.store.settings.pinned.iter().find(|p| p.1 == id).map_or_else(|| tr("Options").to_string(), |p| p.0.clone());
-        let acts = vec![(tr("Unpin from sidebar").to_string(), Act::Unpin(id.to_string())), (tr("Close").to_string(), Act::Close)];
+        let acts = vec![(tr("Unpin from the tab bar").to_string(), Act::Unpin(id.to_string())), (tr("Close").to_string(), Act::Close)];
         let mut m = Self::make(entry, title, acts);
         m.state = State(format!("pinned {id}"));
         m
@@ -476,6 +577,7 @@ impl MenuScreen {
         });
         let mut m = Self::of_card(entry, card.as_ref(), cx);
         m.over_player = true;
+        m.side = true;
         // A video of "Play next" (the player's row of it): moved within the queue, under "Remove
         // from Play next".
         let mut moves = Vec::new();
@@ -492,6 +594,7 @@ impl MenuScreen {
             m.acts.insert(at, (tr("Shuffle in a new order").to_string(), Act::Reshuffle));
             m.acts.insert(at, (tr("Shuffle this playlist").to_string(), Act::ShufflePlaylist));
         }
+        m.fit();
         m
     }
 
@@ -586,9 +689,9 @@ impl MenuScreen {
                     tagged.push(("groups", tr("Add to a new group").to_string(), Act::AddToGroup(None, browse_id.clone(), card.title.clone(), card.item.thumbnail.clone())));
                 }
                 if cx.views.store.settings.pinned.iter().any(|p| &p.1 == browse_id && cx.views.store.settings.pin_shown_for(browse_id, &cx.views.store.account_id())) {
-                    tagged.push(("pin", tr("Unpin from sidebar").to_string(), Act::Unpin(browse_id.clone())));
+                    tagged.push(("pin", tr("Unpin from the tab bar").to_string(), Act::Unpin(browse_id.clone())));
                 } else {
-                    tagged.push(("pin", tr("Pin to sidebar").to_string(), Act::Pin(card.title.clone(), browse_id.clone(), params.clone())));
+                    tagged.push(("pin", tr("Pin to the tab bar").to_string(), Act::Pin(card.title.clone(), browse_id.clone(), params.clone())));
                 }
                 if browse_id.starts_with("UC") {
                     // This channel in the TV's home row ("The TV Home row shows").
@@ -772,7 +875,7 @@ impl MenuScreen {
         }
         acts.push((tr("Unsubscribe").to_string(), Act::Unsubscribe));
         let name = w.map(|w| w.channel_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| st.author.clone());
-        let m = Self::make(entry, name, acts);
+        let m = Self::make(entry, name, acts).at_side();
         m.refocus.set(Some(focus));
         m
     }
@@ -783,7 +886,7 @@ impl MenuScreen {
         if let Some((token, author)) = replies {
             acts.push((tr("Replies").to_string(), Act::Replies(token, author, video.to_string())));
         }
-        Self::make(entry, tr("Comment").to_string(), acts)
+        Self::make(entry, tr("Comment").to_string(), acts).at_side()
     }
 
     /// Every speed SmartTube offers, the current one selected.
@@ -797,7 +900,7 @@ impl MenuScreen {
                 (label, Act::SetSpeed(r))
             })
             .collect();
-        let m = Self::make(entry, tr("Playback speed").to_string(), acts);
+        let m = Self::make(entry, tr("Playback speed").to_string(), acts).at_side();
         m.refocus.set(Some(crate::settings::speed_index(cur)));
         m
     }
@@ -807,7 +910,7 @@ impl MenuScreen {
     pub fn subtitles(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
         let (v, cur) = subtitle_choices(cx);
         let acts = v.into_iter().enumerate().map(|(i, (label, lang))| (if i == cur { format!("{label}  \u{2713}") } else { label }, Act::SetSubtitles(lang))).collect();
-        let m = Self::make(entry, tr("Subtitles").to_string(), acts);
+        let m = Self::make(entry, tr("Subtitles").to_string(), acts).at_side();
         m.refocus.set(Some(cur));
         m
     }
@@ -823,7 +926,7 @@ impl MenuScreen {
             .enumerate()
             .map(|(i, (label, h))| (if i == cur { format!("{label}  \u{2713}") } else { label }, Act::SetQuality(h)))
             .collect();
-        let m = Self::make(entry, tr("Quality").to_string(), acts);
+        let m = Self::make(entry, tr("Quality").to_string(), acts).at_side();
         m.refocus.set(Some(cur));
         m
     }
@@ -903,7 +1006,7 @@ impl MenuScreen {
         acts.extend(vec![
             (tr("Close").to_string(), Act::Close),
         ]);
-        Self::make(entry, tr("Player options").to_string(), acts)
+        Self::make(entry, tr("Player options").to_string(), acts).at_side()
     }
 
     fn value(&self, act: &Act, cx: &Cx<'_, YtHost>) -> Option<String> {
@@ -1319,6 +1422,14 @@ impl MenuScreen {
                 fx.push(Fx::App(YtFx::Act(UserAction::NewPlaylist { title: t.clone(), video_id: v.clone() })));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
+            Act::OpenSection(x) => {
+                super::browse::pick(*x);
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::OpenGroup(id) => {
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+                fx.push(Fx::Nav(NavOp::Push(YtArg::Feed(FeedKey::Group(id.clone())))));
+            }
             Act::Info => {
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
                 fx.push(Fx::Nav(NavOp::Push(YtArg::Info)));
@@ -1441,6 +1552,7 @@ impl MenuScreen {
         let loading = self.acts.iter().any(|a| matches!(a.1, Act::Note));
         let focused_label = self.list.focused(cx, self.acts.len()).and_then(|i| self.acts.get(i)).map(|a| a.0.clone()).filter(|_| !loading);
         self.acts = fresh.acts;
+        self.fit();
         match focused_label.and_then(|l| self.acts.iter().position(|a| a.0 == l)) {
             Some(i) => self.refocus.set(Some(i)),
             // Focus was on the loading row, which is gone: the first row that does something.
@@ -1605,14 +1717,19 @@ impl Screen<YtHost> for MenuScreen {
         let p = f.painter;
         let cx = f.cx;
         let _dim = ui::HdrDim::begin(ui::hdr_playing(cx.views.player));
-        ui::fill(p, PANEL, 0.0, ui::PANEL);
-        ui::text_cut(p, f.measure, &self.title, PANEL.x + 52.0, 62.0, PANEL.w - 104.0, 30, ui::WHITE, ui::ALIGN_LEFT, true);
+        let sheet = self.sheet();
+        if !self.side {
+            glass::scrim(p, 0.42);
+        }
+        glass::panel(p, sheet, 44.0);
+        ui::text_cut(p, f.measure, &self.title, sheet.x + sheet.w / 2.0, sheet.y + 32.0, sheet.w - 96.0, 29, ui::WHITE, ui::ALIGN_CENTER, true);
         let rows: Vec<Row> = self
             .acts
             .iter()
             .map(|(label, act)| {
                 // A heading row is marked like the active choice of a list.
-                let r = Row::new(label.clone()).raw().active(matches!(act, Act::Header));
+                let mut r = Row::new(label.clone()).raw().active(matches!(act, Act::Header));
+                r.icon = icon_of(act);
                 match self.value(act, cx) {
                     Some(v) => r.value(v),
                     None => r,

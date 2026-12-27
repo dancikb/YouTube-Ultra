@@ -18,10 +18,10 @@ pub const ALIGN_RIGHT: i32 = 2;
 pub const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 pub const DIM: [f32; 4] = [1.0, 1.0, 1.0, 0.62];
 pub const FAINT: [f32; 4] = [1.0, 1.0, 1.0, 0.35];
-/// The accent colour (default: the app icon's red), chosen in settings.
+/// The accent colour (default: YouTube's red), chosen in settings.
 static ACCENT_IDX: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 const ACCENTS: [[f32; 4]; 5] = [
-    [1.0, 0.031, 0.278, 1.0],
+    [1.0, 0.0, 0.2, 1.0],
     [0.16, 0.47, 1.0, 1.0],
     [0.12, 0.72, 0.38, 1.0],
     [0.56, 0.32, 0.96, 1.0],
@@ -48,17 +48,16 @@ static TITLES_UNDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// Room every row keeps under its cards for the info panel (title on two lines, channel line).
 const UNDER_EXTRA: f32 = 128.0;
 /// The info panel under a card: gap above it, height, inner padding, corner radius.
-const PANEL_GAP: f32 = 6.0;
-const PANEL_H: f32 = 114.0;
-const PANEL_PAD: f32 = 16.0;
-const PANEL_RAD: f32 = 14.0;
-/// Panel colours: unfocused (a lifted dark) and focused (light, dark text: SmartTube's focus).
-const PANEL_IDLE: [f32; 4] = [1.0, 1.0, 1.0, 0.07];
-const PANEL_FOCUS: [f32; 4] = [0.94, 0.94, 0.96, 1.0];
-const PANEL_FOCUS_INK: [f32; 4] = [0.09, 0.09, 0.11, 1.0];
-const PANEL_FOCUS_DIM: [f32; 4] = [0.09, 0.09, 0.11, 0.66];
+const CAPTION_GAP: f32 = 16.0;
+/// Baseline steps of a caption: its second title line, and the line under the title.
+const CAPTION_LINE: f32 = 31.0;
+const CAPTION_DETAIL: f32 = 33.0;
+/// A caption at rest, and under the focused card.
+const INK_REST: [f32; 4] = [1.0, 1.0, 1.0, 0.84];
+const DETAIL_REST: [f32; 4] = [1.0, 1.0, 1.0, 0.50];
+const DETAIL_FOCUS: [f32; 4] = [1.0, 1.0, 1.0, 0.74];
 
-/// SmartTube-style titles under every thumbnail (on) or plx's caption under the focused card only.
+/// Titles are drawn under every card (else only under the focused one).
 pub fn titles_under() -> bool {
     TITLES_UNDER.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -145,12 +144,10 @@ pub fn draw_row_arrows(p: Painter, left: f32, right: f32) {
     let rows = ROWS_DRAWN.with(|v| std::mem::take(&mut *v.borrow_mut()));
     for (cy, _h, min_x, max_r) in rows {
         if min_x < left - 160.0 {
-            fill(p, Rect::new(0.0, cy - 60.0, 64.0, 120.0), 0.0, [0.0, 0.0, 0.0, 0.35]);
-            text(p, "\u{2039}", 32.0, cy - 50.0, 72, [1.0, 1.0, 1.0, 0.55], ALIGN_CENTER, false);
+            icon::draw(p, icon::Kind::ChevronLeft, Rect::new(14.0, cy - 22.0, 44.0, 44.0), [1.0, 1.0, 1.0, 0.8], false);
         }
         if max_r > right + 6.0 {
-            fill(p, Rect::new(1856.0, cy - 60.0, 64.0, 120.0), 0.0, [0.0, 0.0, 0.0, 0.35]);
-            text(p, "\u{203A}", 1888.0, cy - 50.0, 72, [1.0, 1.0, 1.0, 0.55], ALIGN_CENTER, false);
+            icon::draw(p, icon::Kind::ChevronRight, Rect::new(1862.0, cy - 22.0, 44.0, 44.0), [1.0, 1.0, 1.0, 0.8], false);
         }
     }
 }
@@ -161,9 +158,8 @@ pub fn reset_focused_caption() {
     FOCUSED_CAPTION.with(|f| *f.borrow_mut() = None);
 }
 
-/// The selected card's caption, drawn after every card on a light panel that follows the card's
-/// pop. The text keeps exactly the line breaks the card had before it was focused (they are made
-/// at the card's resting width), so focusing never re-wraps a title; only a title too long for its
+/// The selected card's caption, drawn after every card and following the card's
+/// pop. The text keeps exactly the line breaks the card had before it was focused (they are made at the card's resting width), so focusing never re-wraps a title; only a title too long for its
 /// two lines glides its second line, and a single word too long for the card glides its first.
 pub fn draw_focused_caption(p: Painter, m: &dyn plx_machine::machine::Measure, _min_x: f32) {
     let Some((r, w0, title, detail)) = FOCUSED_CAPTION.with(|f| f.borrow_mut().take()) else { return };
@@ -172,21 +168,23 @@ pub fn draw_focused_caption(p: Painter, m: &dyn plx_machine::machine::Measure, _
     }
     let r = whole(p, r);
     const SIZE: i32 = 24;
-    let panel = Rect::new(r.x, r.y + r.h + PANEL_GAP, r.w, PANEL_H);
-    fill(p, panel, PANEL_RAD, PANEL_FOCUS);
-    let (ix, iy, w) = (panel.x + PANEL_PAD, panel.y + 12.0, panel.w - 2.0 * PANEL_PAD);
+    let (ix, iy, w) = (r.x, r.y + r.h + CAPTION_GAP, r.w);
     let (l1, l2, d) = caption_lines(m, &title, &detail, w0);
     // A line that does not fit glides (`marquee` draws one that fits as it is).
-    match &l2 {
+    let dy = match &l2 {
         Some(l2) => {
-            text_raw(p, &l1, ix, iy, SIZE, PANEL_FOCUS_INK, ALIGN_LEFT, true);
-            marquee(p, m, l2, ix, iy + 31.0, w, TITLE_LINE);
+            text_raw(p, &l1, ix, iy, SIZE, WHITE, ALIGN_LEFT, true);
+            marquee(p, m, l2, ix, iy + CAPTION_LINE, w, TITLE_LINE);
+            CAPTION_LINE
         }
-        None => marquee(p, m, &l1, ix, iy, w, TITLE_LINE),
-    }
+        None => {
+            marquee(p, m, &l1, ix, iy, w, TITLE_LINE);
+            0.0
+        }
+    };
     if !d.is_empty() {
         // The channel, views and age: gliding too when the whole line does not fit.
-        marquee(p, m, &d, ix, iy + 67.0, w, DETAIL_LINE);
+        marquee(p, m, &d, ix, iy + dy + CAPTION_DETAIL, w, DETAIL_LINE);
     }
 }
 
@@ -224,8 +222,8 @@ struct Line {
     /// How far past its room the line may run and still be drawn whole and still.
     slack: f32,
 }
-const TITLE_LINE: Line = Line { size: 24, bold: true, ink: PANEL_FOCUS_INK, clock: 0, slack: 0.0 };
-const DETAIL_LINE: Line = Line { size: 20, bold: false, ink: PANEL_FOCUS_DIM, clock: 1, slack: 0.0 };
+const TITLE_LINE: Line = Line { size: 24, bold: true, ink: WHITE, clock: 0, slack: 0.0 };
+const DETAIL_LINE: Line = Line { size: 20, bold: false, ink: DETAIL_FOCUS, clock: 1, slack: 0.0 };
 
 /// A line that does not fit, gliding back and forth (hold, glide to the end, hold, glide back).
 /// It shows as much as the focused panel holds, with no "…": the cut edge fades softly into the
@@ -393,10 +391,14 @@ fn wrap2(m: &dyn plx_machine::machine::Measure, s: &str, w: f32, size: i32, bold
     (first.trim_end().to_string(), Some(rest.trim_start().to_string()))
 }
 
+/// Corners of a card, and the white ring the focused one wears.
+const CARD_RAD: f32 = 22.0;
+const FOCUS_RIM: plx_ui::card_row::Rim = plx_ui::card_row::Rim { width: 4.0, ink: WHITE };
+
 /// A 16:9 card style that fits `cols` cards (with `gap`) into `width`.
 pub fn card_style(cols: usize, width: f32, gap: f32) -> plx_ui::card_row::RowStyle {
     let w = ((width - (cols as f32 - 1.0) * gap) / cols as f32).floor();
-    plx_ui::card_row::RowStyle { w, h: (w * 9.0 / 16.0).floor(), gap, ..plx_ui::card_row::RowStyle::HOME }
+    plx_ui::card_row::RowStyle { w, h: (w * 9.0 / 16.0).floor(), gap, radius: CARD_RAD, focus_scale: 1.07, rim: Some(FOCUS_RIM), ..plx_ui::card_row::RowStyle::HOME }
 }
 
 /// How much taller than wide a Short's card is (YouTube's own pictures of them: 405x608).
@@ -494,13 +496,6 @@ pub static PAGE_SCROLLS: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// Option menus open (over the player or a page): the wheel / pointer edges step their rows.
 pub static MENUS_OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
-static SIDEBAR_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The browse screen's sidebar is (partly) slid in this frame.
-pub fn set_sidebar_shown(on: bool) {
-    SIDEBAR_SHOWN.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// A ring of dots chasing round (loading), centred on `x, y`; keeps frames coming.
 pub fn spinner(p: Painter, now_ms: u32, x: f32, y: f32) {
     let n = 10;
@@ -513,10 +508,6 @@ pub fn spinner(p: Painter, now_ms: u32, x: f32, y: f32) {
         fill(p, Rect::new(dx - 6.0, dy - 6.0, 12.0, 12.0), 6.0, [1.0, 1.0, 1.0, alpha]);
     }
     animating();
-}
-
-pub fn sidebar_shown() -> bool {
-    SIDEBAR_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn menu_open() -> bool {
@@ -539,12 +530,11 @@ pub fn wheel_scrolls_page(screen: Option<&str>) -> bool {
     }
 }
 
-/// The page backgrounds by the names settings keep; the first is the default, a dark slate
-/// (SmartTube draws its lists on black; a hair of lift keeps cards and panels readable on LCDs
-/// too). All dark: the text is white.
+/// The page backgrounds by the names settings keep; the first is the default, pure
+/// black as YTKACE's pages are (an OLED's pixels rest, and the glass has something to float on). All dark: the text is white.
 pub const BACKGROUNDS: [(&str, (f32, f32, f32)); 8] = [
-    ("dark gray", (0.063, 0.066, 0.078)),
     ("black", (0.0, 0.0, 0.0)),
+    ("dark gray", (0.063, 0.066, 0.078)),
     ("blue", (0.035, 0.070, 0.165)),
     ("teal", (0.020, 0.110, 0.125)),
     ("green", (0.030, 0.110, 0.060)),
@@ -962,17 +952,17 @@ impl CardSource<YtHost> for CardsSrc<'_> {
         }
         if self.cards[i].thumb.is_empty() {
             let r = tile.rect;
-            fill(p, r, 18.0, [0.16, 0.17, 0.21, 1.0]);
+            fill(p, r, CARD_RAD, [0.13, 0.13, 0.14, 1.0]);
             let s = (r.h * 0.42).min(110.0);
             icon::draw(p, link_icon(&self.cards[i]), Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s), [1.0, 1.0, 1.0, 0.85], false);
         }
         if titles_under() {
-            // Title (two lines) and channel / views / age under every thumbnail, as SmartTube does.
+            // Title (two lines) and channel / views / age under every thumbnail, straight on the page.
             let (r, c) = (tile.rect, &self.cards[i]);
             // The text is laid out at the card's RESTING width: the pop (and a press) must not
             // re-wrap it. The style's own width, not `r.w / scale`: `r` is snapped to whole pixels,
             // and a title at the edge of fitting moved its line break as that wobbled.
-            let w0 = tile.rest_w - 2.0 * PANEL_PAD;
+            let w0 = tile.rest_w;
             if tile.focused {
                 // Drawn last, over the neighbours' captions (`draw_focused_caption`).
                 let screen = p.to_screen(r).0;
@@ -980,19 +970,18 @@ impl CardSource<YtHost> for CardsSrc<'_> {
                 return self.badge(p, i, tile);
             }
             let s = whole(p, r);
-            let panel = Rect::new(s.x, s.y + s.h + PANEL_GAP, s.w, PANEL_H);
-            fill(p, panel, PANEL_RAD, PANEL_IDLE);
-            let (x, y) = (panel.x + PANEL_PAD, panel.y + 12.0);
+            let (x, y) = (s.x, s.y + s.h + CAPTION_GAP);
             // Wrapping measures a title word by word; done once per (card, width), not per frame
             // (the page is drawn several times a frame, and a scroll draws every frame).
             let (l1, l2, d) = caption_lines(m, &c.title, &c.detail, w0);
-            let ink = [1.0, 1.0, 1.0, 0.92];
-            text_cut(p, m, &l1, x, y, w0, 24, ink, ALIGN_LEFT, true);
+            text_cut(p, m, &l1, x, y, w0, 24, INK_REST, ALIGN_LEFT, true);
+            let mut dy = CAPTION_DETAIL;
             if let Some(l2) = &l2 {
-                text_cut(p, m, l2, x, y + 31.0, w0, 24, ink, ALIGN_LEFT, true);
+                text_cut(p, m, l2, x, y + CAPTION_LINE, w0, 24, INK_REST, ALIGN_LEFT, true);
+                dy += CAPTION_LINE;
             }
             if !d.is_empty() {
-                text_cut(p, m, &d, x, y + 67.0, w0, 20, DIM, ALIGN_LEFT, false);
+                text_cut(p, m, &d, x, y + dy, w0, 20, DETAIL_REST, ALIGN_LEFT, false);
             }
         }
         self.badge(p, i, tile);
@@ -1037,11 +1026,11 @@ impl CardsSrc<'_> {
     fn badge(&self, p: Painter, i: usize, tile: &plx_ui::cards::Tile) {
         if let Some(b) = &self.cards[i].item.badge {
             let r = whole(p, tile.rect);
-            let w = 14.0 * b.chars().count() as f32 + 20.0;
-            let badge = Rect::new(r.x + r.w - w - 10.0, r.y + r.h - 44.0, w, 34.0);
+            let w = 11.5 * b.chars().count() as f32 + 22.0;
+            let badge = Rect::new(r.x + r.w - w - 12.0, r.y + r.h - 44.0, w, 32.0);
             let live = matches!(self.cards[i].item.kind, yt_core::model::ItemKind::Live);
-            fill(p, badge, 6.0, if live { accent() } else { [0.0, 0.0, 0.0, 0.78] });
-            text(p, b, badge.x + w / 2.0, badge.y + 4.0, 22, WHITE, ALIGN_CENTER, true);
+            fill(p, badge, 10.0, if live { accent() } else { [0.0, 0.0, 0.0, 0.72] });
+            text(p, b, badge.x + w / 2.0, badge.y + 4.0, 20, WHITE, ALIGN_CENTER, true);
         }
         // Pinned to the sidebar (#78): a pin in the top-right corner.
         if is_pinned(&self.cards[i]) {
@@ -1066,6 +1055,12 @@ impl CardsSrc<'_> {
             }
         }
     }
+}
+
+/// A small arrow head: a list runs on that way.
+pub fn chevron(p: Painter, cx: f32, cy: f32, up: bool) {
+    let k = if up { icon::Kind::ChevronUp } else { icon::Kind::ChevronDown };
+    icon::draw(p, k, Rect::new(cx - 13.0, cy - 13.0, 26.0, 26.0), [1.0, 1.0, 1.0, 0.5], false);
 }
 
 /// One pointer stop: hovering focuses it, a click presses it (OK).
@@ -1130,6 +1125,23 @@ impl Row {
     pub fn raw(mut self) -> Row {
         self.raw = true;
         self
+    }
+}
+
+/// Corners of a list row, and a value's red on the white lens.
+const ROW_RAD: f32 = 20.0;
+pub const VALUE_ON_LENS: [f32; 4] = [0.75, 0.0, 0.11, 1.0];
+const TICK: char = '\u{2713}';
+
+/// A value that is a switch's state ("On" / "Off", in English or translated).
+pub fn switch_of(v: &str) -> Option<bool> {
+    let is = |w: &str| v == w || v == crate::i18n::tr(w);
+    if is("On") {
+        Some(true)
+    } else if is("Off") {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -1231,25 +1243,26 @@ impl VList {
         for (i, row) in rows.iter().enumerate().skip(top).take(vis) {
             let r = self.row_rect(i, top);
             let focused = focus == Some(i);
+            // A row picked earlier rests on a pale lens; the focus is the white one.
             if focused {
-                fill(p, r, 12.0, ROW_FOCUS);
-            }
-            if row.active {
-                fill(p, Rect::new(r.x, r.y + 12.0, 6.0, r.h - 24.0), 3.0, accent());
+                crate::glass::lens(p, r, ROW_RAD);
+            } else if row.active {
+                fill(p, r, ROW_RAD, [1.0, 1.0, 1.0, 0.09]);
             }
             let ty = r.y + (r.h - self.text_size as f32 * 1.3) / 2.0;
-            let col = if focused || row.active { WHITE } else { DIM };
-            let mut lx = r.x + 28.0;
+            let ink = if focused { crate::glass::LENS_INK } else { INK_REST };
+            let mut lx = r.x + 24.0;
             if let Some(k) = row.icon {
-                let s = self.text_size as f32 * 1.15;
+                let s = self.text_size as f32 * 1.12;
                 let tex = row.picture.as_deref().map_or(0, |url| plx_ui::tex::resolve_wh_on(0, url, 0, 0, false).0);
                 if tex != 0 {
                     // A little larger than the icon: a face needs the room.
-                    let d = s * 1.3;
+                    let d = s * 1.35;
                     let pr = Rect::new(lx - (d - s) / 2.0, r.y + (r.h - d) / 2.0, d, d);
-                    p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], pr, d / 2.0, dimmed(if focused || row.active { WHITE } else { [0.8, 0.8, 0.8, 1.0] }));
+                    p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], pr, d / 2.0, dimmed(WHITE));
                 } else {
-                    icon::draw(p, k, Rect::new(lx, r.y + (r.h - s) / 2.0, s, s), col, false);
+                    let tint = if row.active { accent() } else { ink };
+                    icon::draw(p, k, Rect::new(lx, r.y + (r.h - s) / 2.0, s, s), tint, false);
                 }
                 lx += s + 20.0;
             }
@@ -1260,27 +1273,39 @@ impl VList {
             }
             let bold = focused || row.active;
             let tr = |s: &str| if row.raw { s.to_string() } else { crate::i18n::tr(s).to_string() };
-            let right = r.x + r.w - 24.0;
-            // The value keeps its natural width up to half the row; the label takes what is left.
-            let mut vw = 0.0;
-            if let Some(v) = &row.value {
-                let v = tr(v);
-                vw = text_width(m, &v, self.text_size, false).min((r.w - 56.0) / 2.0);
-                text_cut(p, m, &v, right, ty, vw, self.text_size, if focused { WHITE } else { DIM }, ALIGN_RIGHT, false);
+            let mut right = r.x + r.w - 24.0;
+            // A tick written with the words ("1080p  \u{2713}") stands at the row's end.
+            let label = tr(&row.label);
+            let ticked = label.trim().starts_with(TICK) || label.trim_end().ends_with(TICK);
+            let label = label.trim_matches(|c: char| c == TICK || c == ' ').to_string();
+            let value = row.value.as_deref().map(tr).filter(|v| !v.is_empty());
+            if ticked || value.as_deref() == Some("\u{2713}") {
+                let s = self.text_size as f32 * 1.1;
+                icon::draw(p, icon::Kind::Check, Rect::new(right - s, r.y + (r.h - s) / 2.0, s, s), if focused { ink } else { accent() }, false);
+                right -= s + 16.0;
+            } else if let Some(on) = value.as_deref().and_then(switch_of) {
+                let (w, h) = (62.0, 34.0);
+                crate::glass::switch(p, Rect::new(right - w, r.y + (r.h - h) / 2.0, w, h), on);
+                right -= w + 20.0;
+            } else if let Some(v) = &value {
+                // The value keeps its natural width up to half the row; the label takes the rest.
+                let vw = text_width(m, v, self.text_size, false).min((r.w - 56.0) / 2.0);
+                text_cut(p, m, v, right, ty, vw, self.text_size, if focused { VALUE_ON_LENS } else { DIM }, ALIGN_RIGHT, false);
+                right -= vw + 24.0;
             }
-            let room = (right - lx - if vw > 0.0 { vw + 24.0 } else { 0.0 }).max(40.0);
+            let room = (right - lx).max(40.0);
             if focused {
                 // The focused row's label glides when it does not fit, as a long title does.
-                marquee(p, m, &tr(&row.label), lx, ty, room, Line { size: self.text_size, bold, ink: col, clock: GLIDE_LIST_LABEL, slack: 0.0 });
+                marquee(p, m, &label, lx, ty, room, Line { size: self.text_size, bold, ink, clock: GLIDE_LIST_LABEL, slack: 0.0 });
             } else {
-                text_cut(p, m, &tr(&row.label), lx, ty, room, self.text_size, col, ALIGN_LEFT, bold);
+                text_cut(p, m, &label, lx, ty, room, self.text_size, ink, ALIGN_LEFT, bold);
             }
         }
         if top > 0 {
-            text(p, "\u{25B2}", self.rect.x + self.rect.w / 2.0, self.rect.y - 34.0, 22, FAINT, ALIGN_CENTER, false);
+            chevron(p, self.rect.x + self.rect.w / 2.0, self.rect.y - 14.0, true);
         }
         if top + vis < rows.len() {
-            text(p, "\u{25BC}", self.rect.x + self.rect.w / 2.0, self.rect.y + self.rect.h, 22, FAINT, ALIGN_CENTER, false);
+            chevron(p, self.rect.x + self.rect.w / 2.0, self.rect.y + self.rect.h + 10.0, false);
         }
     }
 }
@@ -1308,7 +1333,7 @@ impl ChoiceBox {
     /// there, else on the side with more room, made shorter (it scrolls) rather than covering the
     /// row.
     pub fn new(entry: EntryId, row: usize, options: Vec<String>, current: usize, anchor: Rect) -> ChoiceBox {
-        const ROW_H: f32 = 52.0;
+        const ROW_H: f32 = 58.0;
         const GAP: f32 = 8.0;
         let w = 440.0;
         let x = (anchor.x + anchor.w - w).clamp(20.0, 1900.0 - w);
@@ -1345,7 +1370,7 @@ impl ChoiceBox {
     pub fn draw(&self, f: &mut plx_ui::screen::DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
         let r = self.list.rect;
-        fill(p, Rect::new(r.x - 8.0, r.y - 8.0, r.w + 16.0, r.h + 16.0), 14.0, [0.13, 0.13, 0.16, 1.0]);
+        crate::glass::panel(p, Rect::new(r.x - 8.0, r.y - 8.0, r.w + 16.0, r.h + 16.0), 28.0);
         let rows: Vec<Row> = self
             .options
             .iter()
@@ -1419,6 +1444,28 @@ pub mod icon {
     const CLOSE: &str = r##"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"##;
     const EXPAND: &str = r##"<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>"##;
 
+    const GRID: &str = r##"<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>"##;
+    const DOWNLOAD: &str = r##"<path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 21h16"/>"##;
+    const MOON: &str = r##"<path d="M20.5 14.2A8.6 8.6 0 0 1 9.8 3.5a8.6 8.6 0 1 0 10.7 10.7z"/>"##;
+    const BACK10: &str = r##"<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>"##;
+    const FWD10: &str = r##"<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>"##;
+    const CHECK: &str = r##"<path d="m5 12.5 4.5 4.5L19 7.5"/>"##;
+    const TRASH: &str = r##"<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 14h10l1-14"/>"##;
+    const MINUS: &str = r##"<path d="M5 12h14"/>"##;
+    const PLUS: &str = r##"<path d="M5 12h14"/><path d="M12 5v14"/>"##;
+    const DOTS: &str = r##"<path d="M5 12h.01"/><path d="M12 12h.01"/><path d="M19 12h.01"/>"##;
+    const SLIDERS: &str = r##"<path d="M4 8h9"/><path d="M19 8h1"/><path d="M4 16h1"/><path d="M11 16h9"/><path d="M16 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/><path d="M8 13.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/>"##;
+    const SHORTS: &str = r##"<path d="M13.2 2.7 6 6.9a4 4 0 0 0 .3 7 4 4 0 0 0 4.500 7.4l7.200-4.200a4 4 0 0 0-.3-7 4 4 0 0 0-4.500-7.400z"/><path d="m10.300 9.200 4.700 2.800-4.700 2.800z"/>"##;
+    const PALETTE: &str = r##"<path d="M12 3a9 9 0 1 0 0 18c1.300 0 2-1 2-2 0-1.500-1.200-1.700-1.200-3 0-1 .8-1.700 1.900-1.700H17a4 4 0 0 0 4-4C21 6 17 3 12 3z"/><path d="M7.500 11h.01"/><path d="M10.500 7.500h.01"/><path d="M15 7.500h.01"/>"##;
+    const SPEAKER: &str = r##"<path d="M11 5 6.500 9H3v6h3.500L11 19z"/><path d="M15 9.500a4 4 0 0 1 0 5"/><path d="M18 7a8 8 0 0 1 0 10"/>"##;
+
+    const CHEV_UP: &str = r##"<path d="m5 15 7-7 7 7"/>"##;
+    const CHEV_DOWN: &str = r##"<path d="m5 9 7 7 7-7"/>"##;
+    const CHEV_LEFT: &str = r##"<path d="m15 5-7 7 7 7"/>"##;
+    const CHEV_RIGHT: &str = r##"<path d="m9 5 7 7-7 7"/>"##;
+    const SHARE: &str = r##"<path d="M12 15V3"/><path d="m7.500 7.500 4.500-4.500 4.500 4.500"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>"##;
+    const PENCIL: &str = r##"<path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 0l.5.5a2.100 2.100 0 0 1 0 3L8.500 19z"/>"##;
+    const BLOCK: &str = r##"<circle cx="12" cy="12" r="9.500"/><path d="m5.500 5.500 13 13"/>"##;
     #[derive(Clone, Copy, PartialEq, Debug)]
     pub enum Kind {
         ThumbUp,
@@ -1483,6 +1530,37 @@ pub mod icon {
         Pin,
         /// The player's quality button.
         Hd,
+        /// The tab bar's More tab.
+        Grid,
+        /// Downloads.
+        Download,
+        /// The sleep timer.
+        Moon,
+        /// The player's skip back / skip on circles (the seconds are drawn inside).
+        Back10,
+        Fwd10,
+        /// The picked value of a list.
+        Check,
+        Trash,
+        /// Taking a tab out, putting one in.
+        Minus,
+        Plus,
+        /// More options.
+        Dots,
+        Sliders,
+        /// The Shorts tab.
+        Shorts,
+        /// The settings' appearance group.
+        Palette,
+        /// The playing row of a queue; audio downloads.
+        Speaker,
+        ChevronUp,
+        ChevronDown,
+        ChevronLeft,
+        ChevronRight,
+        Share,
+        Pencil,
+        Block,
     }
 
     fn svg(k: Kind, filled: bool) -> &'static str {
@@ -1494,7 +1572,7 @@ pub mod icon {
                 THUMB_UP, THUMB_DOWN, CHAT, GEAR, PLAY, PAUSE, PREV, NEXT, LIST, HOME, FLAME, SUBS, USERS, HISTORY, LIBRARY, MUSIC, GAMEPAD,
                 NEWS, MIC, LIVE, FILM, TROPHY, TRENDING, SEARCH, USER, STAR, FOLDER, REPEAT, REPEAT1, AUTOPLAY, PAUSE_END, GAUGE,
                 LIST_PLUS, BELL, INFO, SHIELD, SCREEN_OFF, CLOCK, LIST_END, SHUFFLE, LIST_REVERSE, LEAVE, CIRCLE_PLAY, CAPTIONS, FILTER,
-                MONITOR, CAST, CHEVRON, CLOSE, EXPAND, PIN, HD,
+                MONITOR, CAST, CHEVRON, CLOSE, EXPAND, PIN, HD, GRID, DOWNLOAD, MOON, BACK10, FWD10, CHECK, TRASH, MINUS, PLUS, DOTS, SLIDERS, SHORTS, PALETTE, SPEAKER, CHEV_UP, CHEV_DOWN, CHEV_LEFT, CHEV_RIGHT, SHARE, PENCIL, BLOCK,
             ] {
                 v.push(format!("{HEAD}{body}</svg>"));
                 v.push(format!("{}{body}</svg>", HEAD.replace(r##"fill="none""##, r##"fill="#ffffff""##)));
@@ -1554,6 +1632,27 @@ pub mod icon {
             Kind::Expand => 98,
             Kind::Pin => 100,
             Kind::Hd => 102,
+            Kind::Grid => 104,
+            Kind::Download => 106,
+            Kind::Moon => 108,
+            Kind::Back10 => 110,
+            Kind::Fwd10 => 112,
+            Kind::Check => 114,
+            Kind::Trash => 116,
+            Kind::Minus => 118,
+            Kind::Plus => 120,
+            Kind::Dots => 122,
+            Kind::Sliders => 124,
+            Kind::Shorts => 126,
+            Kind::Palette => 128,
+            Kind::Speaker => 130,
+            Kind::ChevronUp => 132,
+            Kind::ChevronDown => 134,
+            Kind::ChevronLeft => 136,
+            Kind::ChevronRight => 138,
+            Kind::Share => 140,
+            Kind::Pencil => 142,
+            Kind::Block => 144,
         };
         &all[i + filled as usize]
     }

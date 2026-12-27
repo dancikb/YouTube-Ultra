@@ -4,20 +4,32 @@
 use super::common;
 use crate::host::{YtArg, YtFx, YtHost};
 use crate::store::FeedKey;
-use crate::ui::{self, CardsSrc};
+use crate::glass::{self, Look};
+use crate::ui::{self, icon, CardsSrc};
 use plx_machine::machine::{Canon, Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, LogicalState, Machine, NavOp, ScreenEvent};
-use plx_ui::card_row::RowStyle;
 use plx_ui::cards::{CardEvent, Grid, GridSpec};
 use plx_ui::frame::Budget;
 use plx_ui::screen::{At, Dir, DrawFrame, Focusable, GroupSpec, Placed, RenderStrategy, Screen, Step};
 use plx_ui::Rect;
 use std::borrow::Cow;
 
-const STYLE: RowStyle = RowStyle { w: 380.0, h: 214.0, gap: 44.0, ..RowStyle::HOME };
-/// Where the grid starts: lower on a channel page and a playlist's page, whose buttons (Subscribe;
-/// Play all and Shuffle) have a line of their own under the title.
+/// Left edge of the page.
+const LEFT: f32 = 64.0;
+/// Where the grid starts: under the title, or under a title with a line of buttons, or under a
+/// playlist's head with its picture.
 fn grid_top(key: &FeedKey) -> f32 {
-    if is_channel(key) || playlist_of(key).is_some() { 234.0 } else { 170.0 }
+    if has_art(key) {
+        340.0
+    } else if is_channel(key) || playlist_of(key).is_some() || matches!(key, FeedKey::Search { .. } | FeedKey::Group(_)) {
+        222.0
+    } else {
+        150.0
+    }
+}
+
+/// A playlist's page opens with its first video's picture beside the title.
+fn has_art(key: &FeedKey) -> bool {
+    playlist_of(key).is_some() && !key.is_queue()
 }
 
 /// A playlist's page: the YouTube playlist's id ("VL" taken off), or None for a playlist on this
@@ -35,35 +47,30 @@ fn is_channel(key: &FeedKey) -> bool {
 }
 
 fn spec(top: f32) -> GridSpec {
-    GridSpec::new(top, 96.0).columns(ui::card_cols(), ui::card_style(ui::card_cols(), 1652.0, 44.0), 112.0)
+    GridSpec::new(top, 96.0).columns(ui::card_cols(), ui::card_style(ui::card_cols(), 1920.0 - 2.0 * LEFT, 40.0), LEFT)
 }
 const G: GroupId = GroupId(1);
 const G_BTN: GroupId = GroupId(2);
 const SUB_BTN: u32 = 0x7900_0000;
-const SUB_RECT: Rect = Rect::new(112.0, 134.0, 300.0, 50.0);
 /// A playlist's Play all and Shuffle, on the line where a channel has Subscribe.
 const PLAY_BTN: u32 = 0x7900_0001;
 const SHUFFLE_BTN: u32 = 0x7900_0002;
-const PLAY_RECT: Rect = Rect::new(112.0, 134.0, 300.0, 50.0);
-const SHUFFLE_RECT: Rect = Rect::new(436.0, 134.0, 300.0, 50.0);
 /// A channel's views, right of Subscribe: its own home page (the mixed shelves) first, then its
 /// videos in newest / most popular / oldest order.
 const HOME_BTN: u32 = 0x7900_0003;
-const HOME_RECT: Rect = Rect::new(436.0, 134.0, 170.0, 50.0);
 const SORT_BASE: u32 = 0x7900_0010;
-const SORT_RECTS: [Rect; 4] = [
-    Rect::new(622.0, 134.0, 230.0, 50.0),
-    Rect::new(868.0, 134.0, 210.0, 50.0),
-    Rect::new(1094.0, 134.0, 230.0, 50.0),
-    Rect::new(1340.0, 134.0, 200.0, 50.0),
-];
-/// Pins the channel (its Live list while that is shown) to the sidebar, or takes it out.
+const SORTS: usize = yt_core::channel_videos::Sort::ALL.len();
+/// Makes the channel (its Live list while that is shown) a tab, or takes the tab out.
 const PIN_BTN: u32 = 0x7900_0004;
-const PIN_RECT: Rect = Rect::new(1556.0, 134.0, 70.0, 50.0);
+/// The search results' filters.
+const FILTER_BTN: u32 = 0x7900_0005;
+/// A channel group's rename and delete.
+const EDIT_BTN: u32 = 0x7900_0006;
+const BTN_H: f32 = 56.0;
 
 /// The buttons of the page's own line (Subscribe; Play all and Shuffle; a channel's view chips).
 fn is_button(elem: u32) -> bool {
-    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || (SORT_BASE..SORT_BASE + SORT_RECTS.len() as u32).contains(&elem)
+    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || elem == FILTER_BTN || elem == EDIT_BTN || (SORT_BASE..SORT_BASE + SORTS as u32).contains(&elem)
 }
 
 /// A channel sort's name in the interface language.
@@ -92,29 +99,24 @@ pub struct FeedScreen {
     key: FeedKey,
     grid: Grid,
     state: State,
-    /// Opened from the sidebar (a pinned item or a channel group): Left from the leftmost card or
-    /// button goes back to it.
-    sidebar: bool,
+}
+
+/// One pill on the line under the title.
+struct Button {
+    elem: u32,
+    rect: Rect,
+    icon: Option<icon::Kind>,
+    label: String,
+    look: Look,
+    /// Filled white (Play all) or in the accent colour (Subscribe).
+    prominent: bool,
+    accent: bool,
 }
 
 impl FeedScreen {
     pub fn new(entry: EntryId, key: FeedKey) -> Self {
         let top = grid_top(&key);
-        FeedScreen { entry, state: State(format!("{key:?}")), key, grid: Grid::new(entry, spec(top)), sidebar: false }
-    }
-    pub fn from_sidebar(mut self) -> Self {
-        self.sidebar = true;
-        self
-    }
-    /// Left with the focus at the page's left edge (or nothing to focus yet).
-    fn at_left_edge(&self, cx: &Cx<'_, YtHost>) -> bool {
-        let Some(k) = cx.focus.current.filter(|k| k.entry == self.entry) else { return true };
-        let buttons = self.buttons(cx);
-        if let Some(i) = buttons.iter().position(|b| b.0 == k.elem) {
-            return i == 0;
-        }
-        let src = self.src(cx);
-        !src.cards.iter().any(|c| c.elem == k.elem) || matches!(self.grid.neighbour(&src, k, Dir::Left), Step::Edge)
+        FeedScreen { entry, state: State(format!("{key:?}")), key, grid: Grid::new(entry, spec(top)) }
     }
     /// OK (or the Play key) on card `e`: a "Play next" video plays from the queue, a playlist's
     /// video with the playlist after it, any other video with the list after it; the rest opens.
@@ -143,23 +145,101 @@ impl FeedScreen {
     }
 
     /// The buttons under the title, left to right: Subscribe and the sort chips on a channel's
-    /// page, Play all and Shuffle on a playlist's (once it has videos).
-    fn buttons(&self, cx: &Cx<'_, YtHost>) -> Vec<(u32, Rect)> {
-        // A YouTube Kids profile: neither subscribing nor the sorted lists (asked of the web
-        // client, which would show it every video of the channel).
-        if self.channel().is_some() && cx.views.store.kids {
-            return Vec::new();
+    /// page, Play all and Shuffle on a playlist's (once it has videos), a search's filters.
+    fn buttons(&self, cx: &Cx<'_, YtHost>) -> Vec<Button> {
+        use icon::Kind as K;
+        let tr = crate::i18n::tr;
+        let store = &cx.views.store;
+        // (elem, icon, label, on, prominent, accent)
+        let mut v: Vec<(u32, Option<K>, String, bool, bool, bool)> = Vec::new();
+        if let Some(ch) = self.channel() {
+            // A YouTube Kids profile: neither subscribing nor the sorted lists (asked of the web
+            // client, which would show it every video of the channel).
+            if store.kids {
+                return Vec::new();
+            }
+            v.push(match store.subscribed.get(ch) {
+                Some(true) => (SUB_BTN, Some(K::Check), tr("Subscribed").into(), false, false, false),
+                Some(false) => (SUB_BTN, None, tr("Subscribe").into(), false, false, true),
+                None => (SUB_BTN, None, "\u{2026}".into(), false, false, false),
+            });
+            let now = self.view();
+            v.push((HOME_BTN, None, tr("Home").into(), now.is_none(), false, false));
+            v.extend(yt_core::channel_videos::Sort::ALL.iter().enumerate().map(|(i, s)| (SORT_BASE + i as u32, None, sort_label(*s).to_string(), now == Some(*s), false, false)));
+            let pinned = self.pin_id().is_some_and(|id| store.settings.pinned.iter().any(|p| p.1 == id));
+            v.push((PIN_BTN, Some(K::Pin), tr(if pinned { "Remove tab" } else { "Add as a tab" }).into(), pinned, false, false));
+        } else if playlist_of(&self.key).is_some() && self.src(cx).cards.iter().any(|c| c.video_id().is_some()) {
+            v.push((PLAY_BTN, Some(K::Play), tr("Play all").into(), false, true, false));
+            // The "Play next" page's second button empties the queue.
+            v.push(if self.key.is_queue() {
+                (SHUFFLE_BTN, Some(K::Trash), tr("Clear").into(), false, false, false)
+            } else {
+                (SHUFFLE_BTN, Some(K::Shuffle), tr("Shuffle").into(), false, false, false)
+            });
+        } else if matches!(self.key, FeedKey::Group(_)) {
+            v.push((EDIT_BTN, Some(K::Pencil), tr("Edit group").into(), false, false, false));
+        } else if let FeedKey::Search { params, .. } = &self.key {
+            let f = &store.search_filters;
+            let set = params.is_some() && !f.is_default();
+            let label = if set { filters_summary(f) } else { tr("Filters").to_string() };
+            v.push((FILTER_BTN, Some(K::Sliders), label, set, false, false));
         }
-        if self.channel().is_some() {
-            let mut v = vec![(SUB_BTN, SUB_RECT), (HOME_BTN, HOME_RECT)];
-            v.extend((0..SORT_RECTS.len()).map(|i| (SORT_BASE + i as u32, SORT_RECTS[i])));
-            v.push((PIN_BTN, PIN_RECT));
-            return v;
+        let focus = cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem);
+        let y = grid_top(&self.key) - 24.0 - BTN_H - if has_art(&self.key) { 30.0 } else { 0.0 } - self.grid.scroll();
+        let mut x = self.text_x();
+        v.into_iter()
+            .map(|(elem, icon, label, on, prominent, accent)| {
+                let w = glass::pill_w(cx.measure, icon.is_some(), &label);
+                let rect = Rect::new(x, y, w, BTN_H);
+                x += w + 14.0;
+                Button { elem, rect, icon, label, look: Look { focused: focus == Some(elem), on, off: false, filled: elem == PLAY_BTN || (elem == PIN_BTN && on) }, prominent, accent }
+            })
+            .collect()
+    }
+
+    /// Where the title starts: beside the picture on a playlist's page.
+    fn text_x(&self) -> f32 {
+        if has_art(&self.key) { LEFT + 392.0 } else { LEFT }
+    }
+
+    /// The page's head: the title, what is in it, its buttons. It scrolls away with the cards.
+    fn draw_head(&self, f: &mut DrawFrame<'_, '_, YtHost>) {
+        let (p, cx) = (f.painter, f.cx);
+        let dy = -self.grid.scroll();
+        if dy < -grid_top(&self.key) {
+            return;
         }
-        if playlist_of(&self.key).is_some() && self.src(cx).cards.iter().any(|c| c.video_id().is_some()) {
-            return vec![(PLAY_BTN, PLAY_RECT), (SHUFFLE_BTN, SHUFFLE_RECT)];
+        let x = self.text_x();
+        let title = self.title(cx);
+        let room = 1920.0 - LEFT - x;
+        if has_art(&self.key) {
+            let src = self.src(cx);
+            let art = src.cards.iter().find(|c| !c.thumb.is_empty()).map(|c| plx_ui::tex::resolve_wh_on(0, &c.thumb, 480, 270, false).0).unwrap_or(0);
+            let r = Rect::new(LEFT, 64.0 + dy, 352.0, 198.0);
+            if art != 0 {
+                p.tex_uv(art, [0.0, 0.0, 1.0, 1.0], r, 24.0, ui::dimmed(ui::WHITE));
+            } else {
+                ui::fill(p, r, 24.0, [0.13, 0.13, 0.14, 1.0]);
+            }
+            let videos = src.cards.iter().filter(|c| c.video_id().is_some()).count();
+            ui::text_cut(p, f.measure, &title, x, 72.0 + dy, room, 46, ui::WHITE, ui::ALIGN_LEFT, true);
+            if videos > 0 {
+                let more = if src.more { "+" } else { "" };
+                let n = crate::i18n::tr("{} videos").replace("{}", &format!("{videos}{more}"));
+                ui::text_raw(p, &n, x, 136.0 + dy, 25, ui::DIM, ui::ALIGN_LEFT, false);
+            }
+        } else {
+            ui::text_cut(p, f.measure, &title, x, 60.0 + dy, room - 200.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
         }
-        Vec::new()
+        for b in self.buttons(cx) {
+            if b.accent && !b.look.focused {
+                ui::fill(p, b.rect, b.rect.h / 2.0, ui::accent());
+                ui::text_raw(p, &b.label, b.rect.x + b.rect.w / 2.0, b.rect.y + 11.0, 25, ui::WHITE, ui::ALIGN_CENTER, true);
+            } else {
+                glass::pill(p, f.measure, b.rect, b.icon, &b.label, b.look, b.prominent);
+            }
+            ui::stop(f, FocusKey { entry: self.entry, elem: b.elem }, b.rect, Rect::new(0.0, 0.0, 1920.0, 1080.0));
+        }
     }
 
     /// What the pin button pins: the channel, or its Live list while that is on screen (#86).
@@ -174,15 +254,15 @@ impl FeedScreen {
         let store = &cx.views.store;
         if store.settings.pinned.iter().any(|p| p.1 == id) {
             fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.unpin(&id)))));
-            fx.push(Fx::App(YtFx::Toast("Unpinned".into())));
+            fx.push(Fx::App(YtFx::Toast("Tab removed".into())));
             return;
         }
-        // The sidebar shows the name: not before YouTube has told it.
+        // The tab shows the name: not before YouTube has told it.
         let Some(name) = store.feed(&self.key).map(|f| f.title.clone()).filter(|t| !t.is_empty()) else { return };
         let live = self.view() == Some(yt_core::channel_videos::Sort::Live);
         let title = if live { format!("{name}  \u{00B7}  {}", crate::i18n::tr("Live")) } else { name };
         let account = store.account_id();
-        fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Pinned {}").replace("{}", &title))));
+        fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("{} is now a tab").replace("{}", &title))));
         fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.pin(title, id, None, &account)))));
     }
 
@@ -297,16 +377,6 @@ fn filters_summary(f: &yt_core::search_filters::Filters) -> String {
     parts.iter().map(|p| tr(p)).collect::<Vec<_>>().join(" \u{00B7} ")
 }
 
-impl FeedScreen {
-    /// The filters hint drawn on the title's line (search results only).
-    fn filters_hint(&self, cx: &Cx<'_, YtHost>) -> Option<String> {
-        let FeedKey::Search { params, .. } = &self.key else { return None };
-        let f = &cx.views.store.search_filters;
-        let label = format!("\u{25B2} {}", crate::i18n::tr("Filters"));
-        Some(if params.is_some() && !f.is_default() { format!("{}   {label}", filters_summary(f)) } else { label })
-    }
-}
-
 impl Machine<YtHost> for FeedScreen {
     type Ev = ScreenEvent<YtHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Handled {
@@ -355,6 +425,18 @@ impl Machine<YtHost> for FeedScreen {
                 self.play_all(*e == SHUFFLE_BTN, cx, fx);
                 return Handled::Yes;
             }
+            ScreenEvent::Activate(FILTER_BTN) => {
+                if let FeedKey::Search { query, .. } = &self.key {
+                    fx.push(Fx::Nav(NavOp::Present(YtArg::SearchFilters(query.clone()))));
+                }
+                return Handled::Yes;
+            }
+            ScreenEvent::Activate(EDIT_BTN) => {
+                if let FeedKey::Group(id) = &self.key {
+                    fx.push(Fx::Nav(NavOp::Present(YtArg::GroupMenu(id.clone()))));
+                }
+                return Handled::Yes;
+            }
             ScreenEvent::Activate(HOME_BTN) => {
                 if let Some(ch) = self.channel().map(str::to_string) {
                     self.set_view(FeedKey::channel_home(&ch), fx);
@@ -366,7 +448,7 @@ impl Machine<YtHost> for FeedScreen {
                 fx.invalidate(plx_machine::present::Provenance::Input);
                 return Handled::Yes;
             }
-            ScreenEvent::Activate(e) if (SORT_BASE..SORT_BASE + SORT_RECTS.len() as u32).contains(e) => {
+            ScreenEvent::Activate(e) if (SORT_BASE..SORT_BASE + SORTS as u32).contains(e) => {
                 self.set_sort(yt_core::channel_videos::Sort::ALL[(e - SORT_BASE) as usize], fx);
                 return Handled::Yes;
             }
@@ -376,32 +458,6 @@ impl Machine<YtHost> for FeedScreen {
             }
             ScreenEvent::Async(..) => fx.invalidate(plx_machine::present::Provenance::Lifecycle),
             _ => {}
-        }
-        // Left from the left edge of a page opened from the sidebar goes back to the sidebar, when
-        // Left opens the sidebar on the sections too.
-        if let ScreenEvent::Input(plx_machine::machine::InputEvent {
-            kind: plx_machine::machine::InputKind::Key { key: plx_machine::machine::Key::Left, edge: plx_machine::machine::Edge::Down, .. },
-            ..
-        }) = ev
-        {
-            if self.sidebar && cx.views.store.settings.left_opens_sidebar && self.at_left_edge(cx) {
-                super::browse::REOPEN_SIDEBAR.store(true, std::sync::atomic::Ordering::Relaxed);
-                fx.push(Fx::Nav(NavOp::Pop));
-                return Handled::Yes;
-            }
-        }
-        // Up from the top row of search results opens the filters panel.
-        if let (FeedKey::Search { query, .. }, ScreenEvent::Input(plx_machine::machine::InputEvent {
-            kind: plx_machine::machine::InputKind::Key { key: plx_machine::machine::Key::Up, edge: plx_machine::machine::Edge::Down, .. },
-            ..
-        })) = (&self.key, ev)
-        {
-            let src = self.src(cx);
-            let at_top = cx.focus.current.and_then(|k| src.cards.iter().position(|c| c.elem == k.elem)).map_or(true, |i| i < ui::card_cols());
-            if at_top {
-                fx.push(Fx::Nav(NavOp::Present(YtArg::SearchFilters(query.clone()))));
-                return Handled::Yes;
-            }
         }
         let src = self.src(cx);
         match self.grid.on(ev, cx, &src, fx) {
@@ -433,7 +489,7 @@ impl Focusable<YtHost> for FeedScreen {
                 seat: plx_ui::screen::Seat::First,
                 reachable: plx_ui::screen::AxisMask::BOTH,
                 edge: [plx_ui::screen::EdgeRule::Geometric; 4],
-                extent: Rect::new(first.1.x, first.1.y, last.1.x + last.1.w - first.1.x, first.1.h),
+                extent: Rect::new(first.rect.x, first.rect.y, last.rect.x + last.rect.w - first.rect.x, first.rect.h),
                 len: buttons.len(),
                 elem: plx_ui::screen::ElemKind::Control,
             });
@@ -449,31 +505,31 @@ impl Focusable<YtHost> for FeedScreen {
     }
     fn neighbour(&self, key: FocusKey<u32>, dir: Dir, cx: &Cx<'_, YtHost>) -> Step<u32> {
         let buttons = self.buttons(cx);
-        if let Some(i) = buttons.iter().position(|b| b.0 == key.elem) {
+        if let Some(i) = buttons.iter().position(|b| b.elem == key.elem) {
             let to = |e: u32| Step::Move(FocusKey { entry: self.entry, elem: e });
             return match (dir, self.src(cx).cards.first()) {
                 (Dir::Down, Some(c)) => to(c.elem),
-                (Dir::Left, _) if i > 0 => to(buttons[i - 1].0),
-                (Dir::Right, _) if i + 1 < buttons.len() => to(buttons[i + 1].0),
+                (Dir::Left, _) if i > 0 => to(buttons[i - 1].elem),
+                (Dir::Right, _) if i + 1 < buttons.len() => to(buttons[i + 1].elem),
                 _ => Step::Edge,
             };
         }
         let src = self.src(cx);
         match self.grid.neighbour(&src, key, dir) {
-            Step::Edge if dir == Dir::Up && !buttons.is_empty() => Step::Move(FocusKey { entry: self.entry, elem: buttons[0].0 }),
+            Step::Edge if dir == Dir::Up && !buttons.is_empty() => Step::Move(FocusKey { entry: self.entry, elem: buttons[0].elem }),
             Step::Edge if dir == Dir::Right => common::next_row_start(src.cards, key).map_or(Step::Edge, Step::Move),
             s => s,
         }
     }
     fn place(&self, key: &u32, cx: &Cx<'_, YtHost>, at: At) -> Option<Placed> {
-        if let Some((i, (_, r))) = self.buttons(cx).iter().enumerate().find(|(_, b)| b.0 == *key) {
-            return Some(Placed { rect: *r, rest_rect: *r, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), index: Some(i as u32) });
+        if let Some((i, b)) = self.buttons(cx).iter().enumerate().find(|(_, b)| b.elem == *key) {
+            return Some(Placed { rect: b.rect, rest_rect: b.rect, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), index: Some(i as u32) });
         }
         self.grid.place(cx, &self.src(cx), key, at)
     }
     fn reconcile(&self, want: FocusKey<u32>, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
         let src = self.src(cx);
-        if src.cards.iter().any(|c| c.elem == want.elem) || self.buttons(cx).iter().any(|b| b.0 == want.elem) {
+        if src.cards.iter().any(|c| c.elem == want.elem) || self.buttons(cx).iter().any(|b| b.elem == want.elem) {
             return want;
         }
         src.cards.first().map_or(want, |c| FocusKey { entry: self.entry, elem: c.elem })
@@ -499,85 +555,29 @@ impl Screen<YtHost> for FeedScreen {
         let p = f.painter;
         let cx = f.cx;
         let src = self.src(cx);
+        // A playlist's page takes the colours of its first picture: a small piece of it, stretched
+        // over the head and sunk into the page.
+        if has_art(&self.key) {
+            let tex = src.cards.iter().find(|c| !c.thumb.is_empty()).map_or(0, |c| plx_ui::tex::resolve_wh_on(0, &c.thumb, 480, 270, false).0);
+            let y = -self.grid.scroll();
+            if tex != 0 && y > -620.0 {
+                let c = ui::bg_rgb();
+                let r = Rect::new(0.0, y, 1920.0, 620.0);
+                p.tex_uv(tex, [0.485, 0.30, 0.515, 0.33], r, 0.0, ui::dimmed([0.62, 0.62, 0.62, 1.0]));
+                p.rect(r, 0.0, [c.0, c.1, c.2, 0.30], [c.0, c.1, c.2, 1.0], 0.0);
+            }
+        }
         if src.cards.is_empty() {
-            common::empty_state(p, f.measure, cx.views.store.feed(&self.key), common::empty_text(&self.key), Rect::new(112.0, 170.0, 1700.0, 800.0), cx.views.now_ms);
+            common::empty_state(p, f.measure, cx.views.store.feed(&self.key), common::empty_text(&self.key), Rect::new(LEFT, 170.0, 1920.0 - 2.0 * LEFT, 800.0), cx.views.now_ms);
         } else {
             ui::reset_focused_caption();
             self.grid.draw(f, p, &src);
             ui::draw_focused_caption(p, f.measure, 20.0);
             self.grid.record_stops(f, p, &src);
         }
-        ui::header_band(p, Rect::new(0.0, 0.0, 1920.0, grid_top(&self.key) - 20.0));
-        // The title takes the line up to the filters hint and the clock (both right-aligned).
-        let mut right = 1824.0;
+        self.draw_head(f);
         if cx.views.store.settings.clock_on_pages {
-            common::clock_block(p, cx, 1824.0, 40.0);
-            let (time, date) = (common::clock(&cx.views), common::date_text());
-            right -= f.measure.width_str(&time, 40, true).max(f.measure.width_str(&date, 22, false)) + 40.0;
-        }
-        let hint = self.filters_hint(cx);
-        let hint_w = hint.as_ref().map_or(0.0, |h| f.measure.width_str(h, 26, false) + 40.0);
-        let room = (right - hint_w - 112.0).max(240.0);
-        ui::text_cut(p, f.measure, &self.title(cx), 112.0, 64.0, room, 46, ui::WHITE, ui::ALIGN_LEFT, true);
-        if let Some(h) = &hint {
-            ui::text_raw(p, h, right, 74.0, 26, ui::FAINT, ui::ALIGN_RIGHT, false);
-        }
-        for (e, r) in self.buttons(cx) {
-            ui::stop(f, FocusKey { entry: self.entry, elem: e }, r, Rect::new(0.0, 0.0, 1920.0, 1080.0));
-        }
-        // A playlist's Play all and Shuffle, drawn as the channel's Subscribe is, with an icon.
-        for (e, r) in self.buttons(cx).into_iter().filter(|b| b.0 == PLAY_BTN || b.0 == SHUFFLE_BTN) {
-            let focused = cx.focus.current.is_some_and(|k| k.elem == e);
-            ui::fill(p, r, 25.0, if focused { ui::WHITE } else { [1.0, 1.0, 1.0, 0.16] });
-            let ink = if focused { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
-            // The "Play next" page's second button empties the queue (no icon).
-            if e == SHUFFLE_BTN && self.key.is_queue() {
-                ui::text(p, "Clear", r.x + r.w / 2.0, r.y + 10.0, 26, ink, ui::ALIGN_CENTER, true);
-                continue;
-            }
-            let (icon, label) = if e == PLAY_BTN { (ui::icon::Kind::Play, "Play all") } else { (ui::icon::Kind::Shuffle, "Shuffle") };
-            let tw = f.measure.width_str(crate::i18n::tr(label), 26, true);
-            let x = r.x + (r.w - tw - 38.0) / 2.0;
-            ui::icon::draw(p, icon, Rect::new(x, r.y + 12.0, 26.0, 26.0), ink, icon == ui::icon::Kind::Play);
-            ui::text(p, label, x + 38.0, r.y + 10.0, 26, ink, ui::ALIGN_LEFT, true);
-        }
-        if let Some(ch) = self.channel().filter(|_| !cx.views.store.kids) {
-            let sub = cx.views.store.subscribed.get(ch).copied();
-            let focused = cx.focus.current.is_some_and(|k| k.elem == SUB_BTN);
-            let (label, bg) = match sub {
-                Some(true) => ("Subscribed", [1.0, 1.0, 1.0, 0.16]),
-                Some(false) => ("Subscribe", ui::accent()),
-                None => ("\u{2026}", [1.0, 1.0, 1.0, 0.10]),
-            };
-            ui::fill(p, SUB_RECT, 25.0, if focused { ui::WHITE } else { bg });
-            let ink = if focused { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
-            ui::text(p, label, SUB_RECT.x + SUB_RECT.w / 2.0, SUB_RECT.y + 10.0, 26, ink, ui::ALIGN_CENTER, true);
-            // The channel's views: its home page, then the videos in newest / most popular /
-            // oldest order; the one in force filled.
-            let now = self.view();
-            let mut chips: Vec<(u32, Rect, &'static str, bool)> = vec![(HOME_BTN, HOME_RECT, crate::i18n::tr("Home"), now.is_none())];
-            chips.extend(yt_core::channel_videos::Sort::ALL.iter().enumerate().map(|(i, sort)| {
-                (SORT_BASE + i as u32, SORT_RECTS[i], sort_label(*sort), now == Some(*sort))
-            }));
-            for (e, r, label, on) in chips {
-                let focused = cx.focus.current.is_some_and(|k| k.elem == e);
-                let bg = if focused {
-                    ui::WHITE
-                } else if on {
-                    [1.0, 1.0, 1.0, 0.28]
-                } else {
-                    [1.0, 1.0, 1.0, 0.10]
-                };
-                ui::fill(p, r, 25.0, bg);
-                let ink = if focused { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
-                ui::text(p, label, r.x + r.w / 2.0, r.y + 10.0, 26, ink, ui::ALIGN_CENTER, on);
-            }
-            // Pin to the sidebar: lit while pinned.
-            let focused = cx.focus.current.is_some_and(|k| k.elem == PIN_BTN);
-            let pinned = self.pin_id().is_some_and(|id| cx.views.store.settings.pinned.iter().any(|p| p.1 == id));
-            ui::fill(p, PIN_RECT, 25.0, if focused { ui::WHITE } else { [1.0, 1.0, 1.0, if pinned { 0.28 } else { 0.10 }] });
-            let ink = if focused { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
-            ui::icon::draw(p, ui::icon::Kind::Pin, Rect::new(PIN_RECT.x + 22.0, PIN_RECT.y + 12.0, 26.0, 26.0), ink, pinned);
+            common::clock_line(p, cx, 1920.0 - LEFT, 1080.0 - 58.0);
         }
         common::toast(p, cx);
     }

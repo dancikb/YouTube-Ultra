@@ -533,9 +533,8 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                     s.channels_alphabetical = !s.channels_alphabetical
                 }),
                 Opt("Clock on video lists", |s| on_off(s.clock_on_pages), |s, _| s.clock_on_pages = !s.clock_on_pages),
-                Opt("Left on the first tile opens the sidebar", |s| on_off(s.left_opens_sidebar), |s, _| {
-                    s.left_opens_sidebar = !s.left_opens_sidebar
-                }),
+                Opt("Hide tab labels", |s| on_off(s.hide_tab_labels), |s, _| s.hide_tab_labels = !s.hide_tab_labels),
+                Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
                 Opt("24-hour clock", |s| on_off(s.time_24h), |s, _| s.time_24h = !s.time_24h),
             Opt(ACCENT, |s| s.accent.clone(), |s, d| {
                 const C: &[&str] = &["red", "blue", "green", "purple", "orange"];

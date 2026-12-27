@@ -389,8 +389,10 @@ pub struct Settings {
     pub show_clock: bool,
     /// A clock at the top right of the video lists.
     pub clock_on_pages: bool,
-    /// Left on the leftmost tile opens the sidebar (off: only BACK does).
-    pub left_opens_sidebar: bool,
+    /// The bar's tabs are icons alone (the one on screen keeps its name).
+    pub hide_tab_labels: bool,
+    /// The glass blurs what is under it (off: a plain dark glass, for a slow TV).
+    pub liquid_glass: bool,
     /// Signed out, the sign-in screen opens at start (off: the app is used without an account,
     /// signing in stays in Settings) (#45).
     pub ask_sign_in: bool,
@@ -669,7 +671,8 @@ impl Default for Settings {
             hud_timeout_secs: 3,
             show_clock: true,
             clock_on_pages: false,
-            left_opens_sidebar: true,
+            hide_tab_labels: false,
+            liquid_glass: true,
             ask_sign_in: true,
             ask_who_at_start: false,
             account_one_press: false,
@@ -759,12 +762,9 @@ impl Default for Settings {
             pinned_accounts: Vec::new(),
             section_names: Vec::new(),
             original_titles: false,
-            // Shorts, My videos and Kids are offered in the sidebar settings, off at first.
-            sections: crate::store::Section::ALL
-                .iter()
-                .filter(|s| !matches!(s, crate::store::Section::Shorts | crate::store::Section::MyVideos | crate::store::Section::Kids))
-                .map(|s| s.key().to_string())
-                .collect(),
+            // The tabs, in their order; every other section is in the "More" sheet. The inbox is
+            // the bell beside them.
+            sections: ["home", "shorts", "subscriptions", "library", "notifications"].map(String::from).to_vec(),
             boot_section: "home".into(),
             remember_subs_position: false,
             idle_blank_secs: 0,
@@ -779,7 +779,7 @@ impl Default for Settings {
             lounge_close_on_disconnect: false,
             lounge_no_history: false,
             black_background: false,
-            background: "dark gray".into(),
+            background: "black".into(),
             titles_under: true,
             ui_scale: 100,
             card_menu: crate::screens::menu::CARD_ITEMS.iter().map(|(k, _)| k.to_string()).collect(),

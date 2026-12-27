@@ -41,9 +41,8 @@ pub enum SettingsPage {
 pub enum YtArg {
     Browse,
     Feed(FeedKey),
-    /// A pinned channel / playlist or a channel group opened from the sidebar: Left from its
-    /// leftmost card goes back to the sidebar, as it does from a section.
-    SidebarFeed(FeedKey),
+    /// The sheet of the sections that are not tabs, and the channel groups.
+    MoreSections,
     Search,
     Player { video_id: String, playlist: Option<String> },
     Settings(SettingsPage),
@@ -54,11 +53,11 @@ pub enum YtArg {
     Menu(u32),
     /// The same menu for one of the playing video's suggestions (by video id).
     SuggestionMenu(String),
-    /// A sidebar section's menu (hold OK on it): refresh, rename, move, hide (by section key).
+    /// A tab's menu (hold OK on it): refresh, rename, move, hide (by section key).
     SectionMenu(String),
-    /// A local channel group's menu in the sidebar (hold OK on it): rename, delete (group id).
+    /// A local channel group's menu: rename, delete (group id).
     GroupMenu(String),
-    /// A pinned channel's or playlist's menu in the sidebar (hold OK on it): unpin (browse id, #78).
+    /// A pinned channel's or playlist's tab's menu (hold OK on it): unpin (browse id, #78).
     PinnedMenu(String),
     /// "Share": a YouTube address as a QR code (url, title).
     Share(String, String),
@@ -77,8 +76,8 @@ pub enum YtArg {
     /// none) and Unsubscribe, as YouTube's button offers them.
     BellMenu,
     Accounts,
-    /// Pick another user (a click on the sidebar's account row): only the accounts, switching
-    /// at once. Adding and removing them is the Accounts page (a held OK on that row).
+    /// Pick another user (OK on the bar's account): only the accounts, switching
+    /// at once. Adding and removing them is the Accounts page (a held OK on it).
     AccountsSwitch,
     /// "Who's watching?" at start: the accounts as big pictures, as YouTube's TV app asks.
     WhoIsWatching,
@@ -119,7 +118,7 @@ impl ScreenArg for YtArg {
         ScreenId(match self {
             YtArg::Browse => 1,
             YtArg::Feed(_) => 2,
-            YtArg::SidebarFeed(_) => 35,
+            YtArg::MoreSections => 35,
             YtArg::Search => 3,
             YtArg::Player { .. } => 4,
             YtArg::Settings(_) => 5,
@@ -195,7 +194,7 @@ pub enum NamePurpose {
     RenameLocal(String, String),
     /// Words to look for among the settings (the search typed before, to change it).
     SettingsSearch(String),
-    /// A new name for a sidebar section: (section key, current name).
+    /// A new name for a section: (section key, current name).
     RenameSection(String, String),
     /// A new name for a local channel group: (group id, current name).
     RenameGroup(String, String),
@@ -427,7 +426,7 @@ impl Mounter<YtHost> for Mount {
         match arg {
             YtArg::Browse => Box::new(screens::browse::BrowseScreen::new(entry, cx)),
             YtArg::Feed(k) => Box::new(screens::feed::FeedScreen::new(entry, k.clone())),
-            YtArg::SidebarFeed(k) => Box::new(screens::feed::FeedScreen::new(entry, k.clone()).from_sidebar()),
+            YtArg::MoreSections => Box::new(screens::menu::MenuScreen::more(entry, cx)),
             YtArg::Search => Box::new(screens::search::SearchScreen::new(entry)),
             YtArg::Player { video_id, playlist } => {
                 Box::new(screens::player::PlayerScreen::new(entry, video_id.clone(), playlist.clone()))
@@ -1109,7 +1108,7 @@ impl AppRig {
                     return None;
                 }
                 let t = title_of(st, &list_id);
-                // A pinned list keeps its new name in the sidebar.
+                // A pinned list keeps its new name on its tab.
                 for p in self.store.settings.pinned.iter_mut().filter(|p| p.1 == list_id) {
                     p.0 = t.clone();
                 }
@@ -1588,6 +1587,7 @@ impl AppRig {
         self.retry_net_failed(now_ms);
         self.now_ms = now_ms;
         crate::ui::set_accent(&self.store.settings.accent);
+        crate::glass::set_on(self.store.settings.liquid_glass);
         crate::ui::set_card_cols(self.store.settings.card_columns);
         crate::ui::set_background(self.store.settings.background_name());
         {
@@ -2031,7 +2031,7 @@ impl AppRig {
                         out.push((addr, YtMsg::Failed(key, e)));
                     } else {
                         // The session may just have filled in the account's name (a placeholder
-                        // account): pick it up for the sidebar and the Accounts page.
+                        // account): pick it up for the bar and the Accounts page.
                         if !self.name_refreshed && self.store.signed_in && self.store.account.as_deref().is_none_or(|n| n.trim().is_empty()) {
                             self.name_refreshed = true;
                             self.refresh_accounts();

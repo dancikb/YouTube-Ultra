@@ -14,6 +14,7 @@ mod edge;
 mod feed;
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV-only feed engine
 mod feed_rules;
+mod glass;
 mod host;
 mod images;
 mod input;
@@ -1033,7 +1034,7 @@ fn main() {
                 let h_side = pointer_at.filter(|&(_, y)| !mouse_down && !on_mini && top == Some("browse") && (120.0..1056.0).contains(&y)).and_then(|(x, _)| {
                     if x >= 1920.0 - R_BAND {
                         Some((1i8, 1920.0 - x, R_BAND))
-                    } else if x < L_BAND && !ui::sidebar_shown() {
+                    } else if x < L_BAND {
                         Some((-1i8, x, L_BAND))
                     } else {
                         None
@@ -1112,7 +1113,7 @@ fn main() {
                 &preview::Scene {
                     enabled: rig.store.settings.video_previews,
                     top: d.top_screen().map(|s| s.name()),
-                    covered: ui::sidebar_shown() || ui::menu_open() || ui::comments_open(),
+                    covered: ui::menu_open() || ui::comments_open(),
                     player_active: rig.player.active(),
                     visible: foreground && !blanked,
                 },

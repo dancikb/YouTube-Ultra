@@ -124,11 +124,15 @@ pub fn open_card(card: &Card, fx: &mut Effects<'_, YtHost>) {
     fx.push(Fx::Nav(NavOp::Push(arg)));
 }
 
-/// The app's wordmark: a small red play badge and "ytnative".
+/// The room of [`logo`].
+pub const LOGO_W: f32 = 250.0;
+
+/// The app's wordmark: a red play badge, "YouTube" and a lighter "Ultra".
 pub fn logo(p: Painter, x: f32, y: f32) {
-    ui::fill(p, Rect::new(x, y, 54.0, 38.0), 10.0, ui::accent());
-    ui::text(p, "\u{25B6}", x + 27.0, y + 3.0, 26, ui::WHITE, ui::ALIGN_CENTER, true);
-    ui::text(p, "ytnative", x + 68.0, y + 1.0, 32, ui::WHITE, ui::ALIGN_LEFT, true);
+    ui::fill(p, Rect::new(x, y + 1.0, 54.0, 38.0), 12.0, ui::accent());
+    ui::icon::draw(p, ui::icon::Kind::Play, Rect::new(x + 18.0, y + 10.0, 20.0, 20.0), ui::WHITE, true);
+    let w = ui::text_raw(p, "YouTube", x + 66.0, y, 30, ui::WHITE, ui::ALIGN_LEFT, true);
+    ui::text_raw(p, "Ultra", x + 66.0 + w + 8.0, y, 30, ui::DIM, ui::ALIGN_LEFT, false);
 }
 
 /// Right on the last card of a grid row: the first card of the next row (reading order), as a
@@ -169,7 +173,7 @@ pub fn empty_state(p: Painter, m: &dyn plx_machine::machine::Measure, feed: Opti
         None => ("", ""),
         Some(f) if f.loading => ("", ""),
         Some(_) if net.is_some() => net.map(|n| (n.title(), n.advice())).unwrap(),
-        Some(f) if f.error.is_some() => ("Couldn't load this page", "Press OK on the section to retry."),
+        Some(f) if f.error.is_some() => ("Couldn't load this page", "Press OK on the tab to retry."),
         Some(_) => empty,
     };
     if msg.is_empty() {
@@ -215,7 +219,7 @@ pub fn toast_at(p: Painter, cx: &Cx<'_, YtHost>, y: f32) {
     let Some((msg, _)) = &cx.views.store.toast else { return };
     let w = toast_width(crate::i18n::tr(msg));
     let r = Rect::new((1920.0 - w) / 2.0, y, w, 70.0);
-    ui::fill(p, r, 35.0, [0.08, 0.08, 0.1, 0.94]);
+    crate::glass::panel(p, r, 35.0);
     ui::text(p, msg, 960.0, r.y + 19.0, 28, ui::WHITE, ui::ALIGN_CENTER, false);
 }
 
@@ -231,6 +235,15 @@ fn toast_width(text: &str) -> f32 {
 pub fn clock_block(p: Painter, cx: &Cx<'_, YtHost>, right: f32, top: f32) {
     ui::text(p, &clock(&cx.views), right, top, 40, ui::WHITE, ui::ALIGN_RIGHT, true);
     ui::text(p, &date_text(), right, top + 50.0, 22, ui::DIM, ui::ALIGN_RIGHT, false);
+}
+
+/// The time alone on a small pill of glass, its right edge at `right` (the pages' corner).
+pub fn clock_line(p: Painter, cx: &Cx<'_, YtHost>, right: f32, top: f32) {
+    let t = clock(&cx.views);
+    let w = ui::text_width(cx.measure, &t, 23, true) + 32.0;
+    let r = Rect::new(right - w, top, w, 42.0);
+    crate::glass::panel(p, r, 21.0);
+    ui::text_raw(p, &t, r.x + 16.0, r.y + 6.0, 23, ui::WHITE, ui::ALIGN_LEFT, true);
 }
 
 /// How old a video is, for the player and the video info: YouTube's short age ("3d ago"), or for
