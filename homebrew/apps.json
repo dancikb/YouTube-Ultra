@@ -1,24 +1,24 @@
 {
   "packages": [
     {
-      "iconUri": "https://raw.githubusercontent.com/dancikb/YouTube-Ultra/v1.1.0/crates/app/pkg/icon.png",
+      "iconUri": "https://raw.githubusercontent.com/dancikb/YouTube-Ultra/v1.1.1/crates/app/pkg/icon.png",
       "id": "io.github.dancikb.youtubeultra",
       "manifest": {
         "appDescription": "A native YouTube app for LG TVs with downloads, SponsorBlock and a player you arrange yourself",
-        "iconUri": "https://raw.githubusercontent.com/dancikb/YouTube-Ultra/v1.1.0/crates/app/pkg/icon.png",
+        "iconUri": "https://raw.githubusercontent.com/dancikb/YouTube-Ultra/v1.1.1/crates/app/pkg/icon.png",
         "id": "io.github.dancikb.youtubeultra",
         "ipkHash": {
-          "sha256": "5fe35f8c12d270e78a0374b7bd5f543bb4d78499ca70f934e75fd16a50c35f32"
+          "sha256": "3871610d2c56569090826a4c000a97e842d52e9f862b0f602b2922eda6e279ca"
         },
-        "ipkSize": 19106748,
-        "ipkUrl": "https://github.com/dancikb/YouTube-Ultra/releases/download/v1.1.0/io.github.dancikb.youtubeultra_1.1.0_arm.ipk",
+        "ipkSize": 19114386,
+        "ipkUrl": "https://github.com/dancikb/YouTube-Ultra/releases/download/v1.1.1/io.github.dancikb.youtubeultra_1.1.1_arm.ipk",
         "rootRequired": false,
         "sourceUrl": "https://github.com/dancikb/YouTube-Ultra",
         "title": "YouTube Ultra",
         "type": "native",
-        "version": "1.1.0"
+        "version": "1.1.1"
       },
-      "manifestUrl": "https://github.com/dancikb/YouTube-Ultra/releases/download/v1.1.0/io.github.dancikb.youtubeultra.manifest.json",
+      "manifestUrl": "https://github.com/dancikb/YouTube-Ultra/releases/download/v1.1.1/io.github.dancikb.youtubeultra.manifest.json",
       "pool": "main",
       "shortDescription": "A native YouTube app for LG TVs",
       "title": "YouTube Ultra"
