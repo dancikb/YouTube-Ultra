@@ -12,6 +12,7 @@ pub mod clients;
 pub mod comment_threads;
 pub mod comments;
 pub mod demux;
+pub mod downloads;
 pub mod ext;
 pub mod fsutil;
 pub mod gdrive;

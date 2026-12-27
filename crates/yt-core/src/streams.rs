@@ -15,7 +15,7 @@ use serde_json::Value;
 // The clients tried, their order and whether they get the bearer token come from
 // `clients::active()` (built-in `config/clients.json`, optionally refreshed from the repo).
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaptionTrack {
     pub base_url: String,
     pub name: String,

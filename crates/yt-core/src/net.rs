@@ -39,7 +39,8 @@ pub fn builder() -> reqwest::blocking::ClientBuilder {
     let cfg = CONFIG.read().unwrap().clone().unwrap_or_default();
     if !cfg.proxy.is_empty() {
         if let Ok(p) = reqwest::Proxy::all(&cfg.proxy) {
-            b = b.proxy(p);
+            // The app's own server for downloaded videos is on this TV: never through the proxy.
+            b = b.proxy(p.no_proxy(reqwest::NoProxy::from_string("127.0.0.1")));
         }
     }
     if let Ok(url) = doh_endpoint(&cfg.doh) {

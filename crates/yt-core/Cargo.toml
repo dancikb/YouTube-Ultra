@@ -19,5 +19,8 @@ socket2 = { version = "0.6", features = ["all"] }
 # Already in the tree via reqwest: the DoH fallback runs the system resolver off the runtime thread.
 tokio = { version = "1", default-features = false, features = ["rt"] }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [build-dependencies]
 cc = "1"
