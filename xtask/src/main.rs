@@ -20,7 +20,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TARGET: &str = "armv7-unknown-linux-gnueabi";
-const TV_TMP: &str = "/tmp/ytnative";
+/// The app's folder under /tmp on the TV (`flavor.rs` names the same).
+struct TvTmp;
+impl std::fmt::Display for TvTmp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if experimental() { "/tmp/ytnative-experimental" } else { "/tmp/ytnative" })
+    }
+}
+const TV_TMP: TvTmp = TvTmp;
 const APPS_DIR: &str = "/media/developer/apps/usr/palm/applications";
 
 const USAGE: &str = "\
@@ -52,6 +59,9 @@ cargo xtask <command>
   release-manifest [ipk-url] [out]
                         write the Homebrew Channel manifest for target/ipk/*.ipk
 
+With --experimental, any of these is about the experimental app, which is installed beside the
+normal one: `cargo xtask ipk --experimental`.
+
 Windows desktop simulator (never touches the TV; needs tools/fetch-sim-deps.ps1 once):
   sim [--release] [--detach] [-- app-args]
                         build + run the app in a 1920x1080 window (data: %LOCALAPPDATA%\\ytnative;
@@ -74,7 +84,7 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != EXPERIMENTAL).collect();
     let root = repo_root()?;
     std::env::set_current_dir(&root)?;
     match args.first().map(String::as_str) {
@@ -136,9 +146,30 @@ fn pkg_dir() -> PathBuf {
     PathBuf::from("crates/app/pkg")
 }
 
+/// Before any command that builds, packages or touches the TV: the experimental app, which is
+/// installed beside the normal one (its own id, name and icon; crates/app/src/flavor.rs).
+const EXPERIMENTAL: &str = "--experimental";
+
+fn experimental() -> bool {
+    std::env::args().any(|a| a == EXPERIMENTAL)
+}
+
+/// What the experimental package has instead of the files of the same name in `pkg_dir`; its
+/// appinfo.json has only the fields that differ.
+fn experimental_dir() -> PathBuf {
+    PathBuf::from("crates/app/pkg-experimental")
+}
+
 fn appinfo() -> Result<Value> {
     let raw = std::fs::read_to_string(pkg_dir().join("appinfo.json")).context("reading appinfo.json")?;
-    Ok(serde_json::from_str(&raw)?)
+    let mut info: Value = serde_json::from_str(&raw)?;
+    if experimental() {
+        let own = std::fs::read_to_string(experimental_dir().join("appinfo.json")).context("reading the experimental appinfo.json")?;
+        for (k, v) in serde_json::from_str::<serde_json::Map<String, Value>>(&own)? {
+            info[k] = v;
+        }
+    }
+    Ok(info)
 }
 
 fn app_field(key: &str) -> Result<String> {
@@ -229,6 +260,9 @@ fn luna(uri: &str, payload: &str) -> Result<String> {
 fn build() -> Result<()> {
     let mut cargo = Command::new("cargo");
     cargo.args(["build", "--release", "-p", "ytnative-app", "--target", TARGET]);
+    if experimental() {
+        cargo.args(["--features", "experimental"]);
+    }
     // .cargo/config.toml names the Windows wrappers; elsewhere the shell ones take their place.
     if !cfg!(windows) {
         let tools = std::env::current_dir()?.join("tools");
@@ -307,7 +341,13 @@ fn ipk() -> Result<PathBuf> {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if entry.file_type()?.is_file() && name != main_exe {
-            files.push((name, std::fs::read(entry.path())?, 0o644));
+            let own = experimental_dir().join(&name);
+            let data = match name.as_str() {
+                "appinfo.json" => serde_json::to_vec_pretty(&info)?,
+                _ if experimental() && own.is_file() => std::fs::read(own)?,
+                _ => std::fs::read(entry.path())?,
+            };
+            files.push((name, data, 0o644));
         }
     }
     files.push((main_exe.clone(), std::fs::read(binary())?, 0o755));
@@ -589,7 +629,7 @@ mod sim {
 
     fn data_dir() -> Result<PathBuf> {
         let base = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set (the simulator is Windows-only)")?;
-        Ok(PathBuf::from(base).join("YouTube Ultra"))
+        Ok(PathBuf::from(base).join(if super::experimental() { "YouTube Ultra Experimental" } else { "YouTube Ultra" }))
     }
 
     /// The signed-in token for testing: `YTNATIVE_SIM_TOKEN`, else `token.json` in this checkout,
@@ -633,7 +673,7 @@ mod sim {
             bail!("third_party/win is missing: run `powershell -ExecutionPolicy Bypass -File tools/fetch-sim-deps.ps1` once");
         }
         let mut build = Command::new("cargo");
-        build.args(["build", "-p", "ytnative-app", "--features", "sim"]);
+        build.args(["build", "-p", "ytnative-app", "--features", if super::experimental() { "sim,experimental" } else { "sim" }]);
         if release {
             build.arg("--release");
         }

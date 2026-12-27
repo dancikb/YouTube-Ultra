@@ -97,3 +97,12 @@ imports against its firmware symbol database; `cargo xtask fwcompat` is the loca
    `ares-install --device <tv> io.github.dancikb.youtubeultra_X.Y.Z_arm.ipk`
    (or, from a checkout with SSH set up, `cargo xtask install`).
 3. Launch it from the launcher, or `ares-launch --device <tv> io.github.dancikb.youtubeultra`.
+
+## The experimental app
+
+`cargo xtask ipk --experimental` packages the same code as "YouTube Ultra Experimental"
+(`io.github.dancikb.youtubeultraexperimental`), with its own icon, which installs beside
+the normal app. What differs is in `crates/app/pkg-experimental` and `crates/app/src/flavor.rs`; its data, downloads and
+/tmp folder are its own, it says at every start what it is, and it neither checks for updates nor
+installs them. It is a build option, not a change of the normal app: a branch that was tried this
+way is merged as it is. It is not released (`release-manifest` refuses).

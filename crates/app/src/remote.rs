@@ -6,8 +6,8 @@
 use plx_machine::machine::{InputEvent, Tick};
 use std::ffi::CString;
 
-const DIR: &str = "/tmp/ytnative";
-const PATH: &str = "/tmp/ytnative/remote";
+const DIR: &str = crate::flavor::tmp!("");
+const PATH: &str = crate::flavor::tmp!("/remote");
 
 pub struct Remote {
     fd: i32,

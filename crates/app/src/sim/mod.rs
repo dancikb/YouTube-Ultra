@@ -19,7 +19,7 @@ pub fn base_dir() -> std::path::PathBuf {
     }
     let home = || std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share").into_os_string());
     let base = std::env::var_os("LOCALAPPDATA").or_else(home).map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("YouTube Ultra")
+    base.join(crate::flavor::NAME)
 }
 
 /// Local time offset from UTC in seconds.

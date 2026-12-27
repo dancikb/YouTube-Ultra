@@ -353,7 +353,7 @@ fn publish<T>(slot: &Mutex<Option<T>>, live: &dyn Fn() -> bool, v: T) -> bool {
 /// one-name files of earlier versions). Main thread, once the pipeline before is told to go.
 #[cfg(not(feature = "sim"))]
 fn remove_manifests() {
-    for e in std::fs::read_dir("/tmp/ytnative").into_iter().flatten().flatten() {
+    for e in std::fs::read_dir(crate::flavor::tmp!("")).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let ours = |stem: &str, ext: &str| name.strip_prefix(stem).and_then(|r| r.strip_suffix(ext)).is_some_and(|n| n.is_empty() || n.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())));
         if ours("play", ".mpd") || ours("live", ".m3u8") {
@@ -1061,7 +1061,7 @@ fn run(
             "webOS 4: engine B (Starfish) is not available, and the system player has no video plane here"
         }),
     };
-    std::fs::create_dir_all("/tmp/ytnative")?;
+    std::fs::create_dir_all(crate::flavor::tmp!(""))?;
     // Live: the HLS master reduced to H.264 renditions (DASH-from-formats only works for VOD).
     // Needs TV validation: LG's hlsdemux2 stalled on YouTube's VOD TS playlists in early tests.
     // What the panel shows of engine A's choice, written only while this start is still the
@@ -1078,7 +1078,7 @@ fn run(
         if !set_formats(crate::video_details::Formats::from_mpd(crate::video_details::Engine::System, &mpd)) {
             return Ok(false);
         }
-        let path = format!("/tmp/ytnative/play-{gen}.mpd");
+        let path = format!(crate::flavor::tmp!("/play-{gen}.mpd"), gen = gen);
         std::fs::write(&path, mpd)?;
         crate::log("player: audio only (a manifest without video)");
         path
@@ -1096,7 +1096,7 @@ fn run(
         if !set_formats(crate::video_details::Formats { engine: crate::video_details::Engine::System, ..Default::default() }) {
             return Ok(false);
         }
-        let path = format!("/tmp/ytnative/live-{gen}.m3u8");
+        let path = format!(crate::flavor::tmp!("/live-{gen}.m3u8"), gen = gen);
         std::fs::write(&path, master)?;
         crate::log("player: live stream via HLS");
         path
@@ -1105,7 +1105,7 @@ fn run(
         if !set_formats(crate::video_details::Formats::from_mpd(crate::video_details::Engine::System, &mpd)) {
             return Ok(false);
         }
-        let path = format!("/tmp/ytnative/play-{gen}.mpd");
+        let path = format!(crate::flavor::tmp!("/play-{gen}.mpd"), gen = gen);
         std::fs::write(&path, mpd)?;
         path
     };

@@ -850,6 +850,10 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Opt("Show what's new after an update", |s| on_off(s.show_whats_new), |s, _| s.show_whats_new = !s.show_whats_new),
             Info("Source", |_| "github.com/dancikb/YouTube-Ultra".into()),
             ];
+            // The experimental app is updated by hand: a new package is installed over it.
+            if crate::flavor::EXPERIMENTAL {
+                v.retain(|i| !matches!(i, Info("Update", _) | Opt("Update automatically", ..) | Action("Check for updates", _)));
+            }
             // Below "Check for updates", so the focus stays on it when this row appears.
             if crate::update::found() {
                 let at = v.len() - 1;
@@ -1556,7 +1560,7 @@ impl SettingsScreen {
     /// showing the words looked for) and the categories, each with what is in it.
     fn draw_left(&self, p: Painter, m: &dyn Measure, cat: usize, focus: Option<usize>) {
         ui::text(p, "Settings", LEFT_X + 10.0, 44.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
-        ui::text_raw(p, &format!("YouTube Ultra {}", app_version()), LEFT_X + 10.0, 102.0, 22, ui::FAINT, ui::ALIGN_LEFT, false);
+        ui::text_raw(p, &format!("{} {}", crate::flavor::NAME, app_version()), LEFT_X + 10.0, 102.0, 22, ui::FAINT, ui::ALIGN_LEFT, false);
         let cats = self.left.row_rect(1, 0);
         pane(p, Rect::new(cats.x, cats.y, cats.w, LEFT_ROW_H * CATS.len() as f32));
         for i in 0..LEFT_N {

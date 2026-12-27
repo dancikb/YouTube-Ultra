@@ -559,8 +559,8 @@ mod engine {
         if !live() {
             return Ok(());
         }
-        std::fs::create_dir_all("/tmp/ytnative")?;
-        let path = "/tmp/ytnative/preview.mpd";
+        std::fs::create_dir_all(crate::flavor::tmp!(""))?;
+        let path = crate::flavor::tmp!("/preview.mpd");
         std::fs::write(path, mpd)?;
         let load = format!(
             r#"{{"uri":"file://{path}","type":"media","payload":{{"option":{{"appId":{},"windowId":{}}}}}}}"#,

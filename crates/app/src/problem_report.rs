@@ -127,7 +127,7 @@ fn device() -> (String, String) {
 fn log_files() -> Vec<(String, PathBuf)> {
     let mut paths: Vec<PathBuf> = Vec::new();
     #[cfg(not(feature = "sim"))]
-    paths.extend(["/tmp/ytnative/crash.log", "/tmp/ytnative/crash.log.1", "/tmp/ytnative/ytnative.log"].map(PathBuf::from));
+    paths.extend([crate::flavor::tmp!("/crash.log"), crate::flavor::tmp!("/crash.log.1"), crate::flavor::tmp!("/ytnative.log")].map(PathBuf::from));
     #[cfg(feature = "sim")]
     paths.push(crate::sim::base_dir().join("crash.log"));
     use plx_base::paths::{in_runtime_dir, runtime_file};
@@ -173,7 +173,7 @@ fn tail(s: &str, n: usize) -> String {
 /// The text a phone downloads (for whoever reads the report, so in English).
 fn document(version: &str, model: &str, webos: &str, logs: &[(String, String)]) -> String {
     let or_unknown = |s: &str| if s.is_empty() { "unknown".to_string() } else { s.to_string() };
-    let mut out = format!("YouTube Ultra problem report\nApp version: {version}\nTV model: {}\nwebOS version: {}\n", or_unknown(model), or_unknown(webos));
+    let mut out = format!("{} problem report\nApp version: {version}\nTV model: {}\nwebOS version: {}\n", crate::flavor::NAME, or_unknown(model), or_unknown(webos));
     if logs.is_empty() {
         out.push_str("\nNo log files were found.\n");
     }

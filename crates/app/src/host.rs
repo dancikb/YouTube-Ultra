@@ -834,6 +834,8 @@ pub struct AppRig {
     pub screen_shown: bool,
     /// When the channels whose new videos are downloaded are looked at next.
     auto_look_at: u32,
+    /// The experimental app has said at this start that it is one.
+    notice_shown: bool,
     /// A colour button set to "screen off" was pressed: the frame loop blanks the screen until
     /// the next key, a video playing on with its sound (#32).
     pub screen_off: bool,
@@ -981,6 +983,7 @@ impl AppRig {
             audio_only_video: None,
             screen_shown: true,
             auto_look_at: crate::auto_download::FIRST_MS,
+            notice_shown: false,
             screen_off: false,
             live_chat_from: None,
             queue_from: None,
@@ -2100,6 +2103,10 @@ impl AppRig {
         }
         self.follow_downloads(now_ms);
         self.look_for_downloads(now_ms);
+        if crate::flavor::EXPERIMENTAL && !self.notice_shown {
+            self.notice_shown = true;
+            self.store.toast_for(crate::i18n::tr(crate::flavor::NOTICE), now_ms, crate::flavor::NOTICE_MS);
+        }
         if let Some((_, until)) = &self.store.toast {
             if now_ms > *until {
                 self.store.toast = None;

@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# See the app's feature of the same name.
+experimental = []
+
 [dependencies]
 anyhow.workspace = true
 regex.workspace = true

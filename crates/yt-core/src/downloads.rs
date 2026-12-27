@@ -22,7 +22,8 @@ use std::time::Duration;
 
 /// The folder of the downloads, in the app's data folder and on a USB drive.
 pub const DIR: &str = "downloads";
-pub const USB_DIR: &str = "YouTube Ultra";
+/// (The experimental app's are its own: it must not delete the normal app's.)
+pub const USB_DIR: &str = if cfg!(feature = "experimental") { "YouTube Ultra Experimental" } else { "YouTube Ultra" };
 const INFO: &str = "info.json";
 const JOB: &str = "job.json";
 /// Kept free on the drive: a TV with a full disk misbehaves in ways nobody links to this app.

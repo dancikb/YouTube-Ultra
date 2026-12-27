@@ -14,6 +14,8 @@ default = []
 # Desktop simulator (Linux, Windows): turns on plx-native's `hostsim` behaviour in the vendored crates
 # (desktop GL shader preamble + VAO, steerable paths, no webOS bus). Never set for the TV build.
 sim = ["dep:image", "plx_base/hostsim", "plx_machine/hostsim", "plx_gfx/hostsim", "plx_platform/hostsim"]
+# The experimental app, installed beside the normal one (src/flavor.rs).
+experimental = ["yt-core/experimental"]
 
 [dependencies]
 libc.workspace = true

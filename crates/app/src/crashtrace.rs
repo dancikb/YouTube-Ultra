@@ -32,9 +32,9 @@ mod imp {
     use libc::{c_int, c_void, siginfo_t};
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    const DIR: &[u8] = b"/tmp/ytnative\0";
-    const LOG: &[u8] = b"/tmp/ytnative/crash.log\0";
-    const LOG_OLD: &[u8] = b"/tmp/ytnative/crash.log.1\0";
+    const DIR: &[u8] = crate::flavor::tmp!("\0").as_bytes();
+    const LOG: &[u8] = crate::flavor::tmp!("/crash.log\0").as_bytes();
+    const LOG_OLD: &[u8] = crate::flavor::tmp!("/crash.log.1\0").as_bytes();
     const MAPS: &[u8] = b"/proc/self/maps\0";
     /// Rotate (once, at startup) past this size so the log cannot grow without bound in /tmp.
     const MAX_LOG: i64 = 256 * 1024;

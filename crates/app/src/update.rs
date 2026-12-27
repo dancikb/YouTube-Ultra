@@ -4,6 +4,8 @@
 //! install packages itself, and installing closes it. So with "Update automatically" on, a found
 //! version is installed once the app is left (closed, or in the background for a while), and the
 //! viewer is only asked when that did not work.
+//!
+//! The experimental app (`crate::flavor`) does none of this: the releases are the normal app's.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -158,6 +160,9 @@ pub fn check_now() {
 
 /// `prompt`: ask about a newer version; `auto`: it is to install itself.
 fn check(prompt: bool, auto: bool) {
+    if crate::flavor::EXPERIMENTAL {
+        return;
+    }
     {
         let mut s = STATE.lock().unwrap();
         if matches!(*s, State::Checking | State::Downloading(_) | State::Installing) {

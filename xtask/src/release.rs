@@ -12,6 +12,7 @@ use std::path::PathBuf;
 const REPO_URL: &str = "https://github.com/dancikb/YouTube-Ultra";
 
 pub fn manifest(ipk_url: Option<&str>, out: Option<&str>) -> Result<()> {
+    anyhow::ensure!(!crate::experimental(), "the experimental app is not released");
     let info = crate::appinfo()?;
     let id = crate::app_field("id")?;
     let version = crate::app_field("version")?;

@@ -858,7 +858,7 @@ impl Default for Settings {
             proxy_url: String::new(),
             doh: "off".into(),
             dial_enabled: true,
-            device_name: "YouTube Ultra".into(),
+            device_name: crate::flavor::NAME.into(),
             child_mode: false,
             settings_pin: String::new(),
             device_checked: false,
