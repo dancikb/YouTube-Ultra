@@ -111,7 +111,7 @@ impl AccountsScreen {
 
     fn with(entry: EntryId, manage: bool) -> Self {
         AccountsScreen {
-            list: VList { entry, group: G, base: BASE, rect: Rect::new(360.0, 200.0, 1200.0, 800.0), row_h: 60.0, text_size: 28, top: Default::default() },
+            list: VList { entry, group: G, base: BASE, rect: Rect::new(460.0, 220.0, 1000.0, 792.0), row_h: 66.0, text_size: 28, top: Default::default() },
             confirm_remove: None,
             manage,
         }
@@ -216,8 +216,11 @@ impl Screen<YtHost> for AccountsScreen {
         let p = f.painter;
         let cx = f.cx;
         let title = if self.manage { "Accounts" } else { "Switch account" };
-        ui::text(p, title, 360.0, 80.0, 48, ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text(p, title, 960.0, 96.0, 48, ui::WHITE, ui::ALIGN_CENTER, true);
         let rows: Vec<Row> = rows_of(cx, self.manage).into_iter().map(|r| r.0).collect();
+        let r = self.list.rect;
+        let h = (rows.len() as f32 * self.list.row_h).min(r.h);
+        crate::glass::panel(p, Rect::new(r.x - 20.0, r.y - 20.0, r.w + 40.0, h + 34.0), 40.0);
         self.list.draw(p, f.measure, &rows, self.list.focused(cx, rows.len()));
         self.list.stops(f, rows.len());
         super::common::toast(p, cx);

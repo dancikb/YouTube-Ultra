@@ -193,8 +193,8 @@ impl Screen<YtHost> for SignInScreen {
             return;
         }
         if self.offers_skip(cx) {
-            ui::fill(p, SKIP, SKIP.h / 2.0, ui::accent());
-            ui::text(p, "Use without an account", SKIP.x + SKIP.w / 2.0, SKIP.y + 18.0, 32, ui::WHITE, ui::ALIGN_CENTER, true);
+            crate::glass::lens(p, SKIP, SKIP.h / 2.0);
+            ui::text(p, "Use without an account", SKIP.x + SKIP.w / 2.0, SKIP.y + 18.0, 32, crate::glass::LENS_INK, ui::ALIGN_CENTER, true);
             let hint = crate::i18n::tr("Press OK to stop asking at start, or BACK to skip it this time. You can sign in later in Settings.");
             // Beside the button, on as many as two lines.
             let (x, w) = (SKIP.x + SKIP.w + 40.0, 1920.0 - SKIP.x - SKIP.w - 160.0);
@@ -213,12 +213,12 @@ impl Screen<YtHost> for SignInScreen {
                 ui::text_raw(p, &url.replace("https://", ""), 180.0, 375.0, 44, ui::WHITE, ui::ALIGN_LEFT, true);
                 ui::text(p, "2.  Enter this code", 120.0, 470.0, 34, ui::DIM, ui::ALIGN_LEFT, false);
                 let box_ = Rect::new(170.0, 530.0, 760.0, 150.0);
-                ui::fill(p, box_, 22.0, [1.0, 1.0, 1.0, 0.10]);
+                crate::glass::panel(p, box_, 40.0);
                 ui::text_raw(p, user_code, box_.x + box_.w / 2.0, box_.y + 34.0, 72, ui::WHITE, ui::ALIGN_CENTER, true);
-                ui::text(p, "Or scan the code with your phone \u{2192}", 120.0, 740.0, 30, ui::FAINT, ui::ALIGN_LEFT, false);
+                ui::text(p, "Or scan the code with your phone", 120.0, 740.0, 30, ui::FAINT, ui::ALIGN_LEFT, false);
                 ui::text(p, "Waiting for you to approve\u{2026}", 120.0, 800.0, 30, ui::FAINT, ui::ALIGN_LEFT, false);
                 if let Some((_, qr)) = &self.qr {
-                    ui::fill(p, Rect::new(QR_FRAME.x - 20.0, QR_FRAME.y - 20.0, QR_FRAME.w + 40.0, QR_FRAME.h + 40.0), 20.0, ui::WHITE);
+                    crate::glass::qr_plate(p, QR_FRAME);
                     qr.draw(p, QR_FRAME);
                 }
             }

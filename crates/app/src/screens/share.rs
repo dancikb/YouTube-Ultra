@@ -175,7 +175,7 @@ impl Screen<YtHost> for ShareScreen {
         ui::text(p, if self.report.is_some() { "Report as AI channel" } else { "Share" }, 960.0, 70.0, 48, ui::WHITE, ui::ALIGN_CENTER, true);
         ui::text_cut(p, m, &self.title, 960.0, 150.0, 1500.0, 30, ui::DIM, ui::ALIGN_CENTER, false);
         if let Some(qr) = &self.qr {
-            ui::fill(p, Rect::new(QR_FRAME.x - 24.0, QR_FRAME.y - 24.0, QR_FRAME.w + 48.0, QR_FRAME.h + 48.0), 20.0, ui::WHITE);
+            crate::glass::qr_plate(p, QR_FRAME);
             qr.draw(p, QR_FRAME);
         }
         if self.report.is_some() {

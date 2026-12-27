@@ -149,7 +149,7 @@ impl CommentsScreen {
             replies_to,
             video,
             video_id,
-            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 100.0, PANEL.w - 40.0, 970.0), row_h: 192.0, text_size: TEXT, top: Default::default() },
+            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 108.0, PANEL.w - 58.0, 930.0), row_h: 192.0, text_size: TEXT, top: Default::default() },
             scroll_at: std::cell::Cell::new(0.0),
             scroll_to: 0.0,
             layout: Default::default(),
@@ -375,12 +375,12 @@ impl Screen<YtHost> for CommentsScreen {
             None => 0.0,
         };
         let p = p.translate(PANEL.w * (1.0 - ease + out), 0.0);
-        ui::fill(p, PANEL, 0.0, [0.06, 0.06, 0.08, 1.0]);
+        crate::glass::side(p, PANEL);
         let title = match &self.replies_to {
             Some(a) => crate::i18n::tr("Replies to {}").replace("{}", a),
             None => crate::i18n::tr("Comments").to_string(),
         };
-        ui::text_cut(p, f.measure, &title, PANEL.x + 40.0, 36.0, PANEL.w - 80.0, 34, ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text_cut(p, f.measure, &title, PANEL.x + 40.0, 44.0, PANEL.w - 80.0, 34, ui::WHITE, ui::ALIGN_LEFT, true);
         let Some(c) = cx.views.store.comments.get(&self.video_id) else {
             ui::text(p, "Loading\u{2026}", PANEL.x + PANEL.w / 2.0, 500.0, 30, ui::DIM, ui::ALIGN_CENTER, false);
             return;
@@ -439,7 +439,7 @@ impl Screen<YtHost> for CommentsScreen {
             let Some((t, h)) = visible(i) else { continue };
             let r = Rect::new(self.list.rect.x, y0 + t - s, self.list.rect.w, h);
             if focus == Some(i) {
-                ui::fill(p, r, 14.0, ui::ROW_FOCUS);
+                ui::fill(p, r, 22.0, ui::ROW_FOCUS);
             }
             let mut head = cm.author.clone();
             if !cm.published_text.is_empty() {
@@ -461,7 +461,7 @@ impl Screen<YtHost> for CommentsScreen {
             }
         }
         if c.loading {
-            ui::text(p, "Loading more\u{2026}", PANEL.x + PANEL.w / 2.0, 1046.0, 22, ui::FAINT, ui::ALIGN_CENTER, false);
+            ui::text(p, "Loading more\u{2026}", PANEL.x + PANEL.w / 2.0, 1034.0, 22, ui::FAINT, ui::ALIGN_CENTER, false);
         }
     }
     fn render(&self) -> RenderStrategy {

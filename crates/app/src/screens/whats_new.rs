@@ -251,12 +251,12 @@ impl Screen<YtHost> for WhatsNewScreen {
         let body_top = panel.y + HEAD_H;
         let bg = [0.11, 0.11, 0.12];
         ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.7]);
-        ui::fill(p, panel, 24.0, [bg[0], bg[1], bg[2], 1.0]);
+        ui::fill(p, panel, 44.0, [bg[0], bg[1], bg[2], 1.0]);
         ui::text(p, "What's new", TEXT_X, panel.y + 48.0, 44, ui::WHITE, ui::ALIGN_LEFT, true);
         // The versions it covers: "0.2.97" or "0.2.95 – 0.2.97".
         let span = match (self.versions.last(), self.versions.first()) {
-            (Some(old), Some(new)) if old != new => format!("ytnative {old} \u{2013} {new}"),
-            (_, Some(v)) => format!("ytnative {v}"),
+            (Some(old), Some(new)) if old != new => format!("YouTube Ultra {old} \u{2013} {new}"),
+            (_, Some(v)) => format!("YouTube Ultra {v}"),
             _ => String::new(),
         };
         ui::text_raw(p, &span, TEXT_X, panel.y + 104.0, 26, ui::DIM, ui::ALIGN_LEFT, false);

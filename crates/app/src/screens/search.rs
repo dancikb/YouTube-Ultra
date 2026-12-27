@@ -36,12 +36,12 @@ fn key_w() -> f32 {
 }
 
 /// The search field.
-const FIELD: Rect = Rect::new(100.0, 150.0, 1720.0, 100.0);
+const FIELD: Rect = Rect::new(64.0, 136.0, 1792.0, 92.0);
 const KEY_H: f32 = 84.0;
 /// The space between two keys.
 const KEY_GAP: f32 = 12.0;
-const KEYS_X: f32 = 100.0;
-const KEYS_Y: f32 = 300.0;
+const KEYS_X: f32 = 90.0;
+const KEYS_Y: f32 = 288.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum K {
@@ -219,7 +219,7 @@ impl SearchScreen {
             focus_req: std::cell::Cell::new(None),
             query: String::new(),
             recent: recent_searches(),
-            sug: VList { entry, group: G_SUG, base: SUG_BASE, rect: Rect::new(1000.0, 300.0, 820.0, 700.0), row_h: 70.0, text_size: 30, top: Default::default() },
+            sug: VList { entry, group: G_SUG, base: SUG_BASE, rect: Rect::new(990.0, 308.0, 866.0, 700.0), row_h: 70.0, text_size: 29, top: Default::default() },
             state: State(String::new()),
         }
     }
@@ -599,18 +599,20 @@ impl Screen<YtHost> for SearchScreen {
             Some(NamePurpose::RenameGroup(..)) => "New name of the group",
             Some(NamePurpose::Proxy(_)) => "Proxy for the app (empty for none)",
         };
-        ui::text(p, heading, 100.0, 60.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text(p, heading, 64.0, 46.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
         // Query field
         let field = FIELD;
         let field_focus = crate::textin::exclusive() && cx.focus.current.is_some_and(|k| k.entry == self.entry && k.elem == KEY_BASE);
         if field_focus {
-            ui::fill(p, Rect::new(field.x - 4.0, field.y - 4.0, field.w + 8.0, field.h + 8.0), 22.0, ui::WHITE);
-            ui::fill(p, field, 18.0, [0.13, 0.13, 0.15, 1.0]);
+            ui::fill(p, Rect::new(field.x - 4.0, field.y - 4.0, field.w + 8.0, field.h + 8.0), field.h / 2.0 + 4.0, ui::WHITE);
+            ui::fill(p, field, field.h / 2.0, [0.13, 0.13, 0.14, 1.0]);
         } else {
-            ui::fill(p, field, 18.0, [1.0, 1.0, 1.0, 0.08]);
+            ui::fill(p, field, field.h / 2.0, [1.0, 1.0, 1.0, 0.10]);
         }
+        let glyph = if self.naming.is_none() { ui::icon::Kind::Search } else { ui::icon::Kind::Pencil };
+        ui::icon::draw(p, glyph, Rect::new(field.x + 34.0, field.y + 28.0, 36.0, 36.0), ui::DIM, false);
         // The query as typed (its end, with the cursor, when it is longer than the field).
-        let room = field.w - 72.0;
+        let room = field.w - 140.0;
         if self.query.is_empty() {
             let hint = crate::i18n::tr(if crate::textin::exclusive() {
                 "Press OK to type"
@@ -621,7 +623,7 @@ impl Screen<YtHost> for SearchScreen {
             } else {
                 "Type with the keyboard below\u{2026}"
             });
-            ui::text_cut(p, f.measure, hint, field.x + 36.0, field.y + 26.0, room, 40, ui::FAINT, ui::ALIGN_LEFT, false);
+            ui::text_cut(p, f.measure, hint, field.x + 92.0, field.y + 20.0, room, 40, ui::FAINT, ui::ALIGN_LEFT, false);
         } else {
             // Longer than the field: its start fades out at the left edge.
             let shown = match self.cursor {
@@ -631,9 +633,14 @@ impl Screen<YtHost> for SearchScreen {
                     format!("{}|{}", &self.query[..at], &self.query[at..])
                 }
             };
-            ui::text_cut_start(p, f.measure, &shown, field.x + 36.0, field.y + 26.0, room, 40, ui::WHITE, false);
+            ui::text_cut_start(p, f.measure, &shown, field.x + 92.0, field.y + 20.0, room, 40, ui::WHITE, false);
         }
-        // Keyboard
+        // Keyboard, on a slab of glass.
+        let rows = self.keys().len().div_ceil(cols()) as f32;
+        if !crate::textin::exclusive() {
+            let slab = Rect::new(KEYS_X - 26.0, KEYS_Y - 26.0, cols() as f32 * (key_w() + KEY_GAP) - KEY_GAP + 52.0, rows * (KEY_H + KEY_GAP) - KEY_GAP + 52.0);
+            crate::glass::panel(p, slab, 48.0);
+        }
         let focused = cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem);
         let naming = self.names();
         for (i, k) in self.keys().into_iter().enumerate() {
@@ -642,8 +649,7 @@ impl Screen<YtHost> for SearchScreen {
             }
             let r = Self::key_rect(i);
             let is_focus = focused == Some(KEY_BASE + i as u32);
-            let bg = if is_focus { ui::WHITE } else if k == K::Go { ui::accent() } else { [1.0, 1.0, 1.0, 0.10] };
-            ui::fill(p, r, 14.0, bg);
+            crate::glass::key(p, r, crate::glass::Look { focused: is_focus, on: k == K::Go, ..Default::default() });
             let mut size = if matches!(k, K::Ch(_)) { 36 } else { 22 };
             let ink = if is_focus { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
             // A long word ("Очистить", "Leerzeichen") smaller until it fits its key.
@@ -661,10 +667,10 @@ impl Screen<YtHost> for SearchScreen {
             self.sug.draw(p, f.measure, &rows, self.sug.focused(cx, sugs.len()));
             self.sug.stops(f, sugs.len());
         } else if self.naming.is_none() {
-            ui::text(p, "Suggestions appear here as you type.", 1000.0, 310.0, 28, ui::FAINT, ui::ALIGN_LEFT, false);
+            ui::text(p, "Suggestions appear here as you type.", 1014.0, 300.0, 28, ui::FAINT, ui::ALIGN_LEFT, false);
         }
         if self.query.is_empty() && !self.recent.is_empty() {
-            ui::text(p, "Recent searches", 1000.0, 250.0, 26, ui::FAINT, ui::ALIGN_LEFT, false);
+            ui::text(p, "Recent searches", 1014.0, 262.0, 26, ui::FAINT, ui::ALIGN_LEFT, false);
         }
         // A refused name or address says why here.
         super::common::toast(p, cx);

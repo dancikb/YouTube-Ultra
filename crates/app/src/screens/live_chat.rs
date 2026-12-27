@@ -135,7 +135,7 @@ pub struct LiveChatScreen {
 impl LiveChatScreen {
     pub fn new(entry: EntryId) -> Self {
         LiveChatScreen {
-            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 100.0, PANEL.w - 40.0, 970.0), row_h: 970.0, text_size: TEXT, top: Default::default() },
+            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 108.0, PANEL.w - 58.0, 920.0), row_h: 920.0, text_size: TEXT, top: Default::default() },
             scroll: Default::default(),
             last: std::cell::Cell::new((0.0, 0.0)),
             newest: None,
@@ -335,8 +335,8 @@ impl LiveChatScreen {
         let cx = f.cx;
         // The fixed title and notes: faint after a few seconds (they would stay put for hours).
         let calm = cx.views.now_ms.wrapping_sub(self.opened_ms) >= BRIGHT_MS;
-        ui::fill(p, PANEL, 0.0, [0.06, 0.06, 0.08, 1.0]);
-        ui::text(p, "Live chat", PANEL.x + 40.0, 36.0, 34, if calm { ui::FAINT } else { ui::WHITE }, ui::ALIGN_LEFT, true);
+        crate::glass::side(p, PANEL);
+        ui::text(p, "Live chat", PANEL.x + 40.0, 44.0, 34, if calm { ui::FAINT } else { ui::WHITE }, ui::ALIGN_LEFT, true);
         let r = self.list.rect;
         ui::stop(f, self.list.key(0), r, r);
         let chat = &cx.views.store.live_chat;
@@ -429,9 +429,9 @@ impl LiveChatScreen {
         }
         drop(_clip);
         if self.scroll.newer_below(self.newest.as_deref()) {
-            ui::text_raw(p, &format!("\u{25BC}  {}", crate::i18n::tr("Newer messages below")), PANEL.x + PANEL.w / 2.0, 1046.0, 22, ui::FAINT, ui::ALIGN_CENTER, false);
+            ui::text_raw(p, &format!("\u{25BC}  {}", crate::i18n::tr("Newer messages below")), PANEL.x + PANEL.w / 2.0, 1034.0, 22, ui::FAINT, ui::ALIGN_CENTER, false);
         } else if chat.ended {
-            ui::text(p, "The live chat has ended", PANEL.x + PANEL.w / 2.0, 1046.0, 22, ui::FAINT, ui::ALIGN_CENTER, false);
+            ui::text(p, "The live chat has ended", PANEL.x + PANEL.w / 2.0, 1034.0, 22, ui::FAINT, ui::ALIGN_CENTER, false);
         }
     }
 }

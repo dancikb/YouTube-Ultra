@@ -66,7 +66,7 @@ pub struct InfoScreen {
 
 impl InfoScreen {
     pub fn new(entry: EntryId, video: Option<String>) -> Self {
-        InfoScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(1180.0, 180.0, 680.0, 860.0), row_h: 56.0, text_size: 24, top: Default::default() }, scroll: 0.0, wrapped: None, video }
+        InfoScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(1170.0, 196.0, 680.0, 826.0), row_h: 58.0, text_size: 24, top: Default::default() }, scroll: 0.0, wrapped: None, video }
     }
     /// The video's page: the playing video's, or the card's once loaded.
     fn watch<'a>(&self, cx: &Cx<'a, YtHost>) -> Option<&'a yt_core::watch::WatchInfo> {
@@ -271,7 +271,10 @@ impl Screen<YtHost> for InfoScreen {
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
         let cx = f.cx;
-        ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.03, 0.03, 0.05, 0.94]);
+        ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.90]);
+        if self.video.is_none() || !self.chapters(cx).is_empty() {
+            crate::glass::panel(p, Rect::new(1150.0, 110.0, 720.0, 930.0), 40.0);
+        }
         let st = cx.views.player;
         let w = self.watch(cx);
         let m = f.measure;
@@ -330,10 +333,10 @@ impl Screen<YtHost> for InfoScreen {
         if note.is_some() {
             // Nothing to say about chapters yet.
         } else if ch.is_empty() {
-            ui::text(p, "No chapters", 1180.0, 190.0, 28, ui::FAINT, ui::ALIGN_LEFT, false);
+            ui::text(p, "No chapters", 1194.0, 200.0, 28, ui::FAINT, ui::ALIGN_LEFT, false);
         } else {
             let head = if self.only_times(cx) { "Times in the description" } else { "Chapters" };
-            ui::text(p, head, 1180.0, 130.0, 30, ui::WHITE, ui::ALIGN_LEFT, true);
+            ui::text(p, head, 1194.0, 136.0, 30, ui::WHITE, ui::ALIGN_LEFT, true);
             let cur = self.position(cx).and_then(|pos| ch.iter().rposition(|c| c.1 <= pos));
             let rows: Vec<Row> = ch
                 .iter()

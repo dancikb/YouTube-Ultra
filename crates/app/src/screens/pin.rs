@@ -193,7 +193,7 @@ impl Screen<YtHost> for PinScreen {
         };
         ui::text(p, title, 960.0, 150.0, 46, ui::WHITE, ui::ALIGN_CENTER, true);
         let dots: String = self.digits.chars().map(|_| "\u{25CF} ").collect();
-        ui::fill(p, Rect::new(760.0, 250.0, 400.0, 100.0), 18.0, [1.0, 1.0, 1.0, 0.08]);
+        ui::fill(p, Rect::new(760.0, 250.0, 400.0, 100.0), 50.0, [1.0, 1.0, 1.0, 0.08]);
         ui::text(p, if dots.is_empty() { "\u{2014}" } else { &dots }, 960.0, 278.0, 40, ui::WHITE, ui::ALIGN_CENTER, false);
         if let Some(e) = self.error {
             ui::text(p, e, 960.0, 370.0, 26, ui::accent(), ui::ALIGN_CENTER, false);
@@ -202,7 +202,7 @@ impl Screen<YtHost> for PinScreen {
         for (i, k) in KEYS.iter().enumerate() {
             let r = Self::key_rect(i);
             let on = focus == Some(BASE + i as u32);
-            ui::fill(p, r, 16.0, if on { ui::WHITE } else { [1.0, 1.0, 1.0, 0.10] });
+            crate::glass::key(p, r, crate::glass::Look { focused: on, ..Default::default() });
             ui::text(p, k, r.x + r.w / 2.0, r.y + 28.0, 38, if on { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE }, ui::ALIGN_CENTER, true);
         }
         ui::text(p, "The remote's number keys work too.", 960.0, 900.0, 24, ui::FAINT, ui::ALIGN_CENTER, false);

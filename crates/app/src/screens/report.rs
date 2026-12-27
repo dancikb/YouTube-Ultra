@@ -168,7 +168,7 @@ impl Screen<YtHost> for ReportScreen {
         }
         let (total, vis) = (self.total(), visible_lines());
         self.scroll = scrolled(self.scroll, 0.0, total, vis);
-        ui::fill(p, Rect::new(LOG_RECT.x - 16.0, LOG_RECT.y - 12.0, LOG_RECT.w + 16.0, LOG_RECT.h + 16.0), 12.0, [1.0, 1.0, 1.0, 0.05]);
+        ui::fill(p, Rect::new(LOG_RECT.x - 16.0, LOG_RECT.y - 12.0, LOG_RECT.w + 16.0, LOG_RECT.h + 16.0), 28.0, [1.0, 1.0, 1.0, 0.05]);
         match &self.wrapped {
             Some(lines) if !lines.is_empty() => {
                 for (i, line) in lines.iter().skip(self.scroll.floor() as usize).take(vis).enumerate() {
@@ -194,7 +194,7 @@ impl Screen<YtHost> for ReportScreen {
         match &r.link {
             Ok(link) => {
                 if let Some(qr) = &self.qr {
-                    ui::fill(p, Rect::new(QR_FRAME.x - 20.0, QR_FRAME.y - 20.0, QR_FRAME.w + 40.0, QR_FRAME.h + 40.0), 20.0, ui::WHITE);
+                    crate::glass::qr_plate(p, QR_FRAME);
                     qr.draw(p, QR_FRAME);
                 }
                 let mut y = QR_FRAME.y + QR_FRAME.h + 50.0;

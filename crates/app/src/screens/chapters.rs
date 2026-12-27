@@ -50,7 +50,7 @@ pub struct ChaptersScreen {
 
 impl ChaptersScreen {
     pub fn new(entry: EntryId) -> Self {
-        ChaptersScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 24.0, 120.0, PANEL.w - 48.0, 920.0), row_h: MIN_H, text_size: TEXT, top: Default::default() }, at: Default::default() }
+        ChaptersScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 124.0, PANEL.w - 58.0, 896.0), row_h: MIN_H, text_size: TEXT, top: Default::default() }, at: Default::default() }
     }
     fn chapters(cx: &Cx<'_, YtHost>) -> Vec<(String, u64)> {
         cx.views.player.extras.watch.as_ref().map(|w| w.chapters.iter().map(|c| (c.title.clone(), c.start_ms)).collect()).unwrap_or_default()
@@ -173,8 +173,8 @@ impl Screen<YtHost> for ChaptersScreen {
         let p = f.painter;
         let cx = f.cx;
         let _dim = ui::HdrDim::begin(ui::hdr_playing(cx.views.player));
-        ui::fill(p, PANEL, 0.0, [0.05, 0.05, 0.07, 0.94]);
-        ui::text(p, "Chapters", PANEL.x + 48.0, 40.0, 34, ui::WHITE, ui::ALIGN_LEFT, true);
+        crate::glass::side(p, PANEL);
+        ui::text(p, "Chapters", PANEL.x + 44.0, 46.0, 34, ui::WHITE, ui::ALIGN_LEFT, true);
         let ch = Self::chapters(cx);
         if ch.is_empty() {
             ui::text(p, "No chapters", PANEL.x + PANEL.w / 2.0, 500.0, 28, ui::FAINT, ui::ALIGN_CENTER, false);
@@ -194,25 +194,24 @@ impl Screen<YtHost> for ChaptersScreen {
             let focused = focus == Some(i);
             let active = i == cur;
             if focused {
-                ui::fill(p, r, 12.0, ui::ROW_FOCUS);
+                crate::glass::lens(p, r, 20.0);
+            } else if active {
+                ui::fill(p, r, 20.0, [1.0, 1.0, 1.0, 0.09]);
             }
-            if active {
-                ui::fill(p, Rect::new(r.x, r.y + 12.0, 6.0, r.h - 24.0), 3.0, ui::accent());
-            }
-            let col = if focused || active { ui::WHITE } else { ui::DIM };
+            let col = if focused { crate::glass::LENS_INK } else if active { ui::accent() } else { ui::DIM };
             let top = r.y + (r.h - l.lines.len().max(1) as f32 * LINE_H) / 2.0 + (LINE_H - TEXT as f32 * 1.3) / 2.0;
             let tw = self.list.rect.w - 28.0 - 24.0 - TIME_W;
             for (k, line) in l.lines.iter().enumerate() {
                 ui::text_cut(p, f.measure, line, r.x + 28.0, top + k as f32 * LINE_H, tw, TEXT, col, ui::ALIGN_LEFT, focused || active);
             }
-            ui::text_raw(p, &ui::fmt_time(ch[i].1), r.x + r.w - 24.0, top, TEXT, if focused { ui::WHITE } else { ui::DIM }, ui::ALIGN_RIGHT, false);
+            ui::text_raw(p, &ui::fmt_time(ch[i].1), r.x + r.w - 24.0, top, TEXT, if focused { ui::VALUE_ON_LENS } else { ui::DIM }, ui::ALIGN_RIGHT, false);
             ui::stop(f, self.list.key(i), r, self.list.rect);
         }
         if scroll > 0.0 {
-            ui::text(p, "\u{25B2}", self.list.rect.x + self.list.rect.w / 2.0, self.list.rect.y - 34.0, 22, ui::FAINT, ui::ALIGN_CENTER, false);
+            ui::chevron(p, self.list.rect.x + self.list.rect.w / 2.0, self.list.rect.y - 14.0, true);
         }
         if hidden_below {
-            ui::text(p, "\u{25BC}", self.list.rect.x + self.list.rect.w / 2.0, self.list.rect.y + self.list.rect.h, 22, ui::FAINT, ui::ALIGN_CENTER, false);
+            ui::chevron(p, self.list.rect.x + self.list.rect.w / 2.0, self.list.rect.y + self.list.rect.h + 12.0, false);
         }
     }
     fn render(&self) -> RenderStrategy {

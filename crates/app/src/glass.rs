@@ -137,3 +137,26 @@ pub fn top_shade(p: Painter, h: f32) {
     p.rect(Rect::new(0.0, 0.0, 1920.0, h * 0.55), 0.0, at(0.96), at(0.80), 0.0);
     p.rect(Rect::new(0.0, h * 0.55, 1920.0, h * 0.45), 0.0, at(0.80), at(0.0), 0.0);
 }
+
+/// The floating sheet of a side panel (comments, chapters, the live chat) that takes the screen
+/// edge `r`: inset, so it stands beside the picture as a sheet of its own.
+pub fn side(p: Painter, r: Rect) {
+    let m = 18.0;
+    smoked(p, Rect::new(r.x, r.y + m, r.w - m, r.h - 2.0 * m), 40.0, 0.97);
+}
+
+/// A white plate for a QR code: `r` is the code itself.
+pub fn qr_plate(p: Painter, r: Rect) {
+    let m = 30.0;
+    ui::fill(p, Rect::new(r.x - m, r.y - m, r.w + 2.0 * m, r.h + 2.0 * m), 40.0, ui::WHITE);
+}
+
+/// A key of an on-screen keyboard or a number pad.
+pub fn key(p: Painter, r: Rect, look: Look) {
+    let rad = 24.0;
+    if look.focused {
+        lens(p, r, rad);
+    } else {
+        ui::fill(p, r, rad, if look.on { ui::accent() } else { [1.0, 1.0, 1.0, 0.09] });
+    }
+}
