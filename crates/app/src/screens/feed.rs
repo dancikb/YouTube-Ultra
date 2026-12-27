@@ -70,11 +70,13 @@ const EDIT_BTN: u32 = 0x7900_0006;
 const DL_BTN: u32 = 0x7900_0007;
 /// Searches the channel's videos.
 const FIND_BTN: u32 = 0x7900_0008;
+/// Takes the watched videos out of Watch later.
+const TIDY_BTN: u32 = 0x7900_0009;
 const BTN_H: f32 = 56.0;
 
 /// The buttons of the page's own line (Subscribe; Play all and Shuffle; a channel's view chips).
 fn is_button(elem: u32) -> bool {
-    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || elem == FILTER_BTN || elem == EDIT_BTN || elem == DL_BTN || elem == FIND_BTN || (SORT_BASE..SORT_BASE + SORTS as u32).contains(&elem)
+    elem == SUB_BTN || elem == PLAY_BTN || elem == SHUFFLE_BTN || elem == HOME_BTN || elem == PIN_BTN || elem == FILTER_BTN || elem == EDIT_BTN || elem == DL_BTN || elem == FIND_BTN || elem == TIDY_BTN || (SORT_BASE..SORT_BASE + SORTS as u32).contains(&elem)
 }
 
 /// A channel sort's name in the interface language.
@@ -189,6 +191,9 @@ impl FeedScreen {
             });
             if !self.key.is_queue() {
                 v.push((DL_BTN, Some(K::Download), tr("Download").into(), false, false, false));
+            }
+            if crate::watch_later::is_page(&self.key) && store.full_account() {
+                v.push((TIDY_BTN, Some(K::Trash), tr("Remove watched").into(), false, false, false));
             }
         } else if matches!(self.key, FeedKey::Group(_)) {
             v.push((EDIT_BTN, Some(K::Pencil), tr("Edit group").into(), false, false, false));
@@ -454,6 +459,10 @@ impl Machine<YtHost> for FeedScreen {
                     let before = self.key.channel_query().unwrap_or_default().to_string();
                     fx.push(Fx::Nav(NavOp::Push(YtArg::NameEntry(crate::host::NamePurpose::ChannelSearch(ch.to_string(), before)))));
                 }
+                return Handled::Yes;
+            }
+            ScreenEvent::Activate(TIDY_BTN) => {
+                fx.push(Fx::Nav(NavOp::Present(YtArg::Ask(crate::host::Question::TidyWatchLater))));
                 return Handled::Yes;
             }
             ScreenEvent::Activate(EDIT_BTN) => {

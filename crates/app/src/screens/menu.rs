@@ -206,6 +206,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::SearchFor(_) => K::Search,
         Act::User(UserAction::Rate(_, Rating::Dislike)) => K::ThumbDown,
         Act::User(UserAction::Rate(..)) => K::ThumbUp,
+        Act::User(UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy) => K::Trash,
         Act::User(UserAction::WatchLater(_)) => K::Clock,
         Act::User(UserAction::Subscribe { .. }) => K::Subs,
         Act::User(_) => K::Info,
@@ -951,6 +952,23 @@ impl MenuScreen {
     }
 
     /// Asks before every download is deleted; the harmless answer has the focus.
+    /// A question the app asks: what it would do, and leaving things as they are.
+    pub fn question(entry: EntryId, q: &crate::host::Question, cx: &Cx<'_, YtHost>) -> Self {
+        use crate::host::Question;
+        let (title, yes, no, act) = match q {
+            Question::WatchLaterEnded { video_id, title } => {
+                ("Remove from Watch later?", if title.is_empty() { tr("Remove").to_string() } else { format!("{} \u{201C}{title}\u{201D}", tr("Remove")) }, "Keep it", UserAction::WatchLaterRemove(video_id.clone()))
+            }
+            Question::TidyWatchLater => ("Remove all watched videos?", tr("Remove them from Watch later").to_string(), "Keep them", UserAction::WatchLaterTidy),
+        };
+        let mut m = Self::make(entry, tr(title).to_string(), vec![(yes, Act::User(act)), (tr(no).to_string(), Act::Close)]);
+        m.refocus.set(Some(1));
+        m.state = State(format!("{q:?}"));
+        // The next video may be playing under it.
+        m.over_player = cx.views.player.phase != crate::player::Phase::Idle;
+        m
+    }
+
     pub fn downloads_clear(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
         let d = &cx.views.store.downloads;
         let all = tr("Delete {} of downloads").replace("{}", &yt_core::downloads::size_text(d.bytes()));

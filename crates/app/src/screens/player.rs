@@ -294,6 +294,8 @@ const OSD_SLEEP: usize = 22;
 const OSD_DOWNLOAD: usize = 23;
 /// What comes next: the queue, the playlist, the suggestions.
 const OSD_QUEUE: usize = 24;
+/// A live stream's place: how far behind live it is, and back to live.
+const OSD_LIVE: usize = 25;
 
 /// YouTube's "most replayed" graph, a soft curve standing on the seek bar (`bar`), at most
 /// `height` tall. Over a SponsorBlock segment marked on the bar it takes the segment's colour,
@@ -704,6 +706,15 @@ impl PlayerScreen {
                 } else if !v.is_empty() {
                     self.osd_sel = None;
                     super::menu::ask_download(crate::host::Wanted::Video(v.clone()), cx, fx);
+                }
+            }
+            OSD_LIVE => {
+                if let Some(behind) = hud::behind_live(st) {
+                    // As far on as there is anything (`seek_by` stops at the live edge), playing.
+                    fx.push(Fx::App(YtFx::SeekBy(behind as i64)));
+                    if st.phase == Phase::Paused {
+                        fx.push(Fx::App(YtFx::TogglePause));
+                    }
                 }
             }
             OSD_QUEUE => {
@@ -1357,7 +1368,9 @@ impl Machine<YtHost> for PlayerScreen {
                     (Key::Up, _) => {
                         let cells = hud::layout(cx);
                         let row = |id: usize| cells.iter().any(|c| c.id == id && c.zone == hud::Zone::Bar);
-                        self.osd_sel = if self.hud {
+                        self.osd_sel = if self.hud && hud::behind_live(cx.views.player).is_some() {
+                            Some(OSD_LIVE)
+                        } else if self.hud {
                             self.osd_mem.filter(|i| row(*i)).or_else(|| hud::across(&cells, OSD_PLAY, 1)).or_else(|| cells.first().map(|c| c.id))
                         } else {
                             Some(OSD_PLAY)
@@ -2044,6 +2057,7 @@ pub(crate) fn osd_name(i: usize) -> &'static str {
         OSD_SLEEP => "Sleep timer",
         OSD_DOWNLOAD => "Download",
         OSD_QUEUE => "Up next",
+        OSD_LIVE => "Go live",
         _ => "SponsorBlock",
     })
 }

@@ -83,6 +83,24 @@ pub fn ids(names: &[String]) -> Vec<usize> {
     names.iter().filter_map(|n| BUTTONS.iter().find(|(k, _)| k == n).map(|(_, i)| *i)).collect()
 }
 
+/// How far a live stream is behind live, once that is worth going back for (engine B plays some
+/// seconds behind the newest picture even at live).
+pub(super) fn behind_live(st: &crate::player::Status) -> Option<u64> {
+    let behind = st.live_edge_ms.saturating_sub(st.position_ms);
+    (st.live && behind >= 20_000).then_some(behind)
+}
+
+/// What a live stream shows where a video has its time.
+fn live_label(st: &crate::player::Status) -> String {
+    match behind_live(st) {
+        Some(ms) => crate::i18n::tr("{} behind live").replace("{}", &ui::fmt_time(ms)),
+        None => crate::i18n::tr("LIVE").to_string(),
+    }
+}
+
+/// The room of [`live_label`]'s dot.
+const LIVE_DOT: f32 = 26.0;
+
 /// The buttons of the player, line by line, left to right.
 pub(super) fn layout(cx: &Cx<'_, YtHost>) -> Vec<Cell> {
     let st = cx.views.player;
@@ -96,7 +114,15 @@ pub(super) fn layout(cx: &Cx<'_, YtHost>) -> Vec<Cell> {
     let top: Vec<usize> = ids(&s.player_top).into_iter().filter(here).collect();
     let bar: Vec<usize> = ids(&s.player_bar).into_iter().filter(here).collect();
     let failed = matches!(st.phase, Phase::Failed(_));
-    place(&top, &bar, !st.channel_id.is_empty(), !failed, clock_room(cx))
+    let mut cells = place(&top, &bar, !st.channel_id.is_empty(), !failed, clock_room(cx));
+    if st.live && !failed {
+        // As wide whatever the digits, so it does not tremble as they count.
+        let text: String = live_label(st).chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        let w = ui::text_width(cx.measure, &text, 26, true) + LIVE_DOT + 48.0;
+        let at = cells.iter().position(|c| c.zone == Zone::Bar).unwrap_or(cells.len());
+        cells.insert(at, Cell { id: OSD_LIVE, zone: Zone::Bar, r: Rect::new(LEFT, ROW_Y + 5.0, w, 56.0) });
+    }
+    cells
 }
 
 /// [`layout`] on its own: the channel's picture when there is a channel, the transport unless the
@@ -161,6 +187,10 @@ pub(super) fn across(cells: &[Cell], sel: usize, dir: i32) -> Option<usize> {
         line += dir;
     }
     None
+}
+
+fn cy_of(r: Rect) -> f32 {
+    r.y + r.h / 2.0
 }
 
 /// A button's icon as things stand, and whether it is on, greyed out, filled.
@@ -261,7 +291,7 @@ impl PlayerScreen {
         if !compact {
             let cells = layout(cx);
             self.draw_title(p, m, cx, &cells);
-            free = cells.iter().filter(|c| c.zone == Zone::Bar).map(|c| c.r.x).fold(RIGHT, f32::min) - 32.0;
+            free = cells.iter().filter(|c| c.zone == Zone::Bar && c.id != OSD_LIVE).map(|c| c.r.x).fold(RIGHT, f32::min) - 32.0;
             for c in &cells {
                 self.draw_button(p, m, cx, *c);
             }
@@ -270,7 +300,7 @@ impl PlayerScreen {
             }
             self.cells = cells;
         }
-        self.draw_time(p, m, cx, free);
+        self.draw_time(p, m, cx, free, compact);
         self.draw_bar(p, cx);
         if !compact {
             self.draw_peek(p, m, cx);
@@ -339,6 +369,17 @@ impl PlayerScreen {
             return;
         }
         glass::over_video(p, r, r.h / 2.0);
+        if c.id == OSD_LIVE {
+            if hot {
+                glass::lens(p, r, r.h / 2.0);
+            }
+            // Red at live, grey behind it.
+            let live = behind_live(st).is_none();
+            let ink = Look { focused: hot, ..Default::default() }.ink();
+            ui::fill(p, Rect::new(r.x + 24.0, cy_of(r) - 7.0, 14.0, 14.0), 7.0, if live { ui::accent() } else { [0.55, 0.55, 0.57, 1.0] });
+            ui::text_tabular(p, m, &live_label(st), r.x + 24.0 + LIVE_DOT, cy_of(r) - 17.0, 26, ink, ui::ALIGN_LEFT, true);
+            return;
+        }
         let (kind, look) = face(c.id, self, cx);
         let look = Look { focused: hot, ..look };
         let (cx_, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
@@ -380,6 +421,7 @@ impl PlayerScreen {
         let name = match c.id {
             OSD_COMMENTS if super::super::live_chat::available(cx).is_some() => crate::i18n::tr("Live chat").to_string(),
             OSD_CHANNEL if !cx.views.player.author.is_empty() => crate::i18n::tr("Open {}").replace("{}", &cx.views.player.author),
+            OSD_LIVE if behind_live(cx.views.player).is_none() => crate::i18n::tr("You are watching live").to_string(),
             OSD_REPEAT => crate::i18n::tr(cx.views.store.settings.playback_mode.label()).to_string(),
             i => osd_label(i, cx),
         };
@@ -393,17 +435,19 @@ impl PlayerScreen {
 
     /// The time over the seek bar with the chapter after it, and under the bar the picture's
     /// quality and when the video ends.
-    fn draw_time(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, free: f32) {
+    fn draw_time(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, free: f32, compact: bool) {
         let st = cx.views.player;
         let s = &cx.views.store.settings;
         let y = ROW_Y + 18.0;
         if st.live {
-            let behind = st.live_edge_ms.saturating_sub(st.position_ms);
-            if behind < 20_000 {
-                ui::fill(p, Rect::new(LEFT, y + 12.0, 14.0, 14.0), 7.0, ui::accent());
-                ui::text(p, "LIVE", LEFT + 26.0, y, 28, ui::WHITE, ui::ALIGN_LEFT, true);
-            } else {
-                ui::text_tabular(p, m, &crate::i18n::tr("{} behind live").replace("{}", &ui::fmt_time(behind)), LEFT, y, 28, ui::WHITE, ui::ALIGN_LEFT, true);
+            // With the buttons on screen it is one of them (`OSD_LIVE`).
+            if compact {
+                let mut x = LEFT;
+                if behind_live(st).is_none() {
+                    ui::fill(p, Rect::new(x, y + 12.0, 14.0, 14.0), 7.0, ui::accent());
+                    x += LIVE_DOT;
+                }
+                ui::text_tabular(p, m, &live_label(st), x, y, 28, ui::WHITE, ui::ALIGN_LEFT, true);
             }
         } else {
             // Where a seek waiting for OK goes, else the playhead.
@@ -556,6 +600,16 @@ mod tests {
         assert_eq!(across(&bare, OSD_PLAY, 1), None);
         let failed = place(&[OSD_OPTIONS], &[OSD_LIKE], false, false, 0.0);
         assert_eq!(across(&failed, OSD_OPTIONS, 1), Some(OSD_LIKE));
+    }
+
+    #[test]
+    fn behind_live_is_told_from_the_usual_delay() {
+        let st = |live, position_ms| crate::player::Status { live, position_ms, live_edge_ms: 100_000, ..Default::default() };
+        assert_eq!(behind_live(&st(true, 88_000)), None);
+        assert_eq!(behind_live(&st(true, 40_000)), Some(60_000));
+        assert_eq!(behind_live(&st(false, 40_000)), None);
+        assert_eq!(live_label(&st(true, 88_000)), "LIVE");
+        assert_eq!(live_label(&st(true, 40_000)), "1:00 behind live");
     }
 
     #[test]

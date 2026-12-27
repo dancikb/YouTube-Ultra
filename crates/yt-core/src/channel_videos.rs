@@ -96,6 +96,12 @@ pub fn search(api: &Api<'_>, channel_id: &str, query: &str, continuation: Option
     let mut out = crate::parse::page(&browse(api, body)?);
     // Its playlists come among the videos; the page is for finding a video.
     out.shelves.iter_mut().for_each(|s| s.items.retain(|i| !matches!(i.kind, ItemKind::Playlist | ItemKind::Mix | ItemKind::Channel)));
+    // As on the channel's other lists, its name is not on every card.
+    for i in out.shelves.iter_mut().flat_map(|s| s.items.iter_mut()) {
+        if i.lines.first() == i.channel.as_ref() {
+            i.lines.remove(0);
+        }
+    }
     Ok(out)
 }
 

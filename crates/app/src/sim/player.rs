@@ -163,7 +163,8 @@ impl Player {
         if !matches!(s.phase, Phase::Playing | Phase::Paused | Phase::Ended) {
             return;
         }
-        s.position_ms = (s.position_ms as i64 + delta_ms).clamp(0, (s.duration_ms as i64 - 1000).max(0)) as u64;
+        let end = if s.live { s.live_edge_ms as i64 - 12_000 } else { s.duration_ms as i64 - 1000 };
+        s.position_ms = (s.position_ms as i64 + delta_ms).clamp(0, end.max(0)) as u64;
         if s.phase == Phase::Ended {
             s.phase = Phase::Playing;
         }
@@ -182,6 +183,10 @@ fn clock(status: &Mutex<Status>, generation: &AtomicU64, gen: u64) {
     while generation.load(Ordering::SeqCst) == gen {
         std::thread::sleep(std::time::Duration::from_millis(TICK_MS));
         let mut s = status.lock().unwrap();
+        // A live stream goes on while the video stands.
+        if s.live && matches!(s.phase, Phase::Playing | Phase::Paused) {
+            s.live_edge_ms += TICK_MS;
+        }
         if s.phase != Phase::Playing {
             continue;
         }

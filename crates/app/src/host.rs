@@ -126,6 +126,8 @@ pub enum YtArg {
     ProblemReport,
     /// The live chat of the live stream playing, beside it.
     LiveChat,
+    /// A question with two answers.
+    Ask(Question),
 }
 
 impl ScreenArg for YtArg {
@@ -174,6 +176,7 @@ impl ScreenArg for YtArg {
             YtArg::WhatsNew => 45,
             YtArg::ProblemReport => 33,
             YtArg::LiveChat => 21,
+            YtArg::Ask(_) => 52,
         })
     }
     fn title(&self) -> Option<&str> {
@@ -192,6 +195,15 @@ impl LogicalState for YtArg {
     fn probe(&self, out: &mut String) {
         out.push_str(&format!("{self:?}"));
     }
+}
+
+/// A question the app asks before it changes something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Question {
+    /// A video of Watch later was watched to its end: out of the list?
+    WatchLaterEnded { video_id: String, title: String },
+    /// Watch later's "Remove watched".
+    TidyWatchLater,
 }
 
 /// What a PIN entry is for.
@@ -272,6 +284,9 @@ pub enum UserAction {
     /// for a subscribed channel; "all" also keeps it on the Notifications list here.
     BellChoice { channel_id: String, name: String, state: String, label: String, options: Vec<yt_core::actions::NotificationOption> },
     WatchLater(String),
+    WatchLaterRemove(String),
+    /// Every watched video out of Watch later.
+    WatchLaterTidy,
     /// Add (true) or remove a video from a playlist.
     Playlist { playlist_id: String, video_id: String, add: bool },
     NewPlaylist { title: String, video_id: String },
@@ -482,6 +497,7 @@ impl Mounter<YtHost> for Mount {
             YtArg::PlayerMenu => Box::new(screens::menu::MenuScreen::player(entry, cx)),
             YtArg::SpeedMenu => Box::new(screens::menu::MenuScreen::speeds(entry, cx)),
             YtArg::SleepMenu => Box::new(screens::menu::MenuScreen::sleep(entry, cx)),
+            YtArg::Ask(q) => Box::new(screens::menu::MenuScreen::question(entry, q, cx)),
             YtArg::DownloadsClear => Box::new(screens::menu::MenuScreen::downloads_clear(entry, cx)),
             YtArg::Download(w) => Box::new(screens::menu::MenuScreen::download(entry, w.clone(), cx)),
             YtArg::SubtitleMenu => Box::new(screens::menu::MenuScreen::subtitles(entry, cx)),
@@ -538,7 +554,9 @@ enum Work {
     Suggestions(u64, Vec<String>),
     /// A sign-in worker's progress: (its run number, state). Only the latest run's count.
     SignIn(u32, SignIn),
+    /// Videos went out of Watch later, or one may (of `account_epoch` when asked).
     /// A YouTube playlist's videos, read for "Copy to this TV": (title, videos or the error).
+    WatchLater(u64, Result<crate::watch_later::Tidied, String>),
     CopiedToTv(String, Result<Vec<yt_core::local_playlists::Video>, String>),
     /// A window of the play queue's YouTube playlist (`asked`: the token it was asked with, None
     /// for its first), or the error, for the queue `gen` (`AppRig::queue_gen`) it was asked for.
@@ -683,6 +701,11 @@ pub struct AppRig {
     pub pending_phone: Option<String>,
     /// Another account came while the full-screen player was open: its page is to close.
     pub close_player: bool,
+    /// To be asked on the next frame.
+    pub question: Option<Question>,
+    /// The video whose end was looked at for Watch later.
+    ended_video: String,
+    ended_title: String,
     /// The page on top (set by the frame loop each frame), and the "More from" lookup on its way
     /// with the page it was asked on: its answer opens nothing once the viewer went elsewhere.
     pub page_top: Option<plx_machine::machine::EntryId>,
@@ -907,6 +930,9 @@ impl AppRig {
             phone_video: None,
             pending_phone: None,
             close_player: false,
+            question: None,
+            ended_video: String::new(),
+            ended_title: String::new(),
             page_top: None,
             more_from: None,
             speed_picked: false,
@@ -1997,6 +2023,7 @@ impl AppRig {
             self.store.sleep = None;
         }
         self.follow_queue();
+        self.watch_later_ended();
         self.mini_ended();
         // Sleep timer (`store::SleepTimer`): ended above when the viewer left the player, else
         // warns, restarts or pauses.
@@ -2239,6 +2266,12 @@ impl AppRig {
                         self.account_changed();
                     } else {
                         self.refresh_accounts();
+                    }
+                    out.push((addr, YtMsg::Acted));
+                }
+                Work::WatchLater(epoch, r) => {
+                    if epoch == self.account_epoch {
+                        self.watch_later_tidied(r);
                     }
                     out.push((addr, YtMsg::Acted));
                 }
@@ -2618,6 +2651,49 @@ impl AppRig {
                 self.store.feeds.remove(&key);
             } else {
                 self.store.drop_unwanted(&key);
+            }
+        }
+    }
+
+    /// A video watched to its end leaves Watch later, or the viewer is asked, as set.
+    fn watch_later_ended(&mut self) {
+        if self.player_view.phase != Phase::Ended || self.ended_video == self.player_view.video_id {
+            return;
+        }
+        self.ended_video = self.player_view.video_id.clone();
+        self.ended_title = self.player_view.title.clone();
+        let how = self.store.settings.watch_later_ended.as_str();
+        if how == crate::watch_later::KEEP || !self.store.full_account() || self.ended_video.is_empty() {
+            return;
+        }
+        let (video, ask, epoch) = (self.ended_video.clone(), how == crate::watch_later::ASK, self.account_epoch);
+        self.spawn(MachineId::Nav, "watch later", move |s| {
+            Work::WatchLater(epoch, with_session(s, |s| crate::watch_later::ended(s, &video, ask)).map_err(|e| format!("{e:#}")))
+        });
+    }
+
+    /// What became of Watch later.
+    fn watch_later_tidied(&mut self, r: Result<crate::watch_later::Tidied, String>) {
+        use crate::watch_later::Tidied;
+        let tr = crate::i18n::tr;
+        match r {
+            Ok(Tidied::Nothing) => {}
+            Ok(Tidied::Ask(video_id)) => {
+                let title = self.ended_title.clone();
+                self.question = Some(Question::WatchLaterEnded { video_id, title });
+            }
+            Ok(Tidied::Removed(ids)) => {
+                self.store.out_of_watch_later(&ids);
+                let msg = match ids.len() {
+                    0 => tr("No watched videos in Watch later").to_string(),
+                    1 => tr("Removed from Watch later").to_string(),
+                    n => tr("{} videos removed from Watch later").replace("{}", &n.to_string()),
+                };
+                self.store.toast(msg, self.now_ms);
+            }
+            Err(e) => {
+                crate::log(&format!("watch later: {e}"));
+                self.store.toast(tr("Could not change Watch later"), self.now_ms);
             }
         }
     }
@@ -3618,6 +3694,8 @@ fn run_action(session: &Mutex<Option<yt_core::session::Session>>, a: &UserAction
             s.set_notifications(&o.params)?;
             Ok(crate::i18n::tr("Notifications: {}").replace("{}", crate::i18n::tr(label)))
         }),
+        // Sent apart (`Work::WatchLater`).
+        UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy => Ok(String::new()),
         UserAction::WatchLater(v) => with_session(session, |s| s.watch_later_add(v)).map(|_| "Saved to Watch later".to_string()),
         UserAction::Playlist { playlist_id, video_id, add } => with_session(session, |s| {
             if *add {
@@ -4465,6 +4543,23 @@ impl Rig<YtHost> for AppRig {
             YtFx::Act(UserAction::CopyToTv { browse_id, title }) => {
                 self.store.toast(crate::i18n::tr("Copying the playlist\u{2026}"), self.now_ms);
                 self.spawn(from, "copy", move |s| Work::CopiedToTv(title, with_session(s, |se| playlist_videos(se, &browse_id)).map_err(|e| format!("{e:#}"))));
+            }
+            YtFx::Act(action @ (UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy)) => {
+                let epoch = self.account_epoch;
+                if matches!(action, UserAction::WatchLaterTidy) {
+                    self.store.toast(crate::i18n::tr("Looking through Watch later\u{2026}"), self.now_ms);
+                }
+                self.spawn(from, "watch later", move |s| {
+                    use crate::watch_later as wl;
+                    let r = with_session(s, |s| match &action {
+                        UserAction::WatchLaterRemove(v) => s.watch_later_remove(v).map(|_| wl::Tidied::Removed(vec![v.clone()])),
+                        _ => {
+                            let (resume, watched) = (yt_core::memory::PlayerMemory::load(), yt_core::watched::Watched::load());
+                            wl::remove_watched(s, |it| crate::store::is_watched(it, &resume, &watched))
+                        }
+                    });
+                    Work::WatchLater(epoch, r.map_err(|e| format!("{e:#}")))
+                });
             }
             YtFx::Act(action) => {
                 // Optimistic local state, so the UI reflects the action before YouTube's reads catch

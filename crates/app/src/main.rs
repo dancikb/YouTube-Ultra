@@ -57,6 +57,7 @@ mod textin;
 mod tvhealth;
 mod ui;
 mod update;
+mod watch_later;
 mod whats_new;
 mod words;
 #[cfg_attr(feature = "sim", allow(dead_code))] // engine A and B's parts are used by the TV build only
@@ -888,6 +889,12 @@ fn main() {
                 l.tick(&rig.player_view, now);
             }
 
+            // Something to ask the viewer (a video of Watch later has ended).
+            if foreground && d.top_screen().map(|s| s.name()) != Some("menu") {
+                if let Some(q) = rig.question.take() {
+                    d.request(MachineId::Nav, NavOp::Present(YtArg::Ask(q)));
+                }
+            }
             // The automatic update check found a newer version: ask, on a list screen (never over a
             // video; the question waits until the player is closed).
             if !rig.player.active() && matches!(d.top_screen().map(|s| s.name()), Some("browse" | "feed")) && update::take_prompt(rig.store.settings.auto_update) {

@@ -230,7 +230,10 @@ pub fn play(s: &mut Status, video_id: &str, start_ms: u64) {
     s.live = it.kind == ItemKind::Live;
     s.duration_ms = if s.live { 0 } else { 971_000 };
     s.position_ms = if start_ms > 2000 { start_ms } else { 0 };
-    s.live_edge_ms = s.position_ms;
+    if s.live {
+        s.position_ms = 1_800_000;
+    }
+    s.live_edge_ms = s.position_ms + 12_000;
     s.age_restricted = Some(false);
     s.qualities = vec![(2160, 60), (1440, 60), (1080, 60), (720, 60), (480, 30), (360, 30)];
     (s.width, s.height, s.fps) = (1920, 1080, 60);

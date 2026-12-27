@@ -793,6 +793,16 @@ impl Store {
         }
     }
 
+    /// These videos are out of Watch later: their cards leave its page.
+    pub fn out_of_watch_later(&mut self, ids: &[String]) {
+        for (_, f) in self.feeds.iter_mut().filter(|(k, _)| crate::watch_later::is_page(k)) {
+            while let Some(i) = f.cards.iter().position(|c| ids.contains(&c.item.id)) {
+                f.remove_card(i);
+                f.gen += 1;
+            }
+        }
+    }
+
     /// Loading more of the row that asked with `token` (row `row` then) failed: it stops asking
     /// (until the feed reloads). No other row is touched, whatever stands at `row` now.
     pub fn fail_shelf(&mut self, k: &FeedKey, row: usize, token: &str) {
@@ -1182,7 +1192,7 @@ impl<'a> Filter<'a> {
         if self.s.hide_members_only && it.members_only {
             return false;
         }
-        if self.hide_watched && it.progress.is_some_and(|p| p >= 90) {
+        if self.hide_watched && it.progress.is_some_and(|p| p >= WATCHED_PERCENT) {
             return false;
         }
         if let Some(ch) = &it.channel {
@@ -1198,6 +1208,8 @@ impl<'a> Filter<'a> {
 pub const CONTINUE_WATCHING: &str = "Continue watching";
 /// Cards in that row at most.
 const CONTINUE_WATCHING_MAX: usize = 20;
+/// The progress from which a video counts as watched for hiding it.
+const WATCHED_PERCENT: u8 = 90;
 /// YouTube's progress from which a video of the history counts as finished (its end screen and
 /// credits are seldom watched).
 const HISTORY_FINISHED_PERCENT: u8 = 95;
@@ -1247,6 +1259,11 @@ fn decorate(it: &Item, resume: &yt_core::memory::PlayerMemory, watched: &yt_core
         out.progress = local_progress(resume, it);
     }
     out
+}
+
+/// Watched, as a card shows it: by YouTube's progress, by this TV's, or marked as watched here.
+pub fn is_watched(it: &Item, resume: &yt_core::memory::PlayerMemory, watched: &yt_core::watched::Watched) -> bool {
+    decorate(it, resume, watched, &mut HashMap::new()).progress.is_some_and(|p| p >= WATCHED_PERCENT)
 }
 
 /// A card's picture: the item's thumbnail, or YouTube's frame from the start / middle / end of

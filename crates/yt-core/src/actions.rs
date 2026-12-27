@@ -99,6 +99,12 @@ pub fn remove_video_body(playlist_id: &str, video_id: &str) -> Value {
     json!({ "playlistId": playlist_id, "actions": [{ "removedVideoId": video_id, "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID" }] })
 }
 
+/// Removes several videos of a playlist by their ids.
+pub fn remove_videos_body(playlist_id: &str, video_ids: &[&str]) -> Value {
+    let actions: Vec<Value> = video_ids.iter().map(|v| json!({ "removedVideoId": v, "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID" })).collect();
+    json!({ "playlistId": playlist_id, "actions": actions })
+}
+
 /// Removes one entry of a playlist by its `setVideoId` (what the playlist's own menu sends).
 pub fn remove_entry_body(playlist_id: &str, set_video_id: &str, params: Option<&str>) -> Value {
     let mut b = json!({ "playlistId": playlist_id, "actions": [{ "setVideoId": set_video_id, "action": "ACTION_REMOVE_VIDEO" }] });
@@ -677,6 +683,11 @@ impl Session {
         self.signed_raw("browse/edit_playlist", remove_video_body(playlist_id, video_id)).map(drop)
     }
 
+    /// Takes several videos out at once.
+    pub fn remove_many_from_playlist(&mut self, playlist_id: &str, video_ids: &[&str]) -> Result<()> {
+        self.signed_raw("browse/edit_playlist", remove_videos_body(playlist_id, video_ids)).map(drop)
+    }
+
     pub fn rename_playlist(&mut self, playlist_id: &str, name: &str) -> Result<()> {
         self.signed_raw("browse/edit_playlist", rename_playlist_body(playlist_id, name)).map(drop)
     }
@@ -785,6 +796,10 @@ mod tests {
         assert_eq!(percent_decode("bad%G1%"), "bad%G1%");
         assert_eq!(params_body("p"), json!({"params":"p"}));
         assert_eq!(get_add_to_playlist_body(&["v"]), json!({"videoIds":["v"]}));
+        assert_eq!(
+            remove_videos_body("WL", &["a", "b"]),
+            json!({"playlistId":"WL","actions":[{"removedVideoId":"a","action":"ACTION_REMOVE_VIDEO_BY_VIDEO_ID"},{"removedVideoId":"b","action":"ACTION_REMOVE_VIDEO_BY_VIDEO_ID"}]})
+        );
         assert_eq!(
             add_video_body("WL", "v"),
             json!({"playlistId":"WL","actions":[{"addedVideoId":"v","action":"ACTION_ADD_VIDEO"}]})

@@ -542,6 +542,8 @@ pub struct Settings {
     pub hide_shorts_channels: bool,
     pub hide_watched_notifications: bool,
     pub hide_watched_watch_later: bool,
+    /// A video of Watch later that was watched to its end: "keep", "ask" or "remove".
+    pub watch_later_ended: String,
     /// Shorts hidden in every list (channel pages and history too).
     pub hide_shorts_everywhere: bool,
     pub hide_watched_home: bool,
@@ -779,6 +781,7 @@ impl Default for Settings {
             hide_shorts_channels: false,
             hide_watched_notifications: false,
             hide_watched_watch_later: false,
+            watch_later_ended: crate::watch_later::KEEP.into(),
             hide_shorts_everywhere: false,
             hide_watched_home: false,
             continue_watching_home: false,

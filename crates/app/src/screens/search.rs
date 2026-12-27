@@ -730,7 +730,7 @@ impl Screen<YtHost> for SearchScreen {
         } else {
             crate::glass::panel(p, field, field.h / 2.0);
         }
-        let glyph = if self.naming.is_none() { ui::icon::Kind::Search } else { ui::icon::Kind::Pencil };
+        let glyph = if matches!(self.naming, None | Some(NamePurpose::ChannelSearch(..))) { ui::icon::Kind::Search } else { ui::icon::Kind::Pencil };
         ui::icon::draw(p, glyph, Rect::new(field.x + 34.0, field.y + 28.0, 36.0, 36.0), ui::DIM, false);
         // The query as typed (its end, with the cursor, when it is longer than the field).
         let room = field.w - 140.0;

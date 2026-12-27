@@ -643,6 +643,11 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Opt("Hide watched videos in Watch later", |s| on_off(s.hide_watched_watch_later), |s, _| {
                 s.hide_watched_watch_later = !s.hide_watched_watch_later
             }),
+            Opt("When a Watch later video ends", |s| match s.watch_later_ended.as_str() {
+                crate::watch_later::ASK => "Ask".into(),
+                crate::watch_later::REMOVE => "Remove it".into(),
+                _ => "Keep it".into(),
+            }, |s, d| cycle_str(crate::watch_later::CHOICES, &mut s.watch_later_ended, d)),
             Opt("Hide upcoming streams on Home", |s| on_off(s.hide_upcoming_home), |s, _| s.hide_upcoming_home = !s.hide_upcoming_home),
             Opt("Hide upcoming streams in Subscriptions", |s| on_off(s.hide_upcoming_subscriptions), |s, _| {
                 s.hide_upcoming_subscriptions = !s.hide_upcoming_subscriptions
@@ -1793,6 +1798,7 @@ fn hint(it: &Item) -> Option<&'static str> {
             "DeArrow thumbnails" => "A frame of the video in place of a made-up thumbnail.",
             "Screen dimming amount" => "How dark the player's Screen dimming button makes the picture; 100 % is black, for listening.",
             "Blank screen when idle (OLED)" => "A still page goes black after this long without a key, to spare the panel.",
+            "When a Watch later video ends" => "Once watched to the end, a video can leave the Watch later list of your YouTube account.",
             "Blocked words" => "Hides videos with a word or phrase in their title from Home, Subscriptions, search and suggestions.",
             "Hide AI channels (AiSList)" => "Leaves out channels on the community list of AI-made videos.",
             "Hide tab labels" => "Only the icons in the tab bar; the selected tab keeps its name.",
