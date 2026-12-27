@@ -209,6 +209,8 @@ pub struct Status {
     pub fps: u32,
     /// YouTube marks the video as containing paid promotion.
     pub paid_promotion: bool,
+    /// A finished live stream (or premiere): it may have a chat replay.
+    pub was_live: bool,
     /// Age-restricted (`Resolved::age_restricted`): `None` until the video is resolved.
     pub age_restricted: Option<bool>,
     /// Engine B: paused while the download catches up (since this app time, ms), the picture
@@ -855,6 +857,11 @@ fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// A finished live stream or premiere.
+pub fn was_live(r: &yt_core::streams::Resolved) -> bool {
+    !r.is_live && !r.is_upcoming && r.raw["videoDetails"]["isLiveContent"].as_bool() == Some(true)
+}
+
 /// A download has one quality: it is played whatever quality the settings ask of a stream. One in
 /// VP9 or AV1 (above 1080p) goes to engine B, the only one of the two that takes it.
 #[cfg(not(feature = "sim"))]
@@ -966,6 +973,7 @@ fn run(
         s.author = resolved.author.clone();
         s.duration_ms = resolved.length_secs * 1000;
         s.paid_promotion = resolved.raw.get("paidContentOverlay").is_some();
+        s.was_live = was_live(&resolved);
         s.age_restricted = resolved.age_restricted;
         // The track engine A's manifest plays (a dubbed track has a loudness of its own); a live
         // stream plays YouTube's HLS renditions, which the player response's figure describes.

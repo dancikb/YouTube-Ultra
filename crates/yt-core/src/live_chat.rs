@@ -54,6 +54,9 @@ pub struct ChatMessage {
     /// When it was sent, in seconds since 1970 (`timestampUsec`; `None` when not given).
     #[serde(default)]
     pub sent_secs: Option<i64>,
+    /// In a finished stream's chat replay: when it came, in the video's time.
+    #[serde(default)]
+    pub at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -66,6 +69,17 @@ pub struct LiveChatPage {
     pub continuation: Option<String>,
     /// How long YouTube asks to wait before the next request.
     pub timeout_ms: Option<u64>,
+    /// The page is from a chat replay: this asks for the messages around another place in it.
+    #[serde(default)]
+    pub seek: Option<String>,
+}
+
+/// The chat a video's watch page offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstChat {
+    pub token: String,
+    /// A finished stream's (asked with [`fetch_replay`]).
+    pub replay: bool,
 }
 
 impl Session {
@@ -85,35 +99,45 @@ pub fn fetch(http: &reqwest::blocking::Client, cfg: &TvConfig, continuation: &st
 /// The first continuation of a video's live chat, from the web client's watch page (with the web
 /// client settings `comment_threads` keeps; a fixed version if they cannot be read). None: the
 /// video has no live chat (not live, or the chat is off).
-pub fn first_continuation(http: &reqwest::blocking::Client, video_id: &str) -> Result<Option<String>> {
+pub fn first_continuation(http: &reqwest::blocking::Client, video_id: &str) -> Result<Option<FirstChat>> {
+    Ok(chat_of_watch_page(&web(http, "next", json!({ "videoId": video_id }))?))
+}
+
+/// The messages of a finished stream's chat around `at_ms` of the video (with a page's `seek`
+/// token or the watch page's), or the ones that follow a page (with its `continuation`). Asked as
+/// the web client, which its tokens belong to.
+pub fn fetch_replay(http: &reqwest::blocking::Client, continuation: &str, at_ms: u64) -> Result<LiveChatPage> {
+    let body = json!({ "continuation": continuation, "currentPlayerState": { "playerOffsetMs": at_ms.to_string() } });
+    Ok(parse_live_chat(&web(http, "live_chat/get_live_chat_replay", body)?))
+}
+
+/// One request of the web client, without an account.
+fn web(http: &reqwest::blocking::Client, endpoint: &str, mut body: Value) -> Result<Value> {
     let ctx = crate::comment_threads::context(http, false)
         .unwrap_or_else(|_| json!({ "client": { "clientName": "WEB", "clientVersion": WEB_VERSION, "hl": "en", "gl": "US" } }));
     let version = ctx["client"]["clientVersion"].as_str().unwrap_or(WEB_VERSION).to_string();
-    let resp: Value = http
-        .post("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+    body["context"] = ctx;
+    Ok(http
+        .post(format!("https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"))
         .header("User-Agent", crate::comment_threads::UA)
         .header("X-YouTube-Client-Name", "1")
         .header("X-YouTube-Client-Version", version)
-        .json(&json!({ "context": ctx, "videoId": video_id }))
+        .json(&body)
         .send()?
         .error_for_status()?
-        .json()?;
-    Ok(chat_of_watch_page(&resp))
+        .json()?)
 }
 
 /// A web client version known to answer, for when the home page's cannot be read.
 const WEB_VERSION: &str = "2.20251101.00.00";
 
 /// The live chat continuation of a web watch page: its conversation bar's (the "Top chat" view,
-/// as the web site opens with). A finished stream's chat replay is left out: `get_live_chat`
-/// does not serve it.
-pub fn chat_of_watch_page(resp: &Value) -> Option<String> {
+/// as the web site opens with).
+pub fn chat_of_watch_page(resp: &Value) -> Option<FirstChat> {
     let bar = &resp["contents"]["twoColumnWatchNextResults"]["conversationBar"];
     let r = bar.get("liveChatRenderer")?;
-    if r["isReplay"].as_bool() == Some(true) {
-        return None;
-    }
-    continuation(&r["continuations"]).map(|(t, _)| t)
+    let replay = r["isReplay"].as_bool() == Some(true);
+    continuation(&r["continuations"]).map(|(token, _)| FirstChat { token, replay })
 }
 
 pub fn parse_live_chat(resp: &Value) -> LiveChatPage {
@@ -126,6 +150,7 @@ pub fn parse_live_chat(resp: &Value) -> LiveChatPage {
         page.continuation = Some(token);
         page.timeout_ms = timeout;
     }
+    page.seek = c["continuations"].as_array().into_iter().flatten().find_map(|x| x["playerSeekContinuationData"]["continuation"].as_str()).map(str::to_string);
     page
 }
 
@@ -136,9 +161,12 @@ fn action(a: &Value, page: &mut LiveChatPage) {
         page.removed.push(id.to_string());
     } else if let Some(r) = a.get("replayChatItemAction") {
         // A finished stream's chat replay wraps the same actions.
+        let first = page.messages.len();
         for x in r["actions"].as_array().into_iter().flatten() {
             action(x, page);
         }
+        let at = r["videoOffsetTimeMsec"].as_str().and_then(|t| t.parse().ok());
+        page.messages[first..].iter_mut().for_each(|m| m.at_ms = at);
     }
 }
 
@@ -199,6 +227,7 @@ fn base(r: &Value, kind: Kind) -> ChatMessage {
         role: role(&r["authorBadges"]),
         color: None,
         sent_secs: sent_secs(r),
+        at_ms: None,
     }
 }
 
@@ -352,13 +381,31 @@ mod tests {
         let mut s = Session::new().unwrap();
         let found = s.search("news", Some("EgJAAQ%3D%3D")).unwrap();
         let ids: Vec<String> = found.shelves.iter().flat_map(|sh| sh.items.iter()).filter(|i| i.kind == crate::model::ItemKind::Live).map(|i| i.id.clone()).take(5).collect();
-        let token = ids.iter().find_map(|id| first_continuation(&s.http, id).ok().flatten()).expect("a live stream offers its chat");
-        let p = s.live_chat(&token).unwrap();
+        let token = ids.iter().find_map(|id| first_continuation(&s.http, id).ok().flatten().filter(|c| !c.replay)).expect("a live stream offers its chat");
+        let p = s.live_chat(&token.token).unwrap();
         eprintln!("first: {} messages ({} with the time sent), wait {:?}", p.messages.len(), p.messages.iter().filter(|m| m.sent_secs.is_some()).count(), p.timeout_ms);
         assert!(p.continuation.is_some());
         let p2 = s.live_chat(p.continuation.as_deref().unwrap()).unwrap();
         eprintln!("second: {} messages, wait {:?}", p2.messages.len(), p2.timeout_ms);
         assert!(p2.continuation.is_some());
+    }
+
+    /// Against YouTube: a finished stream's chat, from its start and around the tenth minute.
+    #[test]
+    #[ignore]
+    fn live_replay_chat() {
+        let dir = std::env::temp_dir().join("ytnative-live-chat-test");
+        let _ = std::fs::create_dir_all(&dir);
+        crate::paths::set_data_dir(dir);
+        let s = Session::new().unwrap();
+        let first = first_continuation(&s.http, &std::env::var("LIVE_ID").unwrap_or("H0i9ELD8A9g".into())).unwrap().expect("a chat");
+        assert!(first.replay);
+        let p = fetch_replay(&s.http, &first.token, 600_000).unwrap();
+        let times = |p: &LiveChatPage| p.messages.iter().filter_map(|m| m.at_ms).collect::<Vec<_>>();
+        eprintln!("{:?}", times(&p));
+        assert!(!p.messages.is_empty() && p.seek.is_some());
+        let next = fetch_replay(&s.http, p.continuation.as_deref().unwrap(), 600_000).unwrap();
+        assert!(times(&next).first() >= times(&p).last(), "the next page follows");
     }
 
     #[test]
@@ -370,22 +417,22 @@ mod tests {
             }
             json!({"contents": {"twoColumnWatchNextResults": {"conversationBar": {"liveChatRenderer": r}}}})
         };
-        assert_eq!(chat_of_watch_page(&bar(json!({}))).as_deref(), Some("FIRST"));
-        assert_eq!(chat_of_watch_page(&bar(json!({"isReplay": true}))), None);
+        assert_eq!(chat_of_watch_page(&bar(json!({}))), Some(FirstChat { token: "FIRST".into(), replay: false }));
+        assert_eq!(chat_of_watch_page(&bar(json!({"isReplay": true}))), Some(FirstChat { token: "FIRST".into(), replay: true }));
         assert_eq!(chat_of_watch_page(&json!({"contents": {"twoColumnWatchNextResults": {}}})), None);
     }
 
     #[test]
     fn replay_actions_are_read() {
         let v = json!({"continuationContents": {"liveChatContinuation": {
-            "continuations": [{"liveChatReplayContinuationData": {"continuation": "R"}}],
-            "actions": [{"replayChatItemAction": {"actions": [{"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {
+            "continuations": [{"liveChatReplayContinuationData": {"continuation": "R"}}, {"playerSeekContinuationData": {"continuation": "S"}}],
+            "actions": [{"replayChatItemAction": {"videoOffsetTimeMsec": "61500", "actions": [{"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {
                 "id": "r1", "authorName": {"simpleText": "A"}, "message": {"runs": [{"text": "old"}]}
             }}}}]}}]
         }}});
         let p = parse_live_chat(&v);
         assert_eq!(p.messages.len(), 1);
-        assert_eq!(p.messages[0].text, "old");
+        assert_eq!((p.messages[0].text.as_str(), p.messages[0].at_ms, p.seek.as_deref()), ("old", Some(61_500), Some("S")));
         assert_eq!((p.continuation.as_deref(), p.timeout_ms), (Some("R"), None));
     }
 }

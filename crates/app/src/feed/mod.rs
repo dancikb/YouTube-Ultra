@@ -166,6 +166,7 @@ impl FeedPlayer {
             audio_tracks,
             audio_track,
             paid_promotion,
+            was_live: crate::player::was_live(&resolved),
             age_restricted: resolved.age_restricted,
             phase: Phase::Loading,
             rate: 1.0,

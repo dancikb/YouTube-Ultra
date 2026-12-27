@@ -63,6 +63,13 @@ pub fn available(cx: &Cx<'_, YtHost>) -> Option<(String, Option<String>)> {
     Some((st.video_id.clone(), token))
 }
 
+/// The video is a finished stream, whose chat may have been kept: its id.
+pub fn replay_available(cx: &Cx<'_, YtHost>) -> Option<String> {
+    let s = &cx.views.store.settings;
+    let st = cx.views.player;
+    (st.was_live && s.live_chat && !s.child_mode && !cx.views.store.kids && !st.video_id.is_empty() && available(cx).is_none()).then(|| st.video_id.clone())
+}
+
 /// Height of one message: author line, every text line, the padding around them.
 fn message_h(lines: usize) -> f32 {
     8.0 + HEAD + lines as f32 * LINE + 8.0
@@ -182,7 +189,7 @@ impl Machine<YtHost> for LiveChatScreen {
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Handled {
         match ev {
             ScreenEvent::Mount => {
-                if let Some((video_id, token)) = available(cx) {
+                if let Some((video_id, token)) = available(cx).or_else(|| replay_available(cx).map(|v| (v, None))) {
                     fx.push(Fx::App(YtFx::LiveChat(Some((video_id, token)))));
                 }
                 let st = cx.views.player;
@@ -336,7 +343,8 @@ impl LiveChatScreen {
         // The fixed title and notes: faint after a few seconds (they would stay put for hours).
         let calm = cx.views.now_ms.wrapping_sub(self.opened_ms) >= BRIGHT_MS;
         crate::glass::side(p, PANEL);
-        ui::text(p, "Live chat", PANEL.x + 40.0, 44.0, 34, if calm { ui::FAINT } else { ui::WHITE }, ui::ALIGN_LEFT, true);
+        let replay = replay_available(cx).is_some();
+        ui::text(p, if replay { "Chat replay" } else { "Live chat" }, PANEL.x + 40.0, 44.0, 34, if calm { ui::FAINT } else { ui::WHITE }, ui::ALIGN_LEFT, true);
         let r = self.list.rect;
         ui::stop(f, self.list.key(0), r, r);
         let chat = &cx.views.store.live_chat;
@@ -344,7 +352,9 @@ impl LiveChatScreen {
         self.newest = msgs.last().map(key_of);
         if msgs.is_empty() {
             let msg = if chat.video_id != cx.views.player.video_id {
-                if available(cx).is_none() { "This video has no live chat" } else { "Loading\u{2026}" }
+                if available(cx).is_none() && !replay { "This video has no live chat" } else { "Loading\u{2026}" }
+            } else if chat.no_chat && replay {
+                "The chat of this stream was not kept"
             } else if chat.no_chat {
                 "This video has no live chat"
             } else if chat.ended {
@@ -404,9 +414,9 @@ impl LiveChatScreen {
             if let Some(g) = ground(m) {
                 ui::fill(p, row, 12.0, g);
             }
-            // When it was sent, faint at the end of the author line.
+            // When it was sent (in a replay, the video's time), faint at the end of the author line.
             let mut end = row.x + row.w - 20.0;
-            if let Some(t) = m.sent_secs.map(|t| super::common::clock_at(&f.cx.views, t)) {
+            if let Some(t) = m.at_ms.map(ui::fmt_time).or_else(|| m.sent_secs.map(|t| super::common::clock_at(&f.cx.views, t))) {
                 end -= ui::text_raw(p, &t, end, y + 8.0, 22, ui::FAINT, ui::ALIGN_RIGHT, false) + 16.0;
             }
             let mut x = row.x + 20.0;

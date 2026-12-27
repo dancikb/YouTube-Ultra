@@ -584,7 +584,7 @@ enum Work {
     IdentitiesSynced(bool),
     /// A live chat request's answer, for the polling generation that asked.
     /// `Ok(None)`: the video has no live chat.
-    LiveChat { gen: u64, page: Result<Option<yt_core::live_chat::LiveChatPage>, String> },
+    LiveChat { gen: u64, at_ms: u64, page: Result<Option<yt_core::live_chat::LiveChatPage>, String> },
 }
 
 /// A window of a YouTube playlist for the play queue: its title (the first window only), videos,
@@ -1728,8 +1728,8 @@ impl AppRig {
 
     /// One live chat request (it waits its turn on the worker; see `crate::live_chat`).
     fn spawn_live_chat(&mut self, from: MachineId, poll: crate::live_chat::Poll) {
-        let gen = poll.gen;
-        self.spawn(from, "live chat", move |s| Work::LiveChat { gen, page: crate::live_chat::run(s, poll) });
+        let (gen, at_ms) = (poll.gen, poll.at_ms);
+        self.spawn(from, "live chat", move |s| Work::LiveChat { gen, at_ms, page: crate::live_chat::run(s, poll) });
     }
 
     /// Main thread, once per frame: snapshot the player, move finished worker results into the
@@ -2324,8 +2324,8 @@ impl AppRig {
                     }
                     out.push((addr, YtMsg::VideoInfo));
                 }
-                Work::LiveChat { gen, page } => {
-                    if let Some(poll) = self.store.live_chat.apply(gen, page) {
+                Work::LiveChat { gen, at_ms, page } => {
+                    if let Some(poll) = self.store.live_chat.apply(gen, at_ms, page) {
                         self.spawn_live_chat(addr.to, poll);
                     }
                     out.push((addr, YtMsg::LiveChat));
@@ -2438,7 +2438,8 @@ impl AppRig {
         }
         // The live chat is polled only while its panel can be seen over its video playing.
         let shown = crate::live_chat::may_poll(self.screen_shown, &self.store.live_chat.video_id, &self.player_view.video_id, &self.player_view.phase);
-        if let Some(poll) = self.store.live_chat.set_active(shown) {
+        let pos = self.player_view.position_ms;
+        if let Some(poll) = self.store.live_chat.set_active(shown).or_else(|| self.store.live_chat.follow(pos)) {
             if let Some(to) = self.live_chat_from {
                 self.spawn_live_chat(to, poll);
             }
@@ -4763,7 +4764,7 @@ impl Rig<YtHost> for AppRig {
             YtFx::Toast(m) => self.store.toast(m, self.now_ms),
             YtFx::LiveChat(Some((video_id, token))) => {
                 self.live_chat_from = Some(from);
-                let poll = self.store.live_chat.open(&video_id, token.as_deref());
+                let poll = self.store.live_chat.open(&video_id, token.as_deref(), self.player_view.position_ms);
                 self.spawn_live_chat(from, poll);
             }
             YtFx::LiveChat(None) => self.store.live_chat.close(),

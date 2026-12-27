@@ -1131,6 +1131,8 @@ impl MenuScreen {
             }
             if super::live_chat::available(cx).is_some() {
                 acts.push((tr("Live chat").to_string(), Act::LiveChat));
+            } else if super::live_chat::replay_available(cx).is_some() {
+                acts.push((tr("Chat replay").to_string(), Act::LiveChat));
             }
             if !st.channel_id.is_empty() {
                 acts.push((tr("Open {}").replace("{}", &st.author), Act::OpenChannel(st.channel_id.clone())));
