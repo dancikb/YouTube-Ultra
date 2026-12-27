@@ -256,6 +256,8 @@ pub fn play(s: &mut Status, video_id: &str, start_ms: u64) {
         cues: (0..160).map(|i| yt_core::captions::Cue { start_ms: i * 6000, end_ms: i * 6000 + 4500, text: "The dough should feel\nlike your earlobe".into() }).collect(),
         second_cues: (0..160).map(|i| yt_core::captions::Cue { start_ms: i * 6000, end_ms: i * 6000 + 5500, text: "La masa debe sentirse como el l\u{f3}bulo de la oreja".into() }).collect(),
         second_language: "es".into(),
+        // One picture a sheet, for the frame over the seek bar.
+        levels: yt_core::storyboard::parse("demo:frame/$M|480#270#40#1#1#0#$M#demo"),
         ..Default::default()
     });
     s.phase = Phase::Playing;
