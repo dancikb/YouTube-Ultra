@@ -1,3 +1,4 @@
 - Fixed: video previews start sooner and no longer ask for parts of the video that YouTube refuses
 - Changed: a preview starts at most 10 seconds into the video
 - Changed: the problem report now says why a preview did not play
+- New: while seeking, the title of the chapter you are seeking to is shown above the preview picture
