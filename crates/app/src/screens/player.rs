@@ -8,7 +8,7 @@ use super::common;
 use crate::host::{YtArg, YtFx, YtHost};
 use crate::play_queue::PlayQueue;
 use crate::player::Phase;
-use crate::settings::{KeyPair, OkAction, PlaybackMode, PlayerStyle};
+use crate::settings::{KeyPair, OkAction, PlaybackMode};
 use crate::ui;
 use plx_machine::machine::{
     Canon, Cx, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputEvent, InputKind, Key, LogicalState, Machine, NavOp, ScreenEvent,
@@ -45,6 +45,8 @@ impl LogicalState for State {
         out.push_str(&self.0);
     }
 }
+
+pub(crate) mod hud;
 
 pub struct PlayerScreen {
     entry: EntryId,
@@ -93,22 +95,18 @@ pub struct PlayerScreen {
     back_armed: Option<u32>,
     /// The release of that first BACK is swallowed too.
     back_swallow_up: bool,
-    /// YouTube style: where each control was drawn last frame (pointer hits), and the seek bar.
-    yt_rects: Vec<(usize, Rect)>,
-    yt_bar: Rect,
-    /// SmartTube style: where Up / Down from the bar go (upper, lower), and where the hidden
-    /// controls open again: as in SmartTube, Up opens them on the upper row and Down on the lower
-    /// one (#42), in the column of the button last focused on either row (#48, #51). Up on the
-    /// upper row hides them, so Up shows them and Up again hides them.
-    osd_mem: (usize, usize),
+    /// The buttons as drawn last frame, for the pointer (none while they are hidden).
+    cells: Vec<hud::Cell>,
+    /// The last focused button of the row above the seek bar: Up from the bar goes back to it.
+    osd_mem: Option<usize>,
     /// The button whose menu or page is open over the player: focused again when it closes
     /// (`Uncover`), rather than the seek bar (#48).
     osd_back: Option<usize>,
-    /// SmartTube style: seeking from the bar shows only the bar and the times (and the storyboard
-    /// frame), as SmartTube's compact mode does, until another key than the seek keys is pressed.
+    /// Seeking from the bar shows only the bar and the times (and the storyboard frame), until
+    /// another key than the seek keys is pressed.
     compact: bool,
-    /// SmartTube style: a seek key held down speeds up 1.5 times every second, as in SmartTube:
-    /// (direction, when the step last grew, the step in ms). `seek_repeat`: this key is a repeat.
+    /// A seek key held down speeds up 1.5 times every second: (direction, when the step last
+    /// grew, the step in ms). `seek_repeat`: this key is a repeat.
     seek_run: Option<(i64, u32, i64)>,
     seek_repeat: bool,
     state: State,
@@ -141,9 +139,8 @@ impl PlayerScreen {
             ptr_anchor: None,
             back_armed: None,
             back_swallow_up: false,
-            yt_rects: Vec::new(),
-            yt_bar: Rect::new(0.0, 0.0, 0.0, 0.0),
-            osd_mem: (OSD_PLAY, OSD_ROW_B),
+            cells: Vec::new(),
+            osd_mem: None,
             osd_back: None,
             compact: false,
             seek_run: None,
@@ -156,6 +153,11 @@ impl PlayerScreen {
     /// (`video_details::drift`) so it does not stay on the same OLED pixels.
     fn details_shown(&self, cx: &Cx<'_, YtHost>) -> bool {
         cx.views.store.settings.video_details && !cx.views.player.audio_only
+    }
+
+    /// Playing through a list of Shorts.
+    fn in_shorts(&self, cx: &Cx<'_, YtHost>) -> bool {
+        cx.views.store.play_queue.as_ref().is_some_and(|q| q.shorts && q.contains(&self.video_id))
     }
 
     fn show_hud(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
@@ -186,11 +188,9 @@ impl PlayerScreen {
     }
 
     fn seek(&mut self, dir: i64, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
-        let mut step = cx.views.store.settings.seek_step_secs.max(1) as i64 * 1000;
-        if !yt_style(cx) {
-            step = self.held_step(dir, step, cx.views.now_ms);
-            self.compact = true;
-        }
+        let step = cx.views.store.settings.seek_step_secs.max(1) as i64 * 1000;
+        let step = self.held_step(dir, step, cx.views.now_ms);
+        self.compact = true;
         let st = cx.views.player;
         if cx.views.store.settings.seek_confirm && !st.live && st.duration_ms > 0 {
             // "Confirm seeking with OK": the target moves on the bar; OK jumps there.
@@ -266,13 +266,7 @@ impl PlayerScreen {
     }
 }
 
-/// OSD buttons in two rows, as SmartTube lays them out.
-/// Above the seek bar: 0 play/pause, 1 previous, 2 next, 3 playback mode, 4 speed, 5 screen
-/// dimming, 6 chapters, 7 comments, 8 search. Below it: 9 options, 10 channel, 11 like,
-/// 12 dislike, 13 subtitles, 14 save to playlist, 15 subscribe, 16 video info, 17 SponsorBlock,
-/// and, when switched on in the settings, 18 quality and 19 video zoom ([`osd_row`]).
-const OSD_N: usize = 20;
-const OSD_ROW_B: usize = 9;
+/// What the player's buttons do ([`hud`] places and draws them).
 const OSD_PLAY: usize = 0;
 const OSD_PREV: usize = 1;
 const OSD_NEXT: usize = 2;
@@ -293,8 +287,13 @@ const OSD_INFO: usize = 16;
 const OSD_SB: usize = 17;
 const OSD_QUALITY: usize = 18;
 const OSD_ZOOM: usize = 19;
-/// Vertical layout of the controls.
-const ROW_A_Y: f32 = 806.0;
+/// Skip back and on by the seek step.
+const OSD_BACK: usize = 20;
+const OSD_FWD: usize = 21;
+const OSD_SLEEP: usize = 22;
+const OSD_DOWNLOAD: usize = 23;
+/// What comes next: the queue, the playlist, the suggestions.
+const OSD_QUEUE: usize = 24;
 
 /// YouTube's "most replayed" graph, a soft curve standing on the seek bar (`bar`), at most
 /// `height` tall. Over a SponsorBlock segment marked on the bar it takes the segment's colour,
@@ -365,46 +364,10 @@ fn draw_most_replayed(p: plx_ui::Painter, bar: Rect, height: f32, heat: &[yt_cor
         }
     });
 }
-const BAR_Y: f32 = 900.0;
-const ROW_B_Y: f32 = 930.0;
-const BTN: f32 = 64.0;
-const BTN_PITCH: f32 = 84.0;
-
-/// The buttons of the row button `i` is in, left to right: the optional ones only when chosen.
-fn osd_row(i: usize, s: &crate::settings::Settings) -> Vec<usize> {
-    let all = if i < OSD_ROW_B { 0..OSD_ROW_B } else { OSD_ROW_B..OSD_N };
-    all.filter(|&b| (b != OSD_QUALITY || s.quality_button) && (b != OSD_ZOOM || s.zoom_button)).collect()
-}
-
-/// Where button `i` is; `None` when it is not shown.
-fn osd_button(i: usize, s: &crate::settings::Settings) -> Option<Rect> {
-    let col = osd_row(i, s).iter().position(|&b| b == i)?;
-    Some(osd_place(col, if i < OSD_ROW_B { ROW_A_Y } else { ROW_B_Y }))
-}
-
-fn osd_place(col: usize, y: f32) -> Rect {
-    Rect::new(96.0 + col as f32 * BTN_PITCH, y, BTN, BTN)
-}
-
-/// The YouTube player style is chosen.
-fn yt_style(cx: &Cx<'_, YtHost>) -> bool {
-    cx.views.store.settings.player_style == PlayerStyle::YouTube
-}
-
 /// A button a YouTube Kids profile has no use for: rating, subscribing, saving to a playlist
 /// and comments (YouTube Kids has none of them).
 fn kids_off(cx: &Cx<'_, YtHost>, i: usize) -> bool {
     cx.views.store.kids && matches!(i, OSD_LIKE | OSD_DISLIKE | OSD_SUBSCRIBE | OSD_SAVE | OSD_COMMENTS)
-}
-
-/// YouTube style: its one row of controls, left to right (the OSD ids they act as).
-fn yt_order(cx: &Cx<'_, YtHost>) -> Vec<usize> {
-    let child = cx.views.store.settings.child_mode;
-    [OSD_CHANNEL, OSD_INFO, OSD_SUBSCRIBE, OSD_PREV, OSD_PLAY, OSD_NEXT, OSD_LIKE, OSD_DISLIKE, OSD_COMMENTS, OSD_SAVE, OSD_CC, OSD_QUALITY, OSD_ZOOM, OSD_OPTIONS]
-        .into_iter()
-        .filter(|&i| osd_button(i, &cx.views.store.settings).is_some())
-        .filter(|&i| !(child && i == OSD_COMMENTS) && !kids_off(cx, i))
-        .collect()
 }
 
 /// The video's suggestions, flattened into one row (videos only).
@@ -694,13 +657,9 @@ impl PlayerScreen {
         }
     }
 
-    /// Button `i` was the last one focused: Up and Down from the seek bar go to its column, on
-    /// either row, as SmartTube does (`osd_mem`, #51).
+    /// Button `i` was the last one focused.
     fn remember(&mut self, i: usize) {
-        if i < OSD_N {
-            // (The optional buttons lie beyond the upper row's end: up from them is its last.)
-            self.osd_mem = if i < OSD_ROW_B { (i, OSD_ROW_B + i) } else { ((i - OSD_ROW_B).min(OSD_ROW_B - 1), i) };
-        }
+        self.osd_mem = Some(i);
     }
 
     fn press_osd_inner(&mut self, i: usize, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
@@ -726,7 +685,19 @@ impl PlayerScreen {
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.playback_mode = next))));
                 fx.push(Fx::App(YtFx::Toast(next.label().into())));
             }
-            // The list of speeds, as SmartTube's speed button opens.
+            OSD_BACK | OSD_FWD => {
+                let step = cx.views.store.settings.seek_step_secs.max(1) as i64 * 1000;
+                self.drop_seek_target();
+                fx.push(Fx::App(YtFx::SeekBy(if i == OSD_BACK { -step } else { step })));
+            }
+            OSD_SLEEP => {
+                self.osd_sel = None;
+                fx.push(Fx::Nav(NavOp::Present(YtArg::SleepMenu)));
+            }
+            OSD_QUEUE => {
+                self.enter_rows(cx);
+            }
+            // The list of speeds.
             OSD_SPEED => {
                 self.osd_sel = None;
                 fx.push(Fx::Nav(NavOp::Present(YtArg::SpeedMenu)));
@@ -865,9 +836,7 @@ impl Machine<YtHost> for PlayerScreen {
                 note_played(&self.video_id);
                 fx.push(Fx::App(YtFx::Play { video_id: self.video_id.clone(), playlist: self.playlist.clone() }));
                 self.show_hud(cx, fx);
-                if yt_style(cx) {
-                    self.osd_sel = Some(OSD_PLAY);
-                }
+                self.osd_sel = Some(OSD_PLAY);
                 self.last_key_ms = cx.views.now_ms;
                 let s = &cx.views.store.settings;
                 let dark = starts_dark(&self.video_id);
@@ -877,7 +846,8 @@ impl Machine<YtHost> for PlayerScreen {
                 // A video that follows another starts without the controls unless asked for, and
                 // always on a dark screen.
                 let moved_on = MOVED_ON.with(|m| m.replace(false));
-                if dark || (moved_on && !cx.views.store.settings.hud_on_next_video) {
+                // Shorts too: Up and Down go through them at once.
+                if dark || (moved_on && !cx.views.store.settings.hud_on_next_video) || self.in_shorts(cx) {
                     self.hud = false;
                     // No button stays selected under hidden controls: the keys would go to it
                     // (OK toggling pause, Left / Right not seeking) instead of the player.
@@ -1048,19 +1018,9 @@ impl Machine<YtHost> for PlayerScreen {
                         return Handled::Yes;
                     }
                 }
-                let yt = yt_style(cx);
-                // Only what is drawn is hit: the rows taking the screen hide the buttons and the
-                // bar, SmartTube's compact seek view the buttons.
-                let rows_full = self.sugg_sel.is_some() && (!yt || self.sugg_row(cx).is_some_and(|r| r > 0));
-                let buttons_shown = !rows_full && (yt || !(self.compact && self.osd_sel.is_none()));
-                let hit = if !buttons_shown {
-                    None
-                } else if yt {
-                    self.yt_rects.iter().find(|(_, r)| r.contains(x, y)).map(|(i, _)| *i)
-                } else {
-                    let s = &cx.views.store.settings;
-                    (0..OSD_N).find(|i| osd_button(*i, s).is_some_and(|r| r.contains(x, y)))
-                };
+                // Only what is drawn is hit.
+                let rows_full = self.sugg_sel.is_some();
+                let hit = self.cells.iter().find(|c| c.r.contains(x, y)).map(|c| c.id).filter(|_| !rows_full);
                 // A card of the rows being browsed: it plays (the playlist's Shuffle switches).
                 if self.sugg_sel.is_some() {
                     if let Some(&((kind, col), _)) = self.row_rects.iter().find(|(_, r)| r.contains(x, y)) {
@@ -1071,8 +1031,8 @@ impl Machine<YtHost> for PlayerScreen {
                         return Handled::Yes;
                     }
                 }
-                let bar = if yt { self.yt_bar } else { Rect::new(96.0, 900.0, 1728.0, 8.0) };
-                let on_bar = !rows_full && (bar.y - 24.0..=bar.y + 40.0).contains(&y) && (bar.x..=bar.x + bar.w).contains(&x);
+                let bar = hud::BAR;
+                let on_bar = !rows_full && (bar.y - 22.0..=bar.y + 30.0).contains(&y) && (bar.x..=bar.x + bar.w).contains(&x);
                 if let Some(i) = hit.filter(|_| self.hud) {
                     self.ok_osd(i, cx, fx);
                     // Not after the screen dim, which hid them.
@@ -1191,7 +1151,7 @@ impl Machine<YtHost> for PlayerScreen {
                     // The browsed row went (the playlist ended): back to the controls.
                     let Some(r) = self.sugg_row(cx) else {
                         self.sugg_sel = None;
-                        self.osd_sel = Some(if yt_style(cx) { OSD_PLAY } else { OSD_ROW_B });
+                        self.osd_sel = None;
                         self.show_hud(cx, fx);
                         return Handled::Yes;
                     };
@@ -1218,24 +1178,28 @@ impl Machine<YtHost> for PlayerScreen {
                         }
                         Key::Up | Key::Back => {
                             self.sugg_sel = None;
-                            self.osd_sel = Some(if yt_style(cx) { OSD_PLAY } else { OSD_ROW_B });
+                            self.osd_sel = None;
                         }
                         _ => {}
                     }
                     self.show_hud(cx, fx);
                     return Handled::Yes;
                 }
-                if let Some(sel) = self.osd_sel.filter(|_| !transport && self.hud && yt_style(cx)) {
-                    // YouTube style: one row; Up to the seek bar, Down to the suggestions, BACK hides.
-                    let order = yt_order(cx);
-                    let at = order.iter().position(|&o| o == sel).unwrap_or(0);
+                if let Some(sel) = self.osd_sel.filter(|_| !transport && self.hud) {
+                    let cells = hud::layout(cx);
+                    // A button that went meanwhile (another video, a failure): the first there is.
+                    let sel = if cells.iter().any(|c| c.id == sel) { sel } else { cells.first().map_or(OSD_PLAY, |c| c.id) };
+                    let mut hide = false;
                     match key {
-                        Key::Left => self.osd_sel = Some(order[at.saturating_sub(1)]),
-                        Key::Right => self.osd_sel = Some(order[(at + 1).min(order.len() - 1)]),
-                        Key::Up => self.osd_sel = None,
-                        Key::Down => {
-                            self.enter_rows(cx);
-                        }
+                        Key::Left => self.osd_sel = Some(hud::beside(&cells, sel, -1)),
+                        Key::Right => self.osd_sel = Some(hud::beside(&cells, sel, 1)),
+                        // Below the row of buttons is the seek bar.
+                        Key::Down => self.osd_sel = hud::across(&cells, sel, 1),
+                        // Above the top line the controls hide (an Up still held stops there).
+                        Key::Up => match hud::across(&cells, sel, -1) {
+                            Some(to) => self.osd_sel = Some(to),
+                            None => hide = *edge == Edge::Down,
+                        },
                         Key::Ok => {
                             self.ok_osd(sel, cx, fx);
                             // The screen dim hid the controls: they stay hidden.
@@ -1243,65 +1207,18 @@ impl Machine<YtHost> for PlayerScreen {
                                 return Handled::Yes;
                             }
                         }
-                        Key::Back => {
-                            self.hud = false;
-                            self.osd_sel = None;
-                            fx.push(Fx::CancelTimer(T_HIDE));
-                            fx.invalidate(plx_machine::present::Provenance::Input);
-                            return Handled::Yes;
-                        }
+                        Key::Back => hide = true,
                         _ => {}
                     }
-                    self.show_hud(cx, fx);
-                    return Handled::Yes;
-                }
-                if let Some(sel) = self.osd_sel.filter(|_| !transport) {
-                    let row = osd_row(sel, &cx.views.store.settings);
-                    // (A button switched off meanwhile: from the row's end.)
-                    let at = row.iter().position(|&b| b == sel).unwrap_or(row.len() - 1);
-                    match key {
-                        Key::Left => {
-                            let to = row[at.saturating_sub(1)];
-                            self.osd_sel = Some(to);
-                            self.remember(to);
-                        }
-                        Key::Right => {
-                            let to = row[(at + 1).min(row.len() - 1)];
-                            self.osd_sel = Some(to);
-                            self.remember(to);
-                        }
-                        // The seek bar lies between the two rows, as in SmartTube: Down from the
-                        // upper row and Up from the lower one go to it.
-                        Key::Down if sel < OSD_ROW_B => {
-                            self.remember(sel);
-                            self.osd_sel = None;
-                        }
-                        Key::Down => {
-                            // Below the lower row: the playlist, the suggestions.
-                            self.enter_rows(cx);
-                        }
-                        Key::Ok => {
-                            self.ok_osd(sel, cx, fx);
-                            // The screen dim hid the controls: they stay hidden.
-                            if !self.hud {
-                                return Handled::Yes;
-                            }
-                        }
-                        // (Up still held from the bar or the lower row stops here.)
-                        Key::Up if sel < OSD_ROW_B && *edge != Edge::Down => {}
-                        Key::Up if sel < OSD_ROW_B => {
-                            // Above the upper row: the controls hide (SmartTube's top edge).
-                            self.hud = false;
-                            self.osd_sel = None;
-                            fx.push(Fx::CancelTimer(T_HIDE));
-                            fx.invalidate(plx_machine::present::Provenance::Input);
-                            return Handled::Yes;
-                        }
-                        Key::Up | Key::Back => {
-                            self.remember(sel);
-                            self.osd_sel = None;
-                        }
-                        _ => {}
+                    if hide {
+                        self.hud = false;
+                        self.osd_sel = None;
+                        fx.push(Fx::CancelTimer(T_HIDE));
+                        fx.invalidate(plx_machine::present::Provenance::Input);
+                        return Handled::Yes;
+                    }
+                    if let Some(to) = self.osd_sel.filter(|to| cells.iter().any(|c| c.id == *to && c.zone == hud::Zone::Bar)) {
+                        self.remember(to);
                     }
                     self.show_hud(cx, fx);
                     return Handled::Yes;
@@ -1355,18 +1272,14 @@ impl Machine<YtHost> for PlayerScreen {
                         match cx.views.store.settings.ok_action {
                             OkAction::Controls => {
                                 self.show_hud(cx, fx);
-                                if yt_style(cx) {
-                                    self.osd_sel = Some(OSD_PLAY);
-                                }
+                                self.osd_sel = Some(OSD_PLAY);
                             }
                             OkAction::ControlsAndPause => {
                                 if cx.views.player.phase == Phase::Playing {
                                     fx.push(Fx::App(YtFx::TogglePause));
                                 }
                                 self.show_hud(cx, fx);
-                                if yt_style(cx) {
-                                    self.osd_sel = Some(OSD_PLAY);
-                                }
+                                self.osd_sel = Some(OSD_PLAY);
                             }
                             OkAction::Pause => {
                                 fx.push(Fx::App(YtFx::TogglePause));
@@ -1423,32 +1336,21 @@ impl Machine<YtHost> for PlayerScreen {
                         self.key_pair(cx.views.store.settings.channel_keys, -1, cx, fx);
                         Handled::Yes
                     }
-                    (Key::Up, _) | (Key::Down, _) if cx.views.store.play_queue.as_ref().is_some_and(|q| q.shorts && q.contains(&self.video_id)) => {
+                    (Key::Up, _) | (Key::Down, _) if !self.hud && self.in_shorts(cx) => {
                         self.step_queue(if *key == Key::Up { -1 } else { 1 }, cx, fx);
                         Handled::Yes
                     }
-                    (Key::Up, _) if !yt_style(cx) => {
-                        // SmartTube style: Up on the seek bar goes to the upper row of buttons,
-                        // and Up on hidden controls shows them there (SmartTube shows them and
-                        // moves up from the bar at once, #42), in the column of the button last
-                        // focused on either row, as SmartTube does (#48, #51).
-                        self.osd_sel = Some(self.osd_mem.0);
-                        self.show_hud(cx, fx);
-                        Handled::Yes
-                    }
+                    // From the seek bar up to the row of buttons, to the one last used; on hidden
+                    // controls: they show, on play.
                     (Key::Up, _) => {
-                        // Up shows / hides the on-screen controls (held, once).
-                        if *edge != Edge::Down {
-                            return Handled::Yes;
-                        }
-                        if self.hud {
-                            self.hud = false;
-                            self.osd_sel = None;
-                            fx.push(Fx::CancelTimer(T_HIDE));
-                            fx.invalidate(plx_machine::present::Provenance::Input);
+                        let cells = hud::layout(cx);
+                        let row = |id: usize| cells.iter().any(|c| c.id == id && c.zone == hud::Zone::Bar);
+                        self.osd_sel = if self.hud {
+                            self.osd_mem.filter(|i| row(*i)).or_else(|| hud::across(&cells, OSD_PLAY, 1)).or_else(|| cells.first().map(|c| c.id))
                         } else {
-                            self.show_hud(cx, fx);
-                        }
+                            Some(OSD_PLAY)
+                        };
+                        self.show_hud(cx, fx);
                         Handled::Yes
                     }
                     (_, _) if digit_key(*sym, *wcode).is_some() && cx.views.store.settings.seek_number_keys => {
@@ -1464,18 +1366,12 @@ impl Machine<YtHost> for PlayerScreen {
                         self.show_hud(cx, fx);
                         Handled::Yes
                     }
-                    (Key::Down, _) if !yt_style(cx) => {
-                        // SmartTube style, on the seek bar: down to the lower row of buttons; on
-                        // hidden controls: shown on the lower row (#42), in the column of the
-                        // button last focused on either row (#48, #51).
-                        let to = self.osd_mem.1;
-                        self.osd_sel = Some(if osd_button(to, &cx.views.store.settings).is_some() { to } else { OSD_SB });
-                        self.show_hud(cx, fx);
-                        Handled::Yes
-                    }
+                    // From the seek bar down to what comes next; on hidden controls: they show, on
+                    // the seek bar.
                     (Key::Down, _) => {
-                        // Down: the OSD buttons, starting on play/pause.
-                        self.osd_sel = Some(OSD_PLAY);
+                        if self.hud {
+                            self.enter_rows(cx);
+                        }
                         self.show_hud(cx, fx);
                         Handled::Yes
                     }
@@ -1551,14 +1447,16 @@ impl Screen<YtHost> for PlayerScreen {
         #[cfg(feature = "sim")]
         if centre.is_none() && st.mini.is_none() {
             ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.06, 0.06, 0.07, 1.0]);
-            ui::text(p, "Simulator: no video", 960.0, 470.0, 36, ui::DIM, ui::ALIGN_CENTER, false);
+            ui::text(p, "Simulator: no video", 960.0, 300.0, 36, ui::DIM, ui::ALIGN_CENTER, false);
             let res = if st.height > 0 { format!("{}p  \u{00B7}  ", st.height) } else { String::new() };
-            ui::text(p, &format!("{res}fake clock, HUD and menus only"), 960.0, 530.0, 26, ui::DIM, ui::ALIGN_CENTER, false);
+            ui::text(p, &format!("{res}fake clock, HUD and menus only"), 960.0, 356.0, 26, ui::DIM, ui::ALIGN_CENTER, false);
         }
         let no_picture = centre.is_some();
         if let Some(msg) = centre {
             ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 1.0]);
-            if msg.is_empty() {
+            if msg.is_empty() && self.hud {
+                // The play button shows it.
+            } else if msg.is_empty() {
                 // Loading / starting: a spinner, no words.
                 ui::spinner(p, cx.views.now_ms, 960.0, 540.0);
             } else {
@@ -1584,13 +1482,15 @@ impl Screen<YtHost> for PlayerScreen {
         // Rebuffering (the download fell behind): the picture stays, a spinner over it, and after a
         // moment the reason.
         if let (Some(since), false) = (st.buffering_since, no_picture) {
-            ui::fill(p, Rect::new(910.0, 490.0, 100.0, 100.0), 50.0, [0.0, 0.0, 0.0, 0.45]);
-            ui::spinner(p, cx.views.now_ms, 960.0, 540.0);
+            if !self.hud {
+                ui::fill(p, Rect::new(910.0, 490.0, 100.0, 100.0), 50.0, [0.0, 0.0, 0.0, 0.45]);
+                ui::spinner(p, cx.views.now_ms, 960.0, 540.0);
+            }
             if st.switching_source {
                 // YouTube refused the stream partway: not the connection's fault.
-                ui::text(p, "Switching to another stream source", 960.0, 610.0, 30, ui::WHITE, ui::ALIGN_CENTER, true);
+                ui::text(p, "Switching to another stream source", 960.0, 626.0, 30, ui::WHITE, ui::ALIGN_CENTER, true);
             } else if cx.views.now_ms.wrapping_sub(since) > 2000 {
-                ui::text(p, "Slow connection", 960.0, 610.0, 30, ui::WHITE, ui::ALIGN_CENTER, true);
+                ui::text(p, "Slow connection", 960.0, 626.0, 30, ui::WHITE, ui::ALIGN_CENTER, true);
             }
         }
         // Everything below (captions, OSD, toasts) is dimmed over HDR video.
@@ -1601,18 +1501,12 @@ impl Screen<YtHost> for PlayerScreen {
             crate::ambient::draw(p, st, cx.views.store.settings.ambient_mode && !st.audio_only, cx.views.now_ms);
         }
         let ex = st.extras.clone();
-        // (Not under the YouTube style's suggestions, which come up over the middle of the picture.)
-        if cx.views.store.settings.subtitles && !(self.sugg_sel.is_some() && yt_style(cx)) {
+        // (Not under the rows, which take the screen.)
+        if cx.views.store.settings.subtitles && self.sugg_sel.is_none() {
             if let Some(cue) = yt_core::captions::cue_at(&ex.cues, st.position_ms) {
-                // With the controls up: just above their top line (the line above the title when
-                // it has the AI tag or the playlist, else the title; the YouTube style's times), or
-                // higher if the subtitle offset already puts them there.
-                let osd_top = match (self.hud, yt_style(cx)) {
-                    (false, _) => None,
-                    (true, true) => Some(784.0),
-                    (true, false) if ex.watch.as_ref().is_some_and(|w| w.how_made.is_some()) || playing_list(cx, &self.video_id).is_some() => Some(604.0),
-                    (true, false) => Some(652.0),
-                };
+                // With the controls up: just above them, or higher if the subtitle offset already
+                // puts them there.
+                let osd_top = self.hud.then(|| self.covered_from());
                 let s = &cx.views.store.settings;
                 let bottom = match osd_top {
                     Some(top) => (s.subtitle_bottom_offset as f32).max(1080.0 - top + 12.0),
@@ -1634,8 +1528,8 @@ impl Screen<YtHost> for PlayerScreen {
         }
         // Under the screen dimming, like the captions.
         if self.details_shown(cx) && !ui::comments_open() {
-            // Below the YouTube style's title while its controls are up.
-            let top = if self.hud && yt_style(cx) && self.sugg_sel.is_none() { 240.0 } else { 40.0 };
+            // Below the title while the controls are up.
+            let top = if self.hud && self.sugg_sel.is_none() { 230.0 } else { 40.0 };
             crate::video_details::draw(p, f.measure, st, top, crate::video_details::drift(cx.views.now_ms as u64));
         }
         if dim_alpha > 0.0 {
@@ -1650,313 +1544,7 @@ impl Screen<YtHost> for PlayerScreen {
             common::toast(p, cx);
             return;
         }
-        if yt_style(cx) {
-            self.draw_youtube(p, f.measure, cx);
-            return;
-        }
-        let s = &cx.views.store.settings;
-        let mut preview: Option<(Rect, f32)> = None;
-        // Browsing the suggestions: they take the screen (SmartTube scrolls them up under a dark
-        // veil), the title stays on top.
-        if self.sugg_sel.is_some() {
-            self.draw_rows_full(p, f.measure, cx);
-            return;
-        }
-        // Seeking from the bar: only the bar, the times and the storyboard frame (SmartTube's
-        // compact mode); the title and the buttons come back with another key.
-        let compact = self.compact && self.osd_sel.is_none();
-        // A gradient from the picture into the controls (SmartTube's player background).
-        p.rect(Rect::new(0.0, 536.0, 1920.0, 244.0), 0.0, [0.0, 0.0, 0.0, 0.0], ui::dimmed([0.0, 0.0, 0.0, 0.82]), 0.0);
-        ui::fill(p, Rect::new(0.0, 780.0, 1920.0, 300.0), 0.0, [0.0, 0.0, 0.0, 0.82]);
-        if !compact {
-            // On a line of its own above the title: YouTube's AI disclosure ("Made with AI") as a
-            // tag, and the playlist being played.
-            let tag_w = match ex.watch.as_ref().and_then(|w| w.how_made.as_ref()) {
-                Some(h) => ui::tag(p, f.measure, &h.header, 96.0, 610.0, 24),
-                None => 0.0,
-            };
-            if let Some(q) = playing_list(cx, &self.video_id) {
-                list_eyebrow(p, f.measure, &list_line(q, &self.video_id), 96.0 + tag_w, 608.0, 1728.0 - tag_w, 28);
-            }
-            // Title and the line under it: channel, views, age, likes, dislikes, subscribers.
-            ui::glide(p, f.measure, &st.title, 96.0, 656.0, 1728.0, 50, ui::WHITE, true, ui::GLIDE_PLAYER_TITLE);
-            let votes: Option<(String, Option<String>)> = match (&ex.votes, ex.watch.as_ref().and_then(|w| w.like_count_text.clone())) {
-                (Some(v), _) => Some((ui::full_count(v.likes), Some(ui::full_count(v.dislikes)))),
-                (None, Some(l)) => Some((l, None)),
-                _ => None,
-            };
-            let sep = "  \u{2022}  ";
-            let views = ex.watch.as_ref().and_then(|w| w.short_view_count_text.clone());
-            let age = ex.watch.as_ref().and_then(common::video_age);
-            let subs = ex.watch.as_ref().and_then(|w| w.subscriber_count_text.clone());
-            // The width the votes take (icons, counts and their separators).
-            let sep_w = ui::text_width(f.measure, crate::i18n::tr(sep), 28, false);
-            let votes_w = votes.as_ref().map_or(0.0, |(l, d)| {
-                sep_w + 34.0 + ui::text_width(f.measure, l, 28, false) + d.as_ref().map_or(0.0, |d| sep_w + 34.0 + ui::text_width(f.measure, d, 28, false))
-            });
-            // Too long for the line: the subscribers go first, then the age, then the views.
-            let (views, age, subs) = fit_byline(
-                |v: Option<&str>, a: Option<&str>, sb: Option<&str>| {
-                    let mut t = author_line(st, sep);
-                    for x in [v, a].into_iter().flatten() {
-                        t.push_str(sep);
-                        t.push_str(x);
-                    }
-                    let mut w = ui::text_width(f.measure, &t, 28, false) + votes_w;
-                    if let Some(x) = sb {
-                        w += ui::text_width(f.measure, &format!("{sep}{x}"), 28, false);
-                    }
-                    w
-                },
-                1728.0,
-                views,
-                age,
-                subs,
-            );
-            let mut byline = author_line(st, sep);
-            for x in [&views, &age].into_iter().flatten() {
-                byline.push_str(sep);
-                byline.push_str(x);
-            }
-            // Close above the upper row of buttons, with room left for a focused button's name.
-            let my = 728.0;
-            let mut bx = 96.0 + ui::text_cut(p, f.measure, &byline, 96.0, my, 1728.0 - votes_w, 28, ui::DIM, ui::ALIGN_LEFT, false);
-            if let Some((likes, dislikes)) = votes {
-                bx += ui::text(p, "  \u{2022}  ", bx, my, 28, ui::DIM, ui::ALIGN_LEFT, false);
-                ui::icon::draw(p, ui::icon::Kind::ThumbUp, Rect::new(bx, my + 3.0, 26.0, 26.0), ui::DIM, false);
-                bx += 34.0;
-                bx += ui::text_raw(p, &likes, bx, my, 28, ui::DIM, ui::ALIGN_LEFT, false);
-                if let Some(d) = dislikes {
-                    bx += ui::text(p, "  \u{2022}  ", bx, my, 28, ui::DIM, ui::ALIGN_LEFT, false);
-                    ui::icon::draw(p, ui::icon::Kind::ThumbDown, Rect::new(bx, my + 6.0, 26.0, 26.0), ui::DIM, false);
-                    bx += 34.0;
-                    bx += ui::text_raw(p, &d, bx, my, 28, ui::DIM, ui::ALIGN_LEFT, false);
-                }
-            }
-            if let Some(subs) = &subs {
-                bx += ui::text_raw(p, &format!("{sep}{subs}"), bx, my, 28, ui::DIM, ui::ALIGN_LEFT, false);
-            }
-            // The chapter being played, at the right end of that line, in the room the line leaves.
-            if let Some(w) = &ex.watch {
-                if let Some(i) = yt_core::watch::chapter_at(&w.chapters, st.position_ms) {
-                    let room = 1824.0 - (bx + 48.0);
-                    if room > 120.0 {
-                        let t = format!("\u{25B6} {}", w.chapters[i].title);
-                        if ui::text_width(f.measure, &t, 28, false) <= room {
-                            ui::text_raw(p, &t, 1824.0, my, 28, ui::WHITE, ui::ALIGN_RIGHT, false);
-                        } else {
-                            ui::glide(p, f.measure, &t, 1824.0 - room, my, room, 28, ui::WHITE, false, ui::GLIDE_PLAYER_CHAPTER);
-                        }
-                    }
-                }
-            }
-        }
-        // Seek bar: one piece per chapter with a small clear gap between. As SmartTube's: thicker
-        // with a white knob at the playhead while it has the focus (no button selected: Left /
-        // Right seek), thin with a small white dot otherwise (#30).
-        let bar_focus = self.osd_sel.is_none();
-        let bh = if bar_focus { 12.0 } else { 8.0 };
-        let bar = Rect::new(96.0, BAR_Y + 4.0 - bh / 2.0, 1728.0, bh);
-        let frac = if st.duration_ms > 0 { (self.seek_target.unwrap_or(st.position_ms) as f32 / st.duration_ms as f32).clamp(0.0, 1.0) } else { 0.0 };
-        {
-            let mut cuts: Vec<f32> = vec![0.0];
-            if st.duration_ms > 0 {
-                if let Some(w) = &ex.watch {
-                    cuts.extend(w.chapters.iter().skip(1).map(|c| (c.start_ms as f32 / st.duration_ms as f32).clamp(0.0, 1.0)));
-                }
-            }
-            cuts.push(1.0);
-            let px = bar.x + bar.w * frac;
-            for w in cuts.windows(2) {
-                let gap = if w[1] < 1.0 { 4.0 } else { 0.0 };
-                let (x0, x1) = (bar.x + bar.w * w[0], bar.x + bar.w * w[1] - gap);
-                if x1 <= x0 {
-                    continue;
-                }
-                ui::fill(p, Rect::new(x0, bar.y, x1 - x0, bar.h), bar.h / 2.0, [1.0, 1.0, 1.0, 0.28]);
-                let f1 = x1.min(px);
-                if f1 > x0 {
-                    ui::fill(p, Rect::new(x0, bar.y, f1 - x0, bar.h), bar.h / 2.0, ui::accent());
-                }
-            }
-        }
-        if st.duration_ms > 0 && s.most_replayed {
-            if let Some(w) = &ex.watch {
-                draw_most_replayed(p, bar, 28.0, &w.heatmap, st.duration_ms, s.sb_markers.then_some(&ex.segments[..]), bar_focus);
-            }
-        }
-        if st.duration_ms > 0 {
-            let x_of = |ms: u64| bar.x + bar.w * (ms as f32 / st.duration_ms as f32).clamp(0.0, 1.0);
-            if s.sb_markers {
-                for seg in ex.segments.iter().filter(|s| s.is_ranged()) {
-                    let c = yt_core::ext::sponsorblock::colour(&seg.category);
-                    let col = [((c >> 16) & 0xff) as f32 / 255.0, ((c >> 8) & 0xff) as f32 / 255.0, (c & 0xff) as f32 / 255.0, 0.95];
-                    let (x0, x1) = (x_of(seg.start_ms), x_of(seg.end_ms));
-                    ui::fill(p, Rect::new(x0, bar.y, (x1 - x0).max(3.0), bar.h), 2.0, col);
-                }
-            }
-            // Storyboard preview above the playhead while seeking (drawn last, over the controls).
-            if cx.views.now_ms < self.preview_until {
-                preview = Some((bar, frac));
-            }
-        }
-        // The knob: 24 px with the focus, otherwise a dot as tall as the bar, as SmartTube draws it.
-        let kr = if bar_focus { 12.0 } else { bh / 2.0 };
-        ui::fill(p, Rect::new(bar.x + bar.w * frac - kr, bar.y + bar.h / 2.0 - kr, kr * 2.0, kr * 2.0), kr, ui::WHITE);
-        // Right of the upper row: quality / codec / HDR, and the date and time.
-        let mut quality = String::new();
-        let h = if st.height > 0 { st.height } else { st.quality_hint };
-        if h > 0 {
-            quality = format!("{}p{}", h, if st.fps > 30 { st.fps.to_string() } else { String::new() });
-            if !st.hdr.is_empty() && !st.hdr.eq_ignore_ascii_case("none") {
-                quality.push_str(&format!("  \u{2022}  {}", st.hdr));
-            }
-        }
-        if (st.rate - 1.0).abs() > 0.01 && st.rate > 0.0 {
-            quality.push_str(&format!("  \u{2022}  {}x", st.rate));
-        }
-        if st.phase == Phase::Ended {
-            quality = format!("{}  {quality}", crate::i18n::tr("Ended"));
-        }
-        if !compact {
-            ui::text_raw(p, &quality, 1824.0, ROW_A_Y + 2.0, 26, ui::DIM, ui::ALIGN_RIGHT, false);
-        }
-        if s.show_clock {
-            // The date where it always was, beside the controls; the time in the top right corner
-            // like on the video pages. Both leave with the controls, so nothing stays still on the
-            // panel. A soft shade keeps the time legible over a bright picture.
-            if !compact {
-                ui::text(p, &common::date_text(), 1824.0, ROW_A_Y + 34.0, 26, ui::DIM, ui::ALIGN_RIGHT, false);
-            }
-            let time = common::clock(&cx.views);
-            let plate = clock_plate(ui::text_width(f.measure, &time, 40, true));
-            ui::fill(p, plate, 20.0, [0.0, 0.0, 0.0, 0.45]);
-            ui::text_raw(p, &time, plate.x + plate.w / 2.0, 34.0, 40, ui::WHITE, ui::ALIGN_CENTER, true);
-        }
-        // Right of the lower row: remaining time, position / duration (or live).
-        if st.live {
-            let behind = st.live_edge_ms.saturating_sub(st.position_ms);
-            if behind < 20_000 {
-                ui::text_raw(p, &format!("\u{25CF} {}", crate::i18n::tr("LIVE")), 1824.0, ROW_B_Y + 16.0, 30, ui::accent(), ui::ALIGN_RIGHT, true);
-            } else {
-                ui::text_tabular(p, f.measure, &crate::i18n::tr("{} behind live").replace("{}", &ui::fmt_time(behind)), 1824.0, ROW_B_Y + 16.0, 28, ui::WHITE, ui::ALIGN_RIGHT, false);
-            }
-        } else {
-            if let Some(t) = ending_text(st, s) {
-                ui::text_tabular(p, f.measure, &t, 1824.0, ROW_B_Y + 2.0, 26, ui::DIM, ui::ALIGN_RIGHT, false);
-            }
-            let pos = format!("{}  /  {}", ui::fmt_time(self.seek_target.unwrap_or(st.position_ms)), ui::fmt_time(st.duration_ms));
-            ui::text_tabular(p, f.measure, &pos, 1824.0, ROW_B_Y + 34.0, 28, ui::WHITE, ui::ALIGN_RIGHT, false);
-        }
-        if !compact {
-            // The two rows of round buttons.
-            let w = st.extras.watch.as_ref();
-            let rated = rating(cx);
-            let liked = matches!(rated, Some(yt_core::watch::LikeStatus::Like));
-            let disliked = matches!(rated, Some(yt_core::watch::LikeStatus::Dislike));
-            let subscribed = subscribed_now(cx);
-            let saved = in_playlist(cx);
-            use ui::icon::Kind;
-            let play = if matches!(st.phase, Phase::Paused | Phase::Ended) { Kind::Play } else { Kind::Pause };
-            let repeat_icon = match s.playback_mode {
-                PlaybackMode::RepeatOne => Kind::Repeat1,
-                PlaybackMode::ListOnce => Kind::ListEnd,
-                PlaybackMode::ListRepeat => Kind::Repeat,
-                PlaybackMode::Shuffle => Kind::Shuffle,
-                PlaybackMode::Reverse => Kind::ListReverse,
-                PlaybackMode::PauseEach => Kind::PauseEnd,
-                PlaybackMode::CloseEach => Kind::Leave,
-                PlaybackMode::PlayNext => Kind::Autoplay,
-            };
-            let kinds = [
-                play,
-                Kind::Prev,
-                Kind::Next,
-                repeat_icon,
-                Kind::Gauge,
-                Kind::ScreenOff,
-                Kind::List,
-                Kind::Chat,
-                Kind::Search,
-                Kind::Gear,
-                Kind::User,
-                Kind::ThumbUp,
-                Kind::ThumbDown,
-                Kind::Cc,
-                Kind::ListPlus,
-                Kind::Bell,
-                Kind::Info,
-                Kind::Shield,
-                Kind::Hd,
-                Kind::Expand,
-            ];
-            let chapters = has_chapters(cx);
-            for (i, k) in kinds.iter().enumerate() {
-                let Some(b) = osd_button(i, s) else { continue };
-                let hot = self.pointer.is_some_and(|(x, y)| b.contains(x, y)) || self.osd_sel == Some(i);
-                let off = (i == OSD_CHAPTERS && !chapters)
-                    || (i == OSD_SEARCH && s.child_mode)
-                    || (i == OSD_COMMENTS && (s.child_mode || no_comments(cx)))
-                    || (i == OSD_INFO && no_info(cx))
-                    || kids_off(cx, i);
-                let on = match i {
-                    OSD_CC => s.subtitles,
-                    OSD_LIKE => liked,
-                    OSD_DISLIKE => disliked,
-                    OSD_SUBSCRIBE => subscribed,
-                    OSD_SAVE => saved,
-                    OSD_SB => s.sponsorblock,
-                    OSD_QUALITY => st.quality_pick != 0,
-                    OSD_ZOOM => st.zoom != Default::default(),
-                    OSD_SPEED => (st.rate - 1.0).abs() > 0.01 && st.rate > 0.0,
-                    OSD_REPEAT => s.playback_mode != PlaybackMode::PlayNext,
-                    OSD_DIM => self.dimmed || s.screen_off_armed,
-                    _ => false,
-                };
-                if hot {
-                    ui::fill(p, b, b.h / 2.0, [1.0, 1.0, 1.0, 0.92]);
-                }
-                let ink = match (hot, off, on) {
-                    (true, _, _) => [0.05, 0.05, 0.07, 1.0],
-                    (false, true, _) => [1.0, 1.0, 1.0, 0.3],
-                    (false, false, true) => ui::accent(),
-                    _ => ui::WHITE,
-                };
-                let sz = if i <= OSD_NEXT { 30.0 } else { 34.0 };
-                let ir = Rect::new(b.x + (b.w - sz) / 2.0, b.y + (b.h - sz) / 2.0, sz, sz);
-                // The channel button shows the channel's picture when there is one.
-                let avatar = (i == OSD_CHANNEL).then(|| w.and_then(|w| w.channel_avatar.clone())).flatten();
-                let drawn = avatar.is_some_and(|url| {
-                    let (tex, _, _) = plx_ui::tex::resolve_wh_on(0, &url, 0, 0, false);
-                    if tex != 0 {
-                        let a = Rect::new(b.x + 10.0, b.y + 10.0, b.w - 20.0, b.h - 20.0);
-                        p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], a, a.w / 2.0, ui::dimmed(ui::WHITE));
-                    }
-                    tex != 0
-                });
-                if !drawn {
-                    let filled = i <= OSD_NEXT || (on && (i == OSD_LIKE || i == OSD_DISLIKE || i == OSD_SAVE));
-                    ui::icon::draw(p, *k, ir, ink, filled);
-                }
-                // The focused button's name under it (a tooltip, as SmartTube shows).
-                let name = if i == OSD_COMMENTS && super::live_chat::available(cx).is_some() { crate::i18n::tr("Live chat").to_string() } else { osd_label(i, cx) };
-                let name = name.as_str();
-                if self.osd_sel == Some(i) && i >= OSD_ROW_B {
-                    ui::text(p, name, b.x + b.w / 2.0, b.y + b.h + 6.0, 22, ui::WHITE, ui::ALIGN_CENTER, false);
-                } else if self.osd_sel == Some(i) {
-                    ui::text(p, name, b.x + b.w / 2.0, b.y - 32.0, 22, ui::WHITE, ui::ALIGN_CENTER, false);
-                }
-            }
-            // There is more below: the suggestions.
-            if let Some(&first) = rows(cx, &self.video_id).first().filter(|_| self.osd_sel.is_some_and(|i| i >= OSD_ROW_B)) {
-                let below = row_heading(first, cx, &self.video_id);
-                ui::text_raw(p, &format!("\u{25BC}  {below}"), 960.0, 1030.0, 24, ui::DIM, ui::ALIGN_CENTER, false);
-            }
-        }
-        if let Some((bar, frac)) = preview {
-            storyboard_preview(p, st, self.seek_target.unwrap_or(st.position_ms), bar, frac);
-        }
-        common::toast_at(p, cx, 540.0); // above the title and the controls
+        self.draw_hud(p, f.measure, cx);
     }
     fn render(&self) -> RenderStrategy {
         RenderStrategy::VideoPlane
@@ -2008,335 +1596,6 @@ fn storyboard_preview(p: plx_ui::Painter, st: &crate::host::PlayerView, at_ms: u
         }
         ui::text(p, &ui::fmt_time(at_ms), r.x + r.w / 2.0, r.y + r.h - 44.0, 28, ui::WHITE, ui::ALIGN_CENTER, true);
     }
-}
-
-// ---- The YouTube player style -------------------------------------------------------------------
-// The official YouTube TV app's player (its 2025 design): the title and its line at the top left,
-// the time and chapter over a thin white seek bar, one row of controls under it (channel,
-// Description, Subscribe | previous, play, next | like, dislike, comments, save | captions,
-// settings) and the suggestions peeking in at the bottom; Down brings them up.
-
-/// Colours of the YouTube style: a control at rest and focused.
-const YT_REST: [f32; 4] = [0.22, 0.22, 0.24, 0.62];
-const YT_FOCUS: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
-const YT_FOCUS_INK: [f32; 4] = [0.06, 0.06, 0.07, 1.0];
-
-
-impl PlayerScreen {
-    fn draw_youtube(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) {
-        use ui::icon::Kind;
-        let st = cx.views.player;
-        let s = &cx.views.store.settings;
-        let mut preview: Option<(Rect, f32)> = None;
-        let ex = &st.extras;
-        let w = ex.watch.as_ref();
-        // Browsing a row below the first: the rows take the screen.
-        if self.sugg_sel.is_some() && self.sugg_row(cx).is_some_and(|r| r > 0) {
-            self.yt_rects.clear();
-            self.draw_rows_full(p, m, cx);
-            return;
-        }
-        let all_rows = rows(cx, &self.video_id);
-        // Browsing the first row lifts the controls; the row comes up under them.
-        let dy = if self.sugg_sel.is_some() { -330.0 } else { 0.0 };
-        self.yt_rects.clear();
-
-        // Shades: from the top into the picture, and from the picture into the controls.
-        p.rect(Rect::new(0.0, 0.0, 1920.0, 360.0), 0.0, ui::dimmed([0.0, 0.0, 0.0, 0.72]), [0.0, 0.0, 0.0, 0.0], 0.0);
-        if self.sugg_sel.is_some() {
-            ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.78]);
-        } else {
-            p.rect(Rect::new(0.0, 560.0, 1920.0, 300.0), 0.0, [0.0, 0.0, 0.0, 0.0], ui::dimmed([0.0, 0.0, 0.0, 0.8]), 0.0);
-            ui::fill(p, Rect::new(0.0, 860.0, 1920.0, 220.0), 0.0, [0.0, 0.0, 0.0, 0.8]);
-        }
-
-        // Title (up to two lines) and channel, views, age under it.
-        let mut y = 64.0;
-        // The second line holds the rest of a long title, gliding when it does not fit.
-        // Only that line has the title's glide clock (a first line that fits would let go of it).
-        let lines = ui::wrap_lines(m, &st.title, 1300.0, 46, true, 2);
-        for (i, line) in lines.iter().enumerate() {
-            if i + 1 < lines.len() {
-                ui::text_raw(p, line, 96.0, y, 46, ui::WHITE, ui::ALIGN_LEFT, true);
-            } else {
-                ui::glide(p, m, line, 96.0, y, 1300.0, 46, ui::WHITE, true, ui::GLIDE_PLAYER_TITLE);
-            }
-            y += 58.0;
-        }
-        // Channel, views and age; too long for the room beside the clock: the age goes first,
-        // then the views.
-        let sep = " \u{2022} ";
-        let (views, age, _) = fit_byline(
-            |v: Option<&str>, a: Option<&str>, _| {
-                let mut t = author_line(st, sep);
-                for x in [v, a].into_iter().flatten() {
-                    t.push_str(sep);
-                    t.push_str(x);
-                }
-                ui::text_width(m, &t, 26, false)
-            },
-            1300.0,
-            w.and_then(|w| w.short_view_count_text.clone()),
-            w.and_then(common::video_age),
-            None,
-        );
-        let mut byline = author_line(st, sep);
-        for x in [&views, &age].into_iter().flatten() {
-            byline.push_str(sep);
-            byline.push_str(x);
-        }
-        ui::text_cut(p, m, &byline, 96.0, y + 8.0, 1300.0, 26, ui::DIM, ui::ALIGN_LEFT, false);
-        // On a line of its own under that: YouTube's AI disclosure ("Made with AI") as a tag, and
-        // the playlist being played.
-        let tag_w = match w.and_then(|w| w.how_made.as_ref()) {
-            Some(h) => ui::tag(p, m, &h.header, 96.0, y + 50.0, 24),
-            None => 0.0,
-        };
-        if let Some(q) = playing_list(cx, &self.video_id) {
-            list_eyebrow(p, m, &list_line(q, &self.video_id), 96.0 + tag_w, y + 48.0, 1300.0 - tag_w, 26);
-        }
-        if s.show_clock {
-            ui::text(p, &common::clock(&cx.views), 1824.0, 64.0, 40, ui::WHITE, ui::ALIGN_RIGHT, true);
-        }
-
-        // Time and chapter over the bar, the length at its right end.
-        let time_y = 788.0 + dy;
-        // Where a seek waiting for OK goes, else the playhead.
-        let shown_ms = self.seek_target.unwrap_or(st.position_ms);
-        let left = ui::fmt_time(shown_ms);
-        let chapter = w.and_then(|w| yt_core::watch::chapter_at(&w.chapters, st.position_ms).map(|i| format!(" \u{2022} {}", w.chapters[i].title)));
-        if st.live {
-            let behind = st.live_edge_ms.saturating_sub(st.position_ms);
-            let r = Rect::new(1824.0 - 92.0, time_y - 2.0, 92.0, 36.0);
-            ui::fill(p, r, 6.0, if behind < 20_000 { [0.8, 0.0, 0.0, 1.0] } else { YT_REST });
-            ui::text(p, "LIVE", r.x + r.w / 2.0, r.y + 5.0, 22, ui::WHITE, ui::ALIGN_CENTER, true);
-        } else {
-            // The time and chapter end short of the length at the right.
-            // The chapter glides when it does not fit (the time beside it stays still).
-            let tw = ui::text_tabular(p, m, &left, 96.0, time_y, 26, ui::WHITE, ui::ALIGN_LEFT, false);
-            if let Some(ch) = &chapter {
-                ui::glide(p, m, ch, 96.0 + tw, time_y, 1728.0 - 180.0 - tw, 26, ui::WHITE, false, ui::GLIDE_PLAYER_CHAPTER);
-            }
-            ui::text(p, &ui::fmt_time(st.duration_ms), 1824.0, time_y, 26, ui::WHITE, ui::ALIGN_RIGHT, false);
-        }
-
-        // The seek bar: white, one piece per chapter; thicker with a knob while it has the focus.
-        let bar_focus = self.osd_sel.is_none() && self.sugg_sel.is_none();
-        let bh = if bar_focus { 8.0 } else { 5.0 };
-        let bar = Rect::new(96.0, 836.0 + dy - bh / 2.0, 1728.0, bh);
-        self.yt_bar = bar;
-        let frac = if st.duration_ms > 0 { (self.seek_target.unwrap_or(st.position_ms) as f32 / st.duration_ms as f32).clamp(0.0, 1.0) } else { 0.0 };
-        let mut cuts: Vec<f32> = vec![0.0];
-        if st.duration_ms > 0 {
-            if let Some(w) = w {
-                cuts.extend(w.chapters.iter().skip(1).map(|c| (c.start_ms as f32 / st.duration_ms as f32).clamp(0.0, 1.0)));
-            }
-        }
-        cuts.push(1.0);
-        let px = bar.x + bar.w * frac;
-        for c in cuts.windows(2) {
-            let gap = if c[1] < 1.0 { 4.0 } else { 0.0 };
-            let (x0, x1) = (bar.x + bar.w * c[0], bar.x + bar.w * c[1] - gap);
-            if x1 <= x0 {
-                continue;
-            }
-            ui::fill(p, Rect::new(x0, bar.y, x1 - x0, bar.h), bar.h / 2.0, [1.0, 1.0, 1.0, 0.32]);
-            let f1 = x1.min(px);
-            if f1 > x0 {
-                ui::fill(p, Rect::new(x0, bar.y, f1 - x0, bar.h), bar.h / 2.0, [1.0, 1.0, 1.0, 0.95]);
-            }
-        }
-        if st.duration_ms > 0 && s.most_replayed {
-            if let Some(w) = w {
-                // Lower here: the time and chapter line sits just above.
-                draw_most_replayed(p, bar, 16.0, &w.heatmap, st.duration_ms, s.sb_markers.then_some(&ex.segments[..]), bar_focus);
-            }
-        }
-        if st.duration_ms > 0 {
-            if s.sb_markers {
-                let x_of = |ms: u64| bar.x + bar.w * (ms as f32 / st.duration_ms as f32).clamp(0.0, 1.0);
-                for seg in ex.segments.iter().filter(|s| s.is_ranged()) {
-                    let c = yt_core::ext::sponsorblock::colour(&seg.category);
-                    let col = [((c >> 16) & 0xff) as f32 / 255.0, ((c >> 8) & 0xff) as f32 / 255.0, (c & 0xff) as f32 / 255.0, 0.95];
-                    let (x0, x1) = (x_of(seg.start_ms), x_of(seg.end_ms));
-                    ui::fill(p, Rect::new(x0, bar.y, (x1 - x0).max(3.0), bar.h), 2.0, col);
-                }
-            }
-            if cx.views.now_ms < self.preview_until {
-                preview = Some((bar, frac));
-            }
-        }
-        if bar_focus {
-            ui::fill(p, Rect::new(px - 12.0, bar.y + bar.h / 2.0 - 12.0, 24.0, 24.0), 12.0, ui::WHITE);
-        }
-
-        // The row of controls.
-        let cy = 906.0 + dy; // its middle
-        const B: f32 = 60.0;
-        let hot = |i: usize, r: Rect, sel: Option<usize>, ptr: Option<(f32, f32)>| sel == Some(i) || ptr.is_some_and(|(x, y)| r.contains(x, y));
-        let (sel, ptr) = (if self.sugg_sel.is_some() { None } else { self.osd_sel }, self.pointer);
-        let rated = rating(cx);
-        let liked = matches!(rated, Some(yt_core::watch::LikeStatus::Like));
-        let disliked = matches!(rated, Some(yt_core::watch::LikeStatus::Dislike));
-        let subscribed = subscribed_now(cx);
-        let mut label: Option<(usize, Rect)> = None;
-
-        // A round button on its own: grey at rest, white with a dark icon when focused.
-        let comments_off = no_comments(cx);
-        let mut round = |me: &mut Self, i: usize, r: Rect, kind: Kind, filled: bool, standalone: bool| {
-            let h = hot(i, r, sel, ptr);
-            if h {
-                ui::fill(p, r, r.h / 2.0, YT_FOCUS);
-                label = Some((i, r));
-            } else if standalone {
-                ui::fill(p, r, r.h / 2.0, YT_REST);
-            }
-            let sz = (r.h * 0.48).round();
-            let ink = match (h, i == OSD_COMMENTS && comments_off) {
-                (true, _) => YT_FOCUS_INK,
-                // No comments: greyed out, as the SmartTube-style row does (#50).
-                (false, true) => [1.0, 1.0, 1.0, 0.3],
-                (false, false) => ui::WHITE,
-            };
-            ui::icon::draw(p, kind, Rect::new(r.x + (r.w - sz) / 2.0, r.y + (r.h - sz) / 2.0, sz, sz), ink, filled);
-            me.yt_rects.push((i, r));
-            h
-        };
-
-        // Left: the channel's picture, Description, Subscribe (a bell once subscribed).
-        let mut x = 96.0;
-        {
-            let r = Rect::new(x, cy - B / 2.0, B, B);
-            let h = hot(OSD_CHANNEL, r, sel, ptr);
-            if h {
-                ui::fill(p, Rect::new(r.x - 5.0, r.y - 5.0, r.w + 10.0, r.h + 10.0), (r.h + 10.0) / 2.0, YT_FOCUS);
-            }
-            let avatar = w.and_then(|w| w.channel_avatar.clone());
-            let tex = avatar.map_or(0, |url| plx_ui::tex::resolve_wh_on(0, &url, 0, 0, false).0);
-            if tex != 0 {
-                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], r, r.w / 2.0, ui::dimmed(ui::WHITE));
-            } else {
-                ui::fill(p, r, r.h / 2.0, YT_REST);
-                let sz = 30.0;
-                ui::icon::draw(p, Kind::User, Rect::new(r.x + (r.w - sz) / 2.0, r.y + (r.h - sz) / 2.0, sz, sz), ui::WHITE, false);
-            }
-            self.yt_rects.push((OSD_CHANNEL, r));
-            x += B + 18.0;
-        }
-        let info_off = no_info(cx);
-        let mut pill = |me: &mut Self, i: usize, x: f32, text: &str| -> f32 {
-            let tw = std::ffi::CString::new(text).map_or(0.0, |c| m.width(&c, 24, true));
-            let r = Rect::new(x, cy - B / 2.0, tw + 56.0, B);
-            let h = hot(i, r, sel, ptr);
-            ui::fill(p, r, r.h / 2.0, if h { YT_FOCUS } else { YT_REST });
-            // Nothing more to read (#77): greyed out, as Comments is without comments.
-            let ink = if h { YT_FOCUS_INK } else if i == OSD_INFO && info_off { [1.0, 1.0, 1.0, 0.3] } else { ui::WHITE };
-            ui::text(p, text, r.x + r.w / 2.0, cy - 16.0, 24, ink, ui::ALIGN_CENTER, true);
-            me.yt_rects.push((i, r));
-            r.w
-        };
-        x += pill(self, OSD_INFO, x, crate::i18n::tr("Description")) + 14.0;
-        if kids_off(cx, OSD_SUBSCRIBE) {
-        } else if subscribed {
-            round(self, OSD_SUBSCRIBE, Rect::new(x, cy - B / 2.0, B, B), Kind::Bell, false, true);
-        } else {
-            pill(self, OSD_SUBSCRIBE, x, crate::i18n::tr("Subscribe"));
-        }
-
-        // Middle: previous, play / pause (large), next.
-        const PLAY: f32 = 80.0;
-        let play_kind = if matches!(st.phase, Phase::Paused | Phase::Ended) { Kind::Play } else { Kind::Pause };
-        round(self, OSD_PREV, Rect::new(960.0 - PLAY / 2.0 - 18.0 - B, cy - B / 2.0, B, B), Kind::Prev, true, true);
-        round(self, OSD_PLAY, Rect::new(960.0 - PLAY / 2.0, cy - PLAY / 2.0, PLAY, PLAY), play_kind, true, true);
-        round(self, OSD_NEXT, Rect::new(960.0 + PLAY / 2.0 + 18.0, cy - B / 2.0, B, B), Kind::Next, true, true);
-
-        // Right: two grouped pills, rating / comments / save and captions / settings.
-        let child = s.child_mode;
-        let group_a: Vec<(usize, Kind, bool)> = [
-            (OSD_LIKE, Kind::ThumbUp, liked),
-            (OSD_DISLIKE, Kind::ThumbDown, disliked),
-            (OSD_COMMENTS, Kind::Chat, false),
-            (OSD_SAVE, Kind::ListPlus, in_playlist(cx)),
-        ]
-        .into_iter()
-        .filter(|(i, _, _)| !(child && *i == OSD_COMMENTS) && !kids_off(cx, *i))
-        .collect();
-        let group_b: Vec<(usize, Kind, bool)> = [(OSD_CC, Kind::Cc), (OSD_QUALITY, Kind::Hd), (OSD_ZOOM, Kind::Expand), (OSD_OPTIONS, Kind::Gear)]
-            .into_iter()
-            .filter(|(i, _)| osd_button(*i, s).is_some())
-            .map(|(i, k)| (i, k, false))
-            .collect();
-        const PAD: f32 = 4.0;
-        let gw = |n: usize| n as f32 * B + 2.0 * PAD;
-        let bx = 1824.0 - gw(group_b.len());
-        let ax = bx - 16.0 - gw(group_a.len());
-        for (gx, group) in [(ax, &group_a[..]), (bx, &group_b[..])] {
-            ui::fill(p, Rect::new(gx, cy - B / 2.0 - PAD, gw(group.len()), B + 2.0 * PAD), (B + 2.0 * PAD) / 2.0, YT_REST);
-            for (k, (i, kind, on)) in group.iter().enumerate() {
-                let r = Rect::new(gx + PAD + k as f32 * B, cy - B / 2.0, B, B);
-                let h = round(self, *i, r, *kind, *on, false);
-                // Captions on: a short red line under the icon, as YouTube marks it.
-                if *i == OSD_CC && s.subtitles {
-                    ui::fill(p, Rect::new(r.x + 18.0, r.y + r.h - 14.0, r.w - 36.0, 4.0), 2.0, if h { [0.8, 0.0, 0.0, 1.0] } else { [1.0, 0.2, 0.2, 1.0] });
-                }
-            }
-        }
-        // The focused icon button's name under it (the play button and the worded pills need none).
-        if let Some((i, r)) = label.filter(|(i, _)| *i != OSD_PLAY && (![OSD_INFO, OSD_SUBSCRIBE].contains(i) || subscribed)) {
-            ui::text(p, &osd_label(i, cx), r.x + r.w / 2.0, cy + B / 2.0 + 12.0, 22, ui::WHITE, ui::ALIGN_CENTER, false);
-        }
-
-        // The first row (the playlist, else the suggestions): peeking in at the bottom, or brought
-        // up to browse.
-        self.row_rects.clear();
-        if let Some(&first) = all_rows.first() {
-            let heading = (first != RowKind::Suggestions).then(|| row_heading(first, cx, &self.video_id));
-            if let Some(sel) = self.sugg_sel {
-                let at = 1000.0 + dy;
-                if let Some(h) = &heading {
-                    ui::text_raw(p, h, 96.0, at - 52.0, 28, ui::WHITE, ui::ALIGN_LEFT, true);
-                }
-                self.draw_row(p, m, cx, 0, Some(sel).filter(|_| first == self.sugg_kind), at);
-            } else {
-                const TW: f32 = 400.0;
-                // From the playing video on in the playlist (its Shuffle button left out).
-                let skip = match first {
-                    RowKind::Playlist => playing_col(cx, &self.video_id).unwrap_or(0),
-                    RowKind::Suggestions | RowKind::Queue => 0,
-                };
-                let n = row_len(first, cx, &self.video_id);
-                let peek: Vec<yt_core::model::Item> = (skip..n.min(skip + 5))
-                    .filter_map(|c| match tile(first, cx, &self.video_id, c) {
-                        Some(Tile::Video(it)) => Some(it),
-                        _ => None,
-                    })
-                    .collect();
-                for (k, it) in peek.iter().enumerate() {
-                    let r = Rect::new(96.0 + k as f32 * (TW + 32.0), 1000.0, TW, TW * 9.0 / 16.0);
-                    let url = it.thumbnail.clone().unwrap_or_default();
-                    let (tex, tw_px, th_px) = plx_ui::tex::resolve_wh_on(0, &url, 0, 0, false);
-                    if tex != 0 {
-                        p.tex_uv(tex, crop_16_9(tw_px, th_px), r, 14.0, ui::dimmed([1.0, 1.0, 1.0, 0.85]));
-                    } else {
-                        ui::fill(p, r, 14.0, [1.0, 1.0, 1.0, 0.08]);
-                    }
-                }
-            }
-        }
-        if let Some((bar, frac)) = preview {
-            storyboard_preview(p, st, self.seek_target.unwrap_or(st.position_ms), bar, frac);
-        }
-        common::toast_at(p, cx, 560.0 + dy);
-    }
-}
-
-/// The shade behind the time in the player's top right corner, `text_w` wide as drawn: the same
-/// room on every side of the digits (their middle is 24 px under the text's top at size 40), the
-/// time's right end in line with the rest of the controls.
-fn clock_plate(text_w: f32) -> Rect {
-    const PAD: f32 = 20.0;
-    let h = 62.0;
-    Rect::new(1824.0 - text_w - PAD, 34.0 + 24.0 - h / 2.0, text_w + 2.0 * PAD, h)
 }
 
 /// The remote's number keys: 0..9 (SDL symbols / LG key codes 48..57).
@@ -2447,19 +1706,6 @@ fn fit_byline(
 mod button_tests {
     use super::*;
     use crate::settings::Settings;
-
-    #[test]
-    fn the_optional_buttons_show_only_when_chosen() {
-        let mut s = Settings::default();
-        assert!(osd_button(OSD_QUALITY, &s).is_none() && osd_button(OSD_ZOOM, &s).is_none());
-        assert_eq!(osd_row(OSD_CC, &s).last(), Some(&OSD_SB));
-        s.zoom_button = true;
-        let after_sb = osd_button(OSD_ZOOM, &s).unwrap().x;
-        assert_eq!(after_sb, osd_button(OSD_SB, &s).unwrap().x + BTN_PITCH, "no gap for the other one");
-        s.quality_button = true;
-        assert_eq!(osd_button(OSD_QUALITY, &s).unwrap().x, after_sb);
-        assert_eq!(osd_row(OSD_PLAY, &s).len(), OSD_ROW_B);
-    }
 
     #[test]
     fn a_short_press_switches_the_subtitles() {
@@ -2760,7 +2006,7 @@ fn cc_switch(on: bool, choices: Vec<(String, Option<String>)>, s: &crate::settin
     there.then(|| Some(s.subtitle_language.clone()))
 }
 
-fn osd_name(i: usize) -> &'static str {
+pub(crate) fn osd_name(i: usize) -> &'static str {
     crate::i18n::tr(match i {
         OSD_PLAY => "Play / pause",
         OSD_PREV => "Previous video",
@@ -2781,14 +2027,18 @@ fn osd_name(i: usize) -> &'static str {
         OSD_INFO => "Video info",
         OSD_QUALITY => "Quality",
         OSD_ZOOM => "Video zoom",
+        OSD_BACK => "Skip back",
+        OSD_FWD => "Skip forward",
+        OSD_SLEEP => "Sleep timer",
+        OSD_DOWNLOAD => "Download",
+        OSD_QUEUE => "Up next",
         _ => "SponsorBlock",
     })
 }
 
 
 impl PlayerScreen {
-    /// The rows taking the screen (browsing them in the SmartTube style, or below the first row
-    /// in the YouTube style): the title on top, then the rows with their headings, the one being
+    /// The rows taking the screen: the title on top, then the rows with their headings, the one being
     /// browsed in front.
     fn draw_rows_full(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) {
         let st = cx.views.player;
@@ -2806,7 +2056,7 @@ impl PlayerScreen {
         for ((r, kind), y) in all.iter().enumerate().skip(first).zip(tops) {
             let heading = row_heading(*kind, cx, &self.video_id);
             let on = *kind == self.sugg_kind;
-            ui::text_raw(p, &heading, 96.0, y - 58.0, if on { 36 } else { 30 }, if on { ui::WHITE } else { ui::DIM }, ui::ALIGN_LEFT, true);
+            ui::text_raw(p, &heading, 96.0, y - 74.0, if on { 36 } else { 30 }, if on { ui::WHITE } else { ui::DIM }, ui::ALIGN_LEFT, true);
             self.draw_row(p, m, cx, r, self.sugg_sel.filter(|_| on), *y);
         }
         common::toast(p, cx);
@@ -2974,24 +2224,27 @@ fn draw_cards(
         let pop = pops.get(k - first).copied().unwrap_or(0.0);
         let grow = 12.0 * pop;
         let r = Rect::new(x - grow, y - grow, W + 2.0 * grow, H + 2.0 * grow);
-        let panel = Rect::new(r.x, r.y + r.h + 6.0, r.w, 104.0);
+        let panel = Rect::new(x, y + H + 12.0 * pop + 10.0, W, 90.0);
         // The whole card, its caption too, is what a click hits.
         out.push((k, Rect::new(r.x, r.y, r.w, panel.y + panel.h - r.y)));
-        let bg = mix([1.0, 1.0, 1.0, 0.08], [0.94, 0.94, 0.96, 1.0], pop);
-        let ink = with_alpha(mix([1.0, 1.0, 1.0, 0.92], [0.09, 0.09, 0.11, 1.0], pop), alpha);
-        let dim = with_alpha(mix(ui::DIM, [0.09, 0.09, 0.11, 0.66], pop), alpha);
-        let tw = panel.w - 32.0;
+        if pop > 0.01 {
+            let g = 5.0;
+            ui::fill(p, Rect::new(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g), 20.0 + g, with_alpha(ui::WHITE, alpha * pop));
+            ui::fill(p, r, 20.0, [0.1, 0.1, 0.11, alpha]);
+        }
+        let ink = with_alpha(ui::WHITE, alpha * (0.88 + 0.12 * pop));
+        let dim = with_alpha(ui::DIM, alpha);
+        let tw = panel.w - 8.0;
         let it = match t {
             Tile::Shuffle(on) => {
                 // The playlist's Shuffle: its icon on the card (in the accent colour while on),
                 // its name and state under it.
-                ui::fill(p, r, 14.0, with_alpha(mix([1.0, 1.0, 1.0, 0.08], [1.0, 1.0, 1.0, 0.2], pop), alpha));
+                ui::fill(p, r, 20.0, with_alpha(mix([1.0, 1.0, 1.0, 0.08], [1.0, 1.0, 1.0, 0.2], pop), alpha));
                 let sz = 96.0;
                 let ink_icon = if on { ui::accent() } else { ui::WHITE };
                 ui::icon::draw(p, ui::icon::Kind::Shuffle, Rect::new(r.x + (r.w - sz) / 2.0, r.y + (r.h - sz) / 2.0, sz, sz), with_alpha(ink_icon, alpha), false);
-                ui::fill(p, panel, 14.0, with_alpha(bg, alpha));
-                ui::text(p, "Shuffle", panel.x + 16.0, panel.y + 12.0, 24, ink, ui::ALIGN_LEFT, true);
-                ui::text(p, if on { "On" } else { "Off" }, panel.x + 16.0, panel.y + 52.0, 20, dim, ui::ALIGN_LEFT, false);
+                ui::text(p, "Shuffle", panel.x + 4.0, panel.y + 4.0, 24, ink, ui::ALIGN_LEFT, true);
+                ui::text(p, if on { "On" } else { "Off" }, panel.x + 4.0, panel.y + 42.0, 20, dim, ui::ALIGN_LEFT, false);
                 continue;
             }
             Tile::Video(it) => it,
@@ -2999,9 +2252,9 @@ fn draw_cards(
         let url = it.thumbnail.clone().unwrap_or_default();
         let (tex, tw_px, th_px) = plx_ui::tex::resolve_wh_on(0, &url, 0, 0, false);
         if tex != 0 {
-            p.tex_uv(tex, crop_16_9(tw_px, th_px), r, 14.0, with_alpha(ui::dimmed(ui::WHITE), alpha));
+            p.tex_uv(tex, crop_16_9(tw_px, th_px), r, 20.0, with_alpha(ui::dimmed(ui::WHITE), alpha));
         } else {
-            ui::fill(p, r, 14.0, [1.0, 1.0, 1.0, 0.08 * alpha]);
+            ui::fill(p, r, 20.0, [1.0, 1.0, 1.0, 0.08 * alpha]);
         }
         if let Some(b) = &it.badge {
             let bw = 14.0 * b.chars().count() as f32 + 20.0;
@@ -3024,13 +2277,12 @@ fn draw_cards(
         if title.is_empty() {
             continue;
         }
-        ui::fill(p, panel, 14.0, with_alpha(bg, alpha));
         if Some(k) == sel {
-            ui::glide(p, m, &title, panel.x + 16.0, panel.y + 12.0, tw, 24, ink, true, ui::GLIDE_CARD_TITLE);
-            ui::glide(p, m, &detail, panel.x + 16.0, panel.y + 52.0, tw, 20, dim, false, ui::GLIDE_CARD_DETAIL);
+            ui::glide(p, m, &title, panel.x + 4.0, panel.y + 4.0, tw, 24, ink, true, ui::GLIDE_CARD_TITLE);
+            ui::glide(p, m, &detail, panel.x + 4.0, panel.y + 42.0, tw, 20, dim, false, ui::GLIDE_CARD_DETAIL);
         } else {
-            ui::text_cut(p, m, &title, panel.x + 16.0, panel.y + 12.0, tw, 24, ink, ui::ALIGN_LEFT, true);
-            ui::text_cut(p, m, &detail, panel.x + 16.0, panel.y + 52.0, tw, 20, dim, ui::ALIGN_LEFT, false);
+            ui::text_cut(p, m, &title, panel.x + 4.0, panel.y + 4.0, tw, 24, ink, ui::ALIGN_LEFT, true);
+            ui::text_cut(p, m, &detail, panel.x + 4.0, panel.y + 42.0, tw, 20, dim, ui::ALIGN_LEFT, false);
         }
     }
     out

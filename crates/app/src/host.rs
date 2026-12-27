@@ -68,6 +68,8 @@ pub enum YtArg {
     PlayerMenu,
     /// The list of playback speeds (the player's speed button, as in SmartTube).
     SpeedMenu,
+    /// The player's sleep timer button: how long until it stops.
+    SleepMenu,
     /// The player's subtitles button: off, or one of the video's subtitle languages.
     SubtitleMenu,
     /// The player's quality button: the qualities the video has.
@@ -139,6 +141,7 @@ impl ScreenArg for YtArg {
             YtArg::Pin(_) => 15,
             YtArg::Chapters => 16,
             YtArg::SpeedMenu => 17,
+            YtArg::SleepMenu => 49,
             YtArg::SubtitleMenu => 38,
             YtArg::QualityMenu => 47,
             YtArg::BellMenu => 34,
@@ -441,6 +444,7 @@ impl Mounter<YtHost> for Mount {
             YtArg::PinnedMenu(id) => Box::new(screens::menu::MenuScreen::pinned(entry, id, cx)),
             YtArg::PlayerMenu => Box::new(screens::menu::MenuScreen::player(entry, cx)),
             YtArg::SpeedMenu => Box::new(screens::menu::MenuScreen::speeds(entry, cx)),
+            YtArg::SleepMenu => Box::new(screens::menu::MenuScreen::sleep(entry, cx)),
             YtArg::SubtitleMenu => Box::new(screens::menu::MenuScreen::subtitles(entry, cx)),
             YtArg::QualityMenu => Box::new(screens::menu::MenuScreen::qualities(entry, cx)),
             YtArg::BellMenu => Box::new(screens::menu::MenuScreen::bell(entry, cx)),

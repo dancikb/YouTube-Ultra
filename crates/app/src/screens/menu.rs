@@ -151,6 +151,8 @@ enum Act {
     Close,
     /// Play at this speed (the speed list).
     SetSpeed(f32),
+    /// The sleep timer's length in minutes, from its list.
+    SetSleep(u32),
     /// The player's subtitles: in this language, or off.
     SetSubtitles(Option<String>),
     /// The playing video in this quality (its height; 0: automatic).
@@ -890,6 +892,22 @@ impl MenuScreen {
     }
 
     /// Every speed SmartTube offers, the current one selected.
+    /// The sleep timer's lengths, the running one ticked.
+    pub fn sleep(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
+        let cur = sleep_index(cx);
+        let acts = SLEEP_MINS
+            .iter()
+            .enumerate()
+            .map(|(i, &m)| {
+                let label = crate::settings::sleep_label(m);
+                (if i == cur { format!("{label}  \u{2713}") } else { label }, Act::SetSleep(m))
+            })
+            .collect();
+        let m = Self::make(entry, tr("Sleep timer").to_string(), acts).at_side();
+        m.refocus.set(Some(cur));
+        m
+    }
+
     pub fn speeds(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
         let cur = if cx.views.player.rate > 0.0 { cx.views.player.rate } else { 1.0 };
         let acts: Vec<(String, Act)> = SPEEDS
@@ -1511,6 +1529,12 @@ impl MenuScreen {
                 if *h != cx.views.player.quality_pick {
                     fx.push(Fx::App(YtFx::SetQuality(*h)));
                 }
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::SetSleep(mins) => {
+                let mins = *mins;
+                fx.push(Fx::App(YtFx::SetSleep(mins)));
+                fx.push(Fx::App(YtFx::Toast(if mins == 0 { tr("Sleep timer off").to_string() } else { tr("Sleep timer: {}").replace("{}", &crate::settings::sleep_label(mins)) })));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::SetSpeed(r) => {

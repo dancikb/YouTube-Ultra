@@ -11,7 +11,7 @@
 //! opens the sub-page). Left and BACK in the results come back to "Search settings".
 
 use crate::host::{SettingsPage, YtArg, YtFx, YtHost};
-use crate::settings::{secs_label, Codec, ControlsTime, KeyPair, OkAction, PlaybackMode, PlayerStyle, RememberSpeed, SbAction, Settings, SPEEDS};
+use crate::settings::{secs_label, Codec, ControlsTime, KeyPair, OkAction, PlaybackMode, RememberSpeed, SbAction, Settings, SPEEDS};
 use crate::store::Section;
 use crate::ui::{self, VList};
 use plx_machine::machine::{
@@ -353,9 +353,6 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Opt("Playback engine", |s| if s.engine == "auto" { "4K / VP9 / AV1 (engine B)".into() } else { "System player".into() }, |s, _| {
                 s.engine = if s.engine == "auto" { "system".into() } else { "auto".into() }
             }),
-            Opt("Player style", |s| s.player_style.label().into(), |s, d| s.player_style = cycle(PlayerStyle::ALL, s.player_style, d)),
-            Opt("Quality button in the player", |s| on_off(s.quality_button), |s, _| s.quality_button = !s.quality_button),
-            Opt("Video zoom button in the player", |s| on_off(s.zoom_button), |s, _| s.zoom_button = !s.zoom_button),
             Opt("When a video ends", |s| s.playback_mode.label().into(), |s, d| s.playback_mode = cycle(PlaybackMode::ALL, s.playback_mode, d)),
             Opt("Mini player", |s| on_off(s.mini_player), |s, _| s.mini_player = !s.mini_player),
             Opt("Default speed", |s| format!("{}x", s.speed), |s, d| {

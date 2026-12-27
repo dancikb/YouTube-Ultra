@@ -1,0 +1,569 @@
+//! The player's controls, after YTKACE's: circles of glass over the picture. The title at the top
+//! left with the video's channel, a cluster of buttons and the time at the top right, the
+//! transport in the middle, and above a thin red seek bar the time at the left and a row of
+//! buttons at the right. Which buttons the cluster and the row hold, and in which order, is the
+//! viewer's choice (Settings, "Player buttons"): [`BUTTONS`] names them.
+//!
+//! With the remote the four lines follow each other from top to bottom: cluster, transport, row,
+//! seek bar; below the bar the queue, the playing playlist and the suggestions come up.
+
+use super::*;
+use crate::glass::{self, Look};
+use crate::settings::Settings;
+use ui::icon::Kind;
+
+/// The buttons the viewer can place, by the name the settings keep them under.
+pub const BUTTONS: &[(&str, usize)] = &[
+    ("sponsorblock", OSD_SB),
+    ("captions", OSD_CC),
+    ("quality", OSD_QUALITY),
+    ("options", OSD_OPTIONS),
+    ("like", OSD_LIKE),
+    ("dislike", OSD_DISLIKE),
+    ("comments", OSD_COMMENTS),
+    ("save", OSD_SAVE),
+    ("download", OSD_DOWNLOAD),
+    ("chapters", OSD_CHAPTERS),
+    ("loop", OSD_REPEAT),
+    ("speed", OSD_SPEED),
+    ("sleep", OSD_SLEEP),
+    ("info", OSD_INFO),
+    ("subscribe", OSD_SUBSCRIBE),
+    ("queue", OSD_QUEUE),
+    ("zoom", OSD_ZOOM),
+    ("dim", OSD_DIM),
+    ("search", OSD_SEARCH),
+];
+
+/// Where a line of buttons is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Zone {
+    /// The channel at the left, the cluster at the right.
+    Top,
+    /// The transport.
+    Centre,
+    /// The row above the seek bar.
+    Bar,
+}
+
+/// A button on the screen: the OSD id it acts as, its line and its place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Cell {
+    pub id: usize,
+    pub zone: Zone,
+    pub r: Rect,
+}
+
+const LEFT: f32 = 96.0;
+const RIGHT: f32 = 1824.0;
+const TOP_Y: f32 = 54.0;
+const BTN: f32 = 66.0;
+const GAP: f32 = 16.0;
+const AVATAR: f32 = 84.0;
+const MID_Y: f32 = 540.0;
+const ROW_Y: f32 = 842.0;
+const BAR_Y: f32 = 940.0;
+/// The seek bar's touch line, for the pointer.
+pub(super) const BAR: Rect = Rect::new(LEFT, BAR_Y - 3.0, RIGHT - LEFT, 6.0);
+/// The top of what the controls cover at the bottom: subtitles stay above it.
+pub(super) const CONTROLS_TOP: f32 = 792.0;
+const COMPACT_TOP: f32 = 850.0;
+
+/// The room the time in the corner takes, with the gap before it.
+fn clock_room(cx: &Cx<'_, YtHost>) -> f32 {
+    if cx.views.store.settings.show_clock {
+        ui::text_width(cx.measure, &common::clock(&cx.views), 34, true) + 28.0
+    } else {
+        0.0
+    }
+}
+
+/// The ids of a list the settings keep, in its order; names of another version are passed over.
+pub fn ids(names: &[String]) -> Vec<usize> {
+    names.iter().filter_map(|n| BUTTONS.iter().find(|(k, _)| k == n).map(|(_, i)| *i)).collect()
+}
+
+/// The buttons of the player, line by line, left to right.
+pub(super) fn layout(cx: &Cx<'_, YtHost>) -> Vec<Cell> {
+    let st = cx.views.player;
+    let s = &cx.views.store.settings;
+    let here = |i: &usize| {
+        !(kids_off(cx, *i)
+            || (*i == OSD_CHAPTERS && !has_chapters(cx))
+            || (s.child_mode && matches!(*i, OSD_COMMENTS | OSD_SEARCH | OSD_DOWNLOAD))
+            || (st.live && *i == OSD_DOWNLOAD))
+    };
+    let top: Vec<usize> = ids(&s.player_top).into_iter().filter(here).collect();
+    let bar: Vec<usize> = ids(&s.player_bar).into_iter().filter(here).collect();
+    let failed = matches!(st.phase, Phase::Failed(_));
+    place(&top, &bar, !st.channel_id.is_empty(), !failed, clock_room(cx))
+}
+
+/// [`layout`] on its own: the channel's picture when there is a channel, the transport unless the
+/// video failed (its reason stands there), `clock` px kept free at the top right.
+fn place(top: &[usize], bar: &[usize], channel: bool, transport: bool, clock: f32) -> Vec<Cell> {
+    let mut out = Vec::new();
+    if channel {
+        out.push(Cell { id: OSD_CHANNEL, zone: Zone::Top, r: Rect::new(LEFT, TOP_Y - 9.0, AVATAR, AVATAR) });
+    }
+    let mut line = |ids: &[usize], zone: Zone, right: f32, y: f32, out: &mut Vec<Cell>| {
+        let w = ids.len() as f32 * (BTN + GAP) - GAP;
+        let x = right - w;
+        out.extend(ids.iter().enumerate().map(|(k, &id)| Cell { id, zone, r: Rect::new(x + k as f32 * (BTN + GAP), y, BTN, BTN) }));
+    };
+    line(top, Zone::Top, RIGHT - clock, TOP_Y, &mut out);
+    if transport {
+        const PLAY: f32 = 136.0;
+        const SIDE: f32 = 96.0;
+        const APART: f32 = 40.0;
+        let step = SIDE + APART;
+        let first = 960.0 - PLAY / 2.0 - 2.0 * step;
+        for (id, x, d) in [
+            (OSD_PREV, first, SIDE),
+            (OSD_BACK, first + step, SIDE),
+            (OSD_PLAY, 960.0 - PLAY / 2.0, PLAY),
+            (OSD_FWD, 960.0 + PLAY / 2.0 + APART, SIDE),
+            (OSD_NEXT, 960.0 + PLAY / 2.0 + APART + step, SIDE),
+        ] {
+            out.push(Cell { id, zone: Zone::Centre, r: Rect::new(x, MID_Y - d / 2.0, d, d) });
+        }
+    }
+    line(bar, Zone::Bar, RIGHT, ROW_Y, &mut out);
+    out
+}
+
+/// The button to the left (`dir` -1) or right of `sel` in its line; at its end, `sel` itself.
+pub(super) fn beside(cells: &[Cell], sel: usize, dir: i32) -> usize {
+    let Some(at) = cells.iter().position(|c| c.id == sel) else { return sel };
+    let to = at as i32 + dir;
+    match usize::try_from(to).ok().and_then(|t| cells.get(t)) {
+        Some(c) if c.zone == cells[at].zone => c.id,
+        _ => sel,
+    }
+}
+
+/// Where Up (`dir` -1) or Down leads from `sel`: the nearest button of the next line that has
+/// one, `None` past the last (up: the controls hide; down: the seek bar). Into the transport it
+/// is always play.
+pub(super) fn across(cells: &[Cell], sel: usize, dir: i32) -> Option<usize> {
+    const LINES: [Zone; 3] = [Zone::Top, Zone::Centre, Zone::Bar];
+    let from = cells.iter().find(|c| c.id == sel)?;
+    let mut line = LINES.iter().position(|z| *z == from.zone)? as i32 + dir;
+    while let Some(zone) = usize::try_from(line).ok().and_then(|l| LINES.get(l)) {
+        if *zone == Zone::Centre && cells.iter().any(|c| c.id == OSD_PLAY) {
+            return Some(OSD_PLAY);
+        }
+        let mid = |c: &Cell| c.r.x + c.r.w / 2.0;
+        let near = cells.iter().filter(|c| c.zone == *zone).min_by(|a, b| (mid(a) - mid(from)).abs().total_cmp(&(mid(b) - mid(from)).abs()));
+        if let Some(c) = near {
+            return Some(c.id);
+        }
+        line += dir;
+    }
+    None
+}
+
+/// A button's icon as things stand, and whether it is on, greyed out, filled.
+fn face(i: usize, me: &PlayerScreen, cx: &Cx<'_, YtHost>) -> (Kind, Look) {
+    let st = cx.views.player;
+    let s = &cx.views.store.settings;
+    let rated = rating(cx);
+    let liked = matches!(rated, Some(yt_core::watch::LikeStatus::Like));
+    let disliked = matches!(rated, Some(yt_core::watch::LikeStatus::Dislike));
+    let kind = icon_of(i, st, s);
+    let on = match i {
+        OSD_CC => s.subtitles,
+        OSD_LIKE => liked,
+        OSD_DISLIKE => disliked,
+        OSD_SUBSCRIBE => subscribed_now(cx),
+        OSD_SAVE => in_playlist(cx),
+        OSD_SB => s.sponsorblock,
+        OSD_QUALITY => st.quality_pick != 0,
+        OSD_ZOOM => st.zoom != Default::default(),
+        OSD_REPEAT => s.playback_mode != PlaybackMode::PlayNext,
+        OSD_DIM => me.dimmed || s.screen_off_armed,
+        OSD_SLEEP => cx.views.store.sleep.is_some(),
+        _ => false,
+    };
+    let off = (i == OSD_COMMENTS && no_comments(cx)) || (i == OSD_INFO && no_info(cx));
+    let filled = matches!(i, OSD_PLAY | OSD_PREV | OSD_NEXT) || (on && matches!(i, OSD_LIKE | OSD_DISLIKE | OSD_SAVE | OSD_SLEEP));
+    (kind, Look { focused: false, on, off, filled })
+}
+
+/// The icon of button `i` (also on the settings' "Player buttons" page).
+pub fn icon_of(i: usize, st: &crate::player::Status, s: &Settings) -> Kind {
+    match i {
+        OSD_PLAY if matches!(st.phase, Phase::Paused | Phase::Ended) => Kind::Play,
+        OSD_PLAY => Kind::Pause,
+        OSD_PREV => Kind::Prev,
+        OSD_NEXT => Kind::Next,
+        OSD_BACK => Kind::Back10,
+        OSD_FWD => Kind::Fwd10,
+        OSD_REPEAT => match s.playback_mode {
+            PlaybackMode::RepeatOne => Kind::Repeat1,
+            PlaybackMode::ListOnce => Kind::ListEnd,
+            PlaybackMode::ListRepeat => Kind::Repeat,
+            PlaybackMode::Shuffle => Kind::Shuffle,
+            PlaybackMode::Reverse => Kind::ListReverse,
+            PlaybackMode::PauseEach => Kind::PauseEnd,
+            PlaybackMode::CloseEach => Kind::Leave,
+            PlaybackMode::PlayNext => Kind::Autoplay,
+        },
+        OSD_SPEED => Kind::Gauge,
+        OSD_DIM => Kind::ScreenOff,
+        OSD_CHAPTERS => Kind::List,
+        OSD_COMMENTS => Kind::Chat,
+        OSD_SEARCH => Kind::Search,
+        OSD_CHANNEL => Kind::User,
+        OSD_LIKE => Kind::ThumbUp,
+        OSD_DISLIKE => Kind::ThumbDown,
+        OSD_CC => Kind::Cc,
+        OSD_SAVE => Kind::ListPlus,
+        OSD_SUBSCRIBE => Kind::Bell,
+        OSD_INFO => Kind::Info,
+        OSD_SB => Kind::Shield,
+        OSD_QUALITY => Kind::Hd,
+        OSD_ZOOM => Kind::Expand,
+        OSD_SLEEP => Kind::Moon,
+        OSD_DOWNLOAD => Kind::Download,
+        OSD_QUEUE => Kind::Library,
+        _ => Kind::Gear,
+    }
+}
+
+impl PlayerScreen {
+    /// Seeking from the bar shows only the bar, the times and the storyboard frame, until another
+    /// key than the seek keys is pressed.
+    fn seeking_only(&self) -> bool {
+        self.compact && self.osd_sel.is_none()
+    }
+
+    /// The top of what the controls cover now: subtitles stay above it.
+    pub(super) fn covered_from(&self) -> f32 {
+        if self.seeking_only() { COMPACT_TOP } else { CONTROLS_TOP }
+    }
+
+    pub(super) fn draw_hud(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) {
+        self.cells.clear();
+        self.row_rects.clear();
+        if self.sugg_sel.is_some() {
+            self.draw_rows_full(p, m, cx);
+            return;
+        }
+        let compact = self.seeking_only();
+        if !compact {
+            p.rect(Rect::new(0.0, 0.0, 1920.0, 300.0), 0.0, ui::dimmed([0.0, 0.0, 0.0, 0.78]), [0.0, 0.0, 0.0, 0.0], 0.0);
+        }
+        p.rect(Rect::new(0.0, 640.0, 1920.0, 240.0), 0.0, [0.0, 0.0, 0.0, 0.0], ui::dimmed([0.0, 0.0, 0.0, 0.66]), 0.0);
+        p.rect(Rect::new(0.0, 880.0, 1920.0, 200.0), 0.0, ui::dimmed([0.0, 0.0, 0.0, 0.66]), ui::dimmed([0.0, 0.0, 0.0, 0.88]), 0.0);
+        let mut free = RIGHT;
+        if !compact {
+            let cells = layout(cx);
+            self.draw_title(p, m, cx, &cells);
+            free = cells.iter().filter(|c| c.zone == Zone::Bar).map(|c| c.r.x).fold(RIGHT, f32::min) - 32.0;
+            for c in &cells {
+                self.draw_button(p, m, cx, *c);
+            }
+            for c in &cells {
+                self.draw_name(p, m, cx, *c);
+            }
+            self.cells = cells;
+        }
+        self.draw_time(p, m, cx, free);
+        self.draw_bar(p, cx);
+        if !compact {
+            self.draw_peek(p, m, cx);
+        }
+        common::toast_at(p, cx, if compact { 760.0 } else { 664.0 });
+    }
+
+    /// The channel's picture, the title and the line under it: channel, views, age; under that
+    /// the playlist being played and YouTube's AI disclosure ("Made with AI").
+    fn draw_title(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, cells: &[Cell]) {
+        let st = cx.views.player;
+        let w = st.extras.watch.as_ref();
+        let x = if cells.iter().any(|c| c.id == OSD_CHANNEL) { LEFT + AVATAR + 24.0 } else { LEFT };
+        let end = cells.iter().filter(|c| c.zone == Zone::Top && c.id != OSD_CHANNEL).map(|c| c.r.x).fold(RIGHT - clock_room(cx), f32::min);
+        let room = end - 56.0 - x;
+        ui::glide(p, m, &st.title, x, TOP_Y - 12.0, room, 42, ui::WHITE, true, ui::GLIDE_PLAYER_TITLE);
+        let sep = "  \u{00B7}  ";
+        let line = |v: Option<&str>, a: Option<&str>, subs: Option<&str>| {
+            let mut t = author_line(st, sep);
+            for part in [subs, v, a].into_iter().flatten() {
+                t.push_str(sep);
+                t.push_str(part);
+            }
+            t
+        };
+        let (views, age, subs) = fit_byline(
+            |v, a, subs| ui::text_width(m, &line(v, a, subs), 27, false),
+            room,
+            w.and_then(|w| w.short_view_count_text.clone()),
+            w.and_then(common::video_age),
+            w.and_then(|w| w.subscriber_count_text.clone()),
+        );
+        ui::text_cut(p, m, &line(views.as_deref(), age.as_deref(), subs.as_deref()), x, TOP_Y + 46.0, room, 27, ui::DIM, ui::ALIGN_LEFT, false);
+        let y = TOP_Y + 96.0;
+        let tag_w = w.and_then(|w| w.how_made.as_ref()).map_or(0.0, |h| ui::tag(p, m, &h.header, x, y + 2.0, 22));
+        if let Some(q) = playing_list(cx, &self.video_id) {
+            list_eyebrow(p, m, &list_line(q, &self.video_id), x + tag_w, y, room - tag_w, 25);
+        }
+        if cx.views.store.settings.show_clock {
+            ui::text_raw(p, &common::clock(&cx.views), RIGHT, TOP_Y + 9.0, 34, ui::WHITE, ui::ALIGN_RIGHT, true);
+        }
+    }
+
+    fn is_hot(&self, c: Cell) -> bool {
+        self.osd_sel == Some(c.id) || self.pointer.is_some_and(|(x, y)| c.r.contains(x, y))
+    }
+
+    fn draw_button(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, c: Cell) {
+        let st = cx.views.player;
+        let r = c.r;
+        let hot = self.is_hot(c);
+        if c.id == OSD_CHANNEL {
+            if hot {
+                let g = 5.0;
+                ui::fill(p, Rect::new(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g), r.h / 2.0 + g, ui::WHITE);
+            }
+            let url = st.extras.watch.as_ref().and_then(|w| w.channel_avatar.clone());
+            let tex = url.map_or(0, |u| plx_ui::tex::resolve_wh_on(0, &u, 0, 0, false).0);
+            if tex != 0 {
+                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], r, r.w / 2.0, ui::dimmed(ui::WHITE));
+            } else {
+                ui::fill(p, r, r.h / 2.0, [0.24, 0.24, 0.26, 1.0]);
+                let s = 38.0;
+                ui::icon::draw(p, Kind::User, Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s), ui::WHITE, false);
+            }
+            return;
+        }
+        glass::over_video(p, r, r.h / 2.0);
+        let (kind, look) = face(c.id, self, cx);
+        let look = Look { focused: hot, ..look };
+        let (cx_, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        // What is loading is waited for on the play button.
+        let busy = matches!(st.phase, Phase::Idle | Phase::Resolving | Phase::Loading) || st.buffering_since.is_some();
+        if c.id == OSD_PLAY && busy {
+            if hot {
+                glass::lens(p, r, r.h / 2.0);
+                ui::fill(p, Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, r.h - 16.0), r.h / 2.0 - 8.0, [0.08, 0.08, 0.09, 1.0]);
+            }
+            ui::spinner(p, cx.views.now_ms, cx_, cy);
+            return;
+        }
+        // The speed is its own icon, as in YTKACE.
+        if c.id == OSD_SPEED {
+            if hot {
+                glass::lens(p, r, r.h / 2.0);
+            }
+            let rate = if st.rate > 0.0 { st.rate } else { 1.0 };
+            let look = Look { on: (rate - 1.0).abs() > 0.01, ..look };
+            let t = format!("{}x", (rate * 100.0).round() / 100.0);
+            let size = if ui::text_width(m, &t, 24, true) > r.w - 14.0 { 19 } else { 24 };
+            ui::text_raw(p, &t, cx_, cy - size as f32 * 0.66, size, look.ink(), ui::ALIGN_CENTER, true);
+            return;
+        }
+        glass::icon_cell(p, r, kind, look);
+        if matches!(c.id, OSD_BACK | OSD_FWD) {
+            let secs = cx.views.store.settings.seek_step_secs.max(1).to_string();
+            ui::text_raw(p, &secs, cx_, cy - 12.0, 17, look.ink(), ui::ALIGN_CENTER, true);
+        }
+    }
+
+    /// The focused button's name beside it, as a tooltip: under the cluster and the transport,
+    /// over the row.
+    fn draw_name(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, c: Cell) {
+        if self.osd_sel != Some(c.id) || matches!(c.id, OSD_PLAY) {
+            return;
+        }
+        let name = match c.id {
+            OSD_COMMENTS if super::super::live_chat::available(cx).is_some() => crate::i18n::tr("Live chat").to_string(),
+            OSD_CHANNEL if !cx.views.player.author.is_empty() => crate::i18n::tr("Open {}").replace("{}", &cx.views.player.author),
+            OSD_REPEAT => crate::i18n::tr(cx.views.store.settings.playback_mode.label()).to_string(),
+            i => osd_label(i, cx),
+        };
+        let w = ui::text_width(m, &name, 23, true) + 36.0;
+        let x = (c.r.x + c.r.w / 2.0 - w / 2.0).clamp(LEFT, RIGHT - w);
+        let y = if c.zone == Zone::Bar { c.r.y - 58.0 } else { c.r.y + c.r.h + 16.0 };
+        let r = Rect::new(x, y, w, 42.0);
+        ui::fill(p, r, 21.0, [0.08, 0.08, 0.09, 0.9]);
+        ui::text_raw(p, &name, x + w / 2.0, y + 6.0, 23, ui::WHITE, ui::ALIGN_CENTER, true);
+    }
+
+    /// The time over the seek bar with the chapter after it, and under the bar the picture's
+    /// quality and when the video ends.
+    fn draw_time(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, free: f32) {
+        let st = cx.views.player;
+        let s = &cx.views.store.settings;
+        let y = ROW_Y + 18.0;
+        if st.live {
+            let behind = st.live_edge_ms.saturating_sub(st.position_ms);
+            if behind < 20_000 {
+                ui::fill(p, Rect::new(LEFT, y + 12.0, 14.0, 14.0), 7.0, ui::accent());
+                ui::text(p, "LIVE", LEFT + 26.0, y, 28, ui::WHITE, ui::ALIGN_LEFT, true);
+            } else {
+                ui::text_tabular(p, m, &crate::i18n::tr("{} behind live").replace("{}", &ui::fmt_time(behind)), LEFT, y, 28, ui::WHITE, ui::ALIGN_LEFT, true);
+            }
+        } else {
+            // Where a seek waiting for OK goes, else the playhead.
+            let shown = self.seek_target.unwrap_or(st.position_ms);
+            let mut x = LEFT + ui::text_tabular(p, m, &ui::fmt_time(shown), LEFT, y, 28, ui::WHITE, ui::ALIGN_LEFT, true);
+            x += 9.0 + ui::text_tabular(p, m, &format!("/ {}", ui::fmt_time(st.duration_ms)), x + 9.0, y, 28, ui::DIM, ui::ALIGN_LEFT, false);
+            let chapters = st.extras.watch.as_ref().map_or(&[][..], |w| &w.chapters[..]);
+            if let Some(i) = yt_core::watch::chapter_at(chapters, shown) {
+                let room = free - x - 24.0;
+                if room > 120.0 {
+                    ui::glide(p, m, &chapters[i].title, x + 24.0, y, room, 28, ui::WHITE, false, ui::GLIDE_PLAYER_CHAPTER);
+                }
+            }
+        }
+        let y = BAR_Y + 14.0;
+        let mut info = Vec::new();
+        let h = if st.height > 0 { st.height } else { st.quality_hint };
+        if h > 0 {
+            info.push(format!("{}p{}", h, if st.fps > 30 { st.fps.to_string() } else { String::new() }));
+            if !st.hdr.is_empty() && !st.hdr.eq_ignore_ascii_case("none") {
+                info.push(st.hdr.to_string());
+            }
+        }
+        if st.phase == Phase::Ended {
+            info.insert(0, crate::i18n::tr("Ended").to_string());
+        }
+        ui::text_raw(p, &info.join("  \u{00B7}  "), LEFT, y, 21, ui::DIM, ui::ALIGN_LEFT, false);
+        if let Some(t) = ending_text(st, s) {
+            ui::text_tabular(p, m, &t, RIGHT, y, 21, ui::DIM, ui::ALIGN_RIGHT, false);
+        }
+    }
+
+    /// The seek bar: red, one piece per chapter, SponsorBlock's segments in their colours, the
+    /// most replayed curve on it; thicker with a knob while it has the focus. Over it the
+    /// storyboard's frame while seeking.
+    fn draw_bar(&self, p: plx_ui::Painter, cx: &Cx<'_, YtHost>) {
+        let st = cx.views.player;
+        let s = &cx.views.store.settings;
+        let ex = &st.extras;
+        let focus = self.osd_sel.is_none() && self.osd_back.is_none();
+        let h = if focus { 10.0 } else { 6.0 };
+        let bar = Rect::new(BAR.x, BAR_Y - h / 2.0, BAR.w, h);
+        let of = |ms: u64| if st.duration_ms > 0 { (ms as f32 / st.duration_ms as f32).clamp(0.0, 1.0) } else { 0.0 };
+        // A live video plays at its edge: the bar is full there.
+        let frac = if st.live && st.live_edge_ms > 0 { (st.position_ms as f32 / st.live_edge_ms as f32).clamp(0.0, 1.0) } else { of(self.seek_target.unwrap_or(st.position_ms)) };
+        let mut cuts = vec![0.0];
+        cuts.extend(ex.watch.iter().flat_map(|w| w.chapters.iter().skip(1)).map(|c| of(c.start_ms)));
+        cuts.push(1.0);
+        let head = bar.x + bar.w * frac;
+        for w in cuts.windows(2) {
+            let gap = if w[1] < 1.0 { 4.0 } else { 0.0 };
+            let (x0, x1) = (bar.x + bar.w * w[0], bar.x + bar.w * w[1] - gap);
+            if x1 <= x0 {
+                continue;
+            }
+            ui::fill(p, Rect::new(x0, bar.y, x1 - x0, h), h / 2.0, [1.0, 1.0, 1.0, 0.30]);
+            let played = x1.min(head);
+            if played > x0 {
+                ui::fill(p, Rect::new(x0, bar.y, played - x0, h), h / 2.0, ui::accent());
+            }
+        }
+        if st.duration_ms > 0 {
+            if let Some(w) = ex.watch.as_ref().filter(|_| s.most_replayed && !st.live && focus) {
+                // Only while seeking: the time and the buttons stand where it rises.
+                draw_most_replayed(p, bar, 20.0, &w.heatmap, st.duration_ms, s.sb_markers.then_some(&ex.segments[..]), focus);
+            }
+            if s.sb_markers {
+                for seg in ex.segments.iter().filter(|s| s.is_ranged()) {
+                    let (x0, x1) = (bar.x + bar.w * of(seg.start_ms), bar.x + bar.w * of(seg.end_ms));
+                    ui::fill(p, Rect::new(x0, bar.y, (x1 - x0).max(4.0), h), 2.0, segment_colour(&seg.category, 0.95));
+                }
+            }
+        }
+        let k = if focus { 14.0 } else { 7.0 };
+        ui::fill(p, Rect::new(head - k, BAR_Y - k, 2.0 * k, 2.0 * k), k, if focus { ui::WHITE } else { ui::accent() });
+        if focus {
+            ui::fill(p, Rect::new(head - 8.0, BAR_Y - 8.0, 16.0, 16.0), 8.0, ui::accent());
+        }
+        if st.duration_ms > 0 && cx.views.now_ms < self.preview_until {
+            storyboard_preview(p, st, self.seek_target.unwrap_or(st.position_ms), Rect::new(bar.x, ROW_Y + 20.0, bar.w, h), frac);
+        }
+    }
+
+    /// What is below the seek bar peeks in at the foot of the screen: the queue, the playlist
+    /// from the playing video on, else the suggestions.
+    fn draw_peek(&self, p: plx_ui::Painter, _m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) {
+        const W: f32 = 320.0;
+        const Y: f32 = 1012.0;
+        let Some(&first) = rows(cx, &self.video_id).first() else { return };
+        let skip = match first {
+            RowKind::Playlist => playing_col(cx, &self.video_id).unwrap_or(0),
+            RowKind::Suggestions | RowKind::Queue => 0,
+        };
+        let videos = (skip..row_len(first, cx, &self.video_id)).filter_map(|c| match tile(first, cx, &self.video_id, c) {
+            Some(Tile::Video(it)) => Some(it),
+            _ => None,
+        });
+        for (k, it) in videos.take(5).enumerate() {
+            let r = Rect::new(LEFT + k as f32 * (W + 32.0), Y, W, W * 9.0 / 16.0);
+            let (tex, tw, th) = plx_ui::tex::resolve_wh_on(0, it.thumbnail.as_deref().unwrap_or_default(), 0, 0, false);
+            if tex != 0 {
+                p.tex_uv(tex, crop_16_9(tw, th), r, 18.0, ui::dimmed([1.0, 1.0, 1.0, 0.8]));
+            } else {
+                ui::fill(p, r, 18.0, [1.0, 1.0, 1.0, 0.08]);
+            }
+        }
+    }
+}
+
+/// A SponsorBlock category's colour.
+pub(super) fn segment_colour(category: &yt_core::ext::sponsorblock::Category, a: f32) -> [f32; 4] {
+    let c = yt_core::ext::sponsorblock::colour(category);
+    [((c >> 16) & 0xff) as f32 / 255.0, ((c >> 8) & 0xff) as f32 / 255.0, (c & 0xff) as f32 / 255.0, a]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> Vec<Cell> {
+        let s = Settings::default();
+        place(&ids(&s.player_top), &ids(&s.player_bar), true, true, 120.0)
+    }
+
+    #[test]
+    fn nothing_overlaps_and_everything_is_on_screen() {
+        // Every button there is on one line still fits beside the time.
+        let every: Vec<usize> = BUTTONS.iter().map(|b| b.1).collect();
+        for cells in [all(), place(&[], &every, true, true, 0.0)] {
+            for (k, a) in cells.iter().enumerate() {
+                assert!(a.r.x >= LEFT && a.r.x + a.r.w <= RIGHT + 0.5, "{a:?}");
+                for b in &cells[k + 1..] {
+                    let apart = a.r.x + a.r.w <= b.r.x || b.r.x + b.r.w <= a.r.x || a.r.y + a.r.h <= b.r.y || b.r.y + b.r.h <= a.r.y;
+                    assert!(apart, "{a:?} {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_remote_moves_line_by_line() {
+        let c = all();
+        assert_eq!(across(&c, OSD_OPTIONS, 1), Some(OSD_PLAY));
+        assert_eq!(across(&c, OSD_CHANNEL, -1), None, "above the top line the controls hide");
+        let down = across(&c, OSD_PLAY, 1).unwrap();
+        assert_eq!(c.iter().find(|x| x.id == down).unwrap().zone, Zone::Bar);
+        assert_eq!(across(&c, down, 1), None, "the seek bar");
+        assert_eq!(across(&c, down, -1), Some(OSD_PLAY));
+        assert_eq!(beside(&c, OSD_PLAY, 1), OSD_FWD);
+        assert_eq!(beside(&c, OSD_NEXT, 1), OSD_NEXT, "a line's end does not run into the next line");
+        assert_eq!(beside(&c, OSD_PREV, -1), OSD_PREV);
+        // An empty line is passed over.
+        let bare = place(&[], &[], false, true, 0.0);
+        assert_eq!(across(&bare, OSD_PLAY, -1), None);
+        assert_eq!(across(&bare, OSD_PLAY, 1), None);
+        let failed = place(&[OSD_OPTIONS], &[OSD_LIKE], false, false, 0.0);
+        assert_eq!(across(&failed, OSD_OPTIONS, 1), Some(OSD_LIKE));
+    }
+
+    #[test]
+    fn unknown_button_names_are_passed_over() {
+        assert_eq!(ids(&["like".into(), "teleport".into(), "speed".into()]), [OSD_LIKE, OSD_SPEED]);
+    }
+}

@@ -81,24 +81,17 @@ impl RememberSpeed {
     }
 }
 
-/// How the player's controls look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PlayerStyle {
-    /// Two rows of round buttons around the seek bar, with every option at hand.
-    SmartTube,
-    /// The official YouTube TV app's player: the title at the top, one row of controls.
-    YouTube,
+fn names(l: &[&str]) -> Vec<String> {
+    l.iter().map(|n| n.to_string()).collect()
 }
 
-impl PlayerStyle {
-    pub const ALL: &'static [PlayerStyle] = &[PlayerStyle::SmartTube, PlayerStyle::YouTube];
+/// The player's buttons before the viewer moves any.
+pub fn player_top_default() -> Vec<String> {
+    names(&["sponsorblock", "captions", "quality", "options"])
+}
 
-    pub fn label(self) -> &'static str {
-        match self {
-            PlayerStyle::SmartTube => "SmartTube",
-            PlayerStyle::YouTube => "YouTube",
-        }
-    }
+pub fn player_bar_default() -> Vec<String> {
+    names(&["like", "dislike", "comments", "save", "download", "chapters", "loop", "speed", "sleep", "info"])
 }
 
 /// What OK does while a video plays with the controls hidden.
@@ -423,17 +416,15 @@ pub struct Settings {
     pub audio_delay_ms: i32,
     /// Seeking moves a target on the seek bar; OK jumps there, BACK cancels (off: at once).
     pub seek_confirm: bool,
-    /// A button for the video's quality among the player's controls (#83).
-    pub quality_button: bool,
-    /// A button for the video zoom among the player's controls (#83).
-    pub zoom_button: bool,
+    /// The buttons at the player's top right and those above its seek bar, in order
+    /// (`screens::player::hud::BUTTONS` has the names).
+    pub player_top: Vec<String>,
+    pub player_bar: Vec<String>,
     /// The player's subtitles button switches them on and off; held, it opens the languages
     /// (off: a press opens them when there are several) (#83).
     pub subtitle_hold: bool,
     /// The new chapter's title, briefly, when playback enters it.
     pub chapter_notification: bool,
-    /// The look of the player's controls.
-    pub player_style: PlayerStyle,
     /// Screen dimming in the player (SmartTube's "Screen off"): how dark, in percent (100 = black).
     pub screen_off_dimming: u32,
     /// Seconds without a key press before the armed dimming starts; 0 = the button dims at once.
@@ -684,12 +675,11 @@ impl Default for Settings {
             channel_keys: KeyPair::Video,
             ff_keys: KeyPair::Seek,
             seek_confirm: false,
-            quality_button: false,
-            zoom_button: false,
+            player_top: player_top_default(),
+            player_bar: player_bar_default(),
             subtitle_hold: false,
             audio_delay_ms: 0,
             chapter_notification: false,
-            player_style: PlayerStyle::SmartTube,
             screen_off_dimming: 100,
             screen_off_timeout_secs: 0,
             screen_off_armed: false,
@@ -1173,11 +1163,11 @@ mod tests {
     #[test]
     fn one_unreadable_value_keeps_the_others() {
         let s = Settings::from_json(Some(serde_json::json!({
-            "max_height": 2160, "player_style": "SomeFutureStyle", "color_keys": ["none"], "device_checked": true
+            "max_height": 2160, "ok_action": "SomeFutureAction", "color_keys": ["none"], "device_checked": true
         })));
         assert_eq!(s.max_height, 2160);
         assert!(s.device_checked);
-        assert_eq!(s.player_style, PlayerStyle::SmartTube);
+        assert_eq!(s.ok_action, OkAction::Controls);
         assert_eq!(s.color_keys[1], "subtitles");
     }
 
