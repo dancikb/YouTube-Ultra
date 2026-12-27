@@ -173,7 +173,7 @@ fn tail(s: &str, n: usize) -> String {
 /// The text a phone downloads (for whoever reads the report, so in English).
 fn document(version: &str, model: &str, webos: &str, logs: &[(String, String)]) -> String {
     let or_unknown = |s: &str| if s.is_empty() { "unknown".to_string() } else { s.to_string() };
-    let mut out = format!("ytnative problem report\nApp version: {version}\nTV model: {}\nwebOS version: {}\n", or_unknown(model), or_unknown(webos));
+    let mut out = format!("YouTube Ultra problem report\nApp version: {version}\nTV model: {}\nwebOS version: {}\n", or_unknown(model), or_unknown(webos));
     if logs.is_empty() {
         out.push_str("\nNo log files were found.\n");
     }

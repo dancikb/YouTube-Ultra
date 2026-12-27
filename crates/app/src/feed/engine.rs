@@ -185,7 +185,7 @@ impl Pipe {
         if !sys::load(payload, epoch) {
             sys::teardown(Duration::from_secs(3), || {});
             sys::unroute(epoch);
-            return Err(if sys::blocked() { "The TV's video player stopped responding. Restart ytnative.".into() } else { "The TV's video player refused this video".into() });
+            return Err(if sys::blocked() { "The TV's video player stopped responding. Restart YouTube Ultra.".into() } else { "The TV's video player refused this video".into() });
         }
         crate::log(&format!("feed: Load returned after {} ms", t0.elapsed().as_millis()));
         while !(ev.load_completed.load(Relaxed) || sys::is_load_completed()) {

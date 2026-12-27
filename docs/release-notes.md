@@ -1,2 +1,6 @@
-- New: a "Live" button on channel pages lists the channel's upcoming, live and past streams. The pin button beside it puts that list (or the channel, from its other lists) in the sidebar, and Settings > Interface > "Start in" can now open the app on anything pinned there. Thanks @diggerhire for the suggestion (#86)
-- Fixed: some upcoming streams and premieres on channel pages counted as ordinary videos, so "Hide upcoming streams on channel pages" left them there
+- New: the whole interface. A floating glass tab bar, menus and sheets in the style of YTKACE, laid out for a TV and its remote
+- New: downloads. Hold OK on a video, or open a playlist, and choose Download: up to 4K or the sound alone, on the TV or a USB drive, with subtitles. They wait under the Downloads tab and play without a connection
+- New: player controls you arrange yourself (Settings > Player > Player buttons), with a red seek bar and Up next below it
+- New: SponsorBlock colours of your own, and OK after a skip goes back to where it was
+- New: Play next puts a video first in the queue, Play last puts it at the end
+- New: choose the tabs and their order (Settings > Tabs)

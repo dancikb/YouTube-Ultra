@@ -312,7 +312,7 @@ fn route(method: &str, path: &str, body: &str, base: &str, state: &Shared) -> (R
     let resp = |status, content_type, headers, body| Response { status, content_type, headers, body };
     if method == "GET" {
         if let Some(text) = state.cfg.pages.as_ref().and_then(|pages| (pages.0)(p)) {
-            let headers = vec![("Cache-Control", "no-store".to_string()), ("Content-Disposition", "attachment; filename=\"ytnative-problem-report.txt\"".to_string())];
+            let headers = vec![("Cache-Control", "no-store".to_string()), ("Content-Disposition", "attachment; filename=\"youtube-ultra-problem-report.txt\"".to_string())];
             return (resp("200 OK", Some("text/plain; charset=utf-8"), headers, text), None);
         }
     }
@@ -391,7 +391,7 @@ fn xml(s: &str) -> String {
 
 fn device_description(cfg: &DialConfig) -> String {
     format!(
-        "<?xml version=\"1.0\"?>\n<root xmlns=\"urn:schemas-upnp-org:device-1-0\">\n  <specVersion><major>1</major><minor>0</minor></specVersion>\n  <device>\n    <deviceType>urn:dial-multiscreen-org:device:dial:1</deviceType>\n    <friendlyName>{}</friendlyName>\n    <manufacturer>ytnative</manufacturer>\n    <modelName>webOS TV</modelName>\n    <UDN>uuid:{}</UDN>\n  </device>\n</root>",
+        "<?xml version=\"1.0\"?>\n<root xmlns=\"urn:schemas-upnp-org:device-1-0\">\n  <specVersion><major>1</major><minor>0</minor></specVersion>\n  <device>\n    <deviceType>urn:dial-multiscreen-org:device:dial:1</deviceType>\n    <friendlyName>{}</friendlyName>\n    <manufacturer>YouTube Ultra</manufacturer>\n    <modelName>webOS TV</modelName>\n    <UDN>uuid:{}</UDN>\n  </device>\n</root>",
         xml(&cfg.friendly_name),
         xml(&cfg.udn)
     )

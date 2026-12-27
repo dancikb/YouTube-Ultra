@@ -10,7 +10,7 @@ use plx_ui::{Painter, Rect};
 /// The logo with its hat and the name under it, cut out of the full 1920x1080 picture.
 const PNG: &[u8] = include_bytes!("../../../assets/splash-christmas.png");
 /// Where the cut-out is on the screen.
-const AT: (f32, f32) = (749.0, 282.0);
+const AT: (f32, f32) = (660.0, 300.0);
 const FADE_MS: u32 = 250;
 /// Home still not there (a slow connection): the page and its spinner take over.
 const MAX_MS: u32 = 3000;

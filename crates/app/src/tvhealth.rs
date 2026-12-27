@@ -92,7 +92,7 @@ fn reading_line(r: &Reading) -> String {
     if parts.is_empty() {
         return crate::i18n::tr("Not available").into();
     }
-    parts.push((if r.glasshouse { "Glasshouse" } else { "ytnative" }).into());
+    parts.push((if r.glasshouse { "Glasshouse" } else { "YouTube Ultra" }).into());
     parts.join(" \u{00B7} ")
 }
 

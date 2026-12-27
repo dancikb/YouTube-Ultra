@@ -1,15 +1,15 @@
 {
-  "id": "io.github.danzig666.ytnative",
-  "version": "0.2.105",
-  "vendor": "danzig666",
+  "id": "io.github.dancikbalancik.youtubeultra",
+  "version": "1.0.0",
+  "vendor": "DancikBalancik",
   "type": "native",
   "main": "ytnative",
-  "title": "ytnative",
+  "title": "YouTube Ultra",
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",
   "splashBackground": "splash.png",
   "transparent": true,
   "nativeLifeCycleInterfaceVersion": 2,
   "requiredMemory": 200,
-  "iconColor": "#07060F"
+  "iconColor": "#000000"
 }

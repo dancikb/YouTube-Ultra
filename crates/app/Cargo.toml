@@ -1,6 +1,6 @@
 [package]
 name = "ytnative-app"
-description = "ytnative: native YouTube client for LG webOS (app shell on the plx-native UI core)"
+description = "YouTube Ultra: native YouTube app for LG webOS TVs (app shell on the plx-native UI core)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

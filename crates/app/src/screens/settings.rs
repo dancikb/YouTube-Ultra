@@ -801,7 +801,7 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Action("Check for updates", |_| crate::update::check_now()),
             Action("What's new", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::WhatsNew)))),
             Opt("Show what's new after an update", |s| on_off(s.show_whats_new), |s, _| s.show_whats_new = !s.show_whats_new),
-            Info("Source", |_| "github.com/danzig666/ytnative".into()),
+            Info("Source", |_| "github.com/DancikBalancik/YouTube-Ultra".into()),
             ];
             // Below "Check for updates", so the focus stays on it when this row appears.
             if crate::update::found() {

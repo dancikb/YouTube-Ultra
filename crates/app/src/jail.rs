@@ -108,11 +108,11 @@ fn blocked() -> Option<&'static str> {
             Some(if s == NO_FIX {
                 NO_FIX_TEXT
             } else {
-                "This TV's sandbox does not give ytnative /dev/rtkmem, which its video needs, so the video would close the app. \
-                 ytnative is fixing it now: open the video again in a few seconds."
+                "This TV's sandbox does not give YouTube Ultra /dev/rtkmem, which its video needs, so the video would close the app. \
+                 YouTube Ultra is fixing it now: open the video again in a few seconds."
             })
         }
-        REPAIRING => Some("ytnative is fixing its sandbox so videos can play: open the video again in a few seconds."),
+        REPAIRING => Some("YouTube Ultra is fixing its sandbox so videos can play: open the video again in a few seconds."),
         UNPLUG if HAD_LG_CONF.load(Ordering::SeqCst) == 1 => Some(UNPLUG_AGAIN_TEXT),
         UNPLUG => Some(UNPLUG_TEXT),
         _ => None,
@@ -121,19 +121,19 @@ fn blocked() -> Option<&'static str> {
 
 const NOT_ROOT_TEXT: &str = "Homebrew Channel answered without root. If this TV is rooted, look at \"Root status\" in Homebrew Channel's settings: if it is not \"ok\", restart the TV.";
 
-const UNPLUG_TEXT: &str = "One more step so videos can play on this TV: ytnative installed LG's own sandbox settings for \
+const UNPLUG_TEXT: &str = "One more step so videos can play on this TV: YouTube Ultra installed LG's own sandbox settings for \
     Developer Mode apps, which add the device video needs (/dev/rtkmem). They take effect after a full restart: turn the TV off, \
-    unplug it for 15 seconds, plug it back in and turn it on. If videos still do not play, delete ytnative and install it again \
+    unplug it for 15 seconds, plug it back in and turn it on. If videos still do not play, delete YouTube Ultra and install it again \
     the way you installed it before: the app's sandbox is made when the app is installed.";
 
 const UNPLUG_AGAIN_TEXT: &str = "Videos cannot play yet: LG's sandbox settings for Developer Mode apps are installed, but this \
-    app's sandbox still lacks /dev/rtkmem. The sandbox is made when the app is installed: delete ytnative and install it again \
+    app's sandbox still lacks /dev/rtkmem. The sandbox is made when the app is installed: delete YouTube Ultra and install it again \
     the way you installed it before. If that does not help, turn the TV off, unplug it for 15 seconds and turn it on again. If \
-    videos still do not play, please report it in issue #8 on ytnative's GitHub page.";
+    videos still do not play, please report it in issue #8 on YTNative's GitHub page.";
 
-const NO_FIX_TEXT: &str = "Videos cannot play on this TV yet: its sandbox lacks /dev/rtkmem, which video needs, and ytnative \
-    could not add it last time (no root, and LG's sandbox settings could not be downloaded). ytnative is trying again: open the \
-    video again in a few seconds. If this keeps coming back, see issue #8 on ytnative's GitHub page.";
+const NO_FIX_TEXT: &str = "Videos cannot play on this TV yet: its sandbox lacks /dev/rtkmem, which video needs, and YouTube Ultra \
+    could not add it last time (no root, and LG's sandbox settings could not be downloaded). YouTube Ultra is trying again: open the \
+    video again in a few seconds. If this keeps coming back, see issue #8 on YTNative's GitHub page.";
 
 /// Worker: root first (works at once), else LG's jail config (after an unplug).
 fn fix() -> u8 {

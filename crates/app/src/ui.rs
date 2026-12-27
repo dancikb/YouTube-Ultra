@@ -1024,6 +1024,13 @@ fn link_icon(c: &Card) -> icon::Kind {
 impl CardsSrc<'_> {
     /// Duration / LIVE badge in the bottom-right corner of the thumbnail.
     fn badge(&self, p: Painter, i: usize, tile: &plx_ui::cards::Tile) {
+        // The focus ring covers the resume bar along the card's edge: it is drawn again inside it.
+        if let Some(f) = self.progress(i).filter(|f| tile.focused && *f > 0.0) {
+            let r = whole(p, tile.rect);
+            let bar = Rect::new(r.x + 20.0, r.y + r.h - 11.0, r.w - 40.0, 5.0);
+            fill(p, bar, 2.5, [1.0, 1.0, 1.0, 0.35]);
+            fill(p, Rect::new(bar.x, bar.y, (bar.w * f.min(1.0)).max(5.0), bar.h), 2.5, accent());
+        }
         if let Some(b) = &self.cards[i].item.badge {
             let r = whole(p, tile.rect);
             let w = 11.5 * b.chars().count() as f32 + 22.0;

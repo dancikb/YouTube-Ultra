@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const MANIFEST: &str = "https://github.com/danzig666/ytnative/releases/latest/download/io.github.danzig666.ytnative.manifest.json";
+const MANIFEST: &str = "https://github.com/DancikBalancik/YouTube-Ultra/releases/latest/download/io.github.dancikbalancik.youtubeultra.manifest.json";
 /// The automatic check runs at a start at most this often.
 const AUTO_EVERY_SECS: u64 = 20 * 3600;
 pub const NEEDS_HBCHANNEL: &str = "Homebrew Channel is needed to install updates";
@@ -123,6 +123,11 @@ fn check(prompt: bool) {
                 State::Available(rel)
             }
             Ok(_) => State::UpToDate,
+            // Nothing published yet (or not for everyone): there is nothing newer to have.
+            Err(e) if e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()) == Some(reqwest::StatusCode::NOT_FOUND) => {
+                crate::log("update: no published release");
+                State::UpToDate
+            }
             Err(e) => {
                 crate::log(&format!("update: check failed: {e:#}"));
                 State::CheckFailed(format!("{e:#}"))

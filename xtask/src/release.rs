@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
-const REPO_URL: &str = "https://github.com/danzig666/ytnative";
+const REPO_URL: &str = "https://github.com/DancikBalancik/YouTube-Ultra";
 
 pub fn manifest(ipk_url: Option<&str>, out: Option<&str>) -> Result<()> {
     let info = crate::appinfo()?;
@@ -22,13 +22,13 @@ pub fn manifest(ipk_url: Option<&str>, out: Option<&str>) -> Result<()> {
     // Must be https: and answer 200 (webosbrew lints it). Pinned to the release tag so an old
     // manifest keeps pointing at its own icon.
     let icon = std::env::var("YTNATIVE_ICON_URI")
-        .unwrap_or_else(|_| format!("https://raw.githubusercontent.com/danzig666/ytnative/v{version}/crates/app/pkg/icon.png"));
+        .unwrap_or_else(|_| format!("https://raw.githubusercontent.com/DancikBalancik/YouTube-Ultra/v{version}/crates/app/pkg/icon.png"));
     let m = serde_json::json!({
         "id": id,
         "version": version,
         "type": info["type"].as_str().unwrap_or("native"),
         "title": info["title"],
-        "appDescription": "SmartTube ported to LG webOS: a native (Rust) YouTube client for the TV, without ads",
+        "appDescription": "A native YouTube app for LG TVs with downloads, SponsorBlock and a player you arrange yourself",
         "iconUri": icon,
         "sourceUrl": REPO_URL,
         "rootRequired": false,
@@ -56,7 +56,7 @@ pub fn manifest(ipk_url: Option<&str>, out: Option<&str>) -> Result<()> {
             "manifestUrl": format!("{REPO_URL}/releases/download/v{version}/{manifest_name}"),
             "manifest": m,
             "pool": "main",
-            "shortDescription": "SmartTube for LG webOS: a native YouTube client without ads",
+            "shortDescription": "A native YouTube app for LG TVs",
         }],
     });
     let repo_out = out.with_file_name("repo.json");

@@ -820,7 +820,7 @@ impl Default for Settings {
             proxy_url: String::new(),
             doh: "off".into(),
             dial_enabled: true,
-            device_name: "ytnative".into(),
+            device_name: "YouTube Ultra".into(),
             child_mode: false,
             settings_pin: String::new(),
             device_checked: false,
@@ -1214,16 +1214,18 @@ mod tests {
         let s = Settings::from_json(Some(serde_json::json!({"card_menu": ["comments", "play", "play_next", "open", "playlist"]})));
         let pos = |k: &str| s.card_menu.iter().position(|x| x == k).unwrap();
         assert_eq!(pos("comments"), 0);
-        assert_eq!(pos("play_all"), pos("play_next") + 1);
+        assert_eq!(pos("play_all"), pos("play_last") + 1);
         assert_eq!(pos("tv_order"), pos("play_all") + 1);
         assert_eq!(pos("tv_manage"), pos("open") + 1);
-        assert_eq!(pos("watched"), pos("playlist") + 1);
+        assert_eq!(pos("play_last"), pos("play_next") + 1);
+        assert_eq!(pos("download"), pos("playlist") + 1);
+        assert_eq!(pos("watched"), pos("youtube") + 1);
         let mut secs: Vec<String> = ["library", "home", "subscriptions"].iter().map(|s| s.to_string()).collect();
         show_section(&mut secs, "shorts");
         assert_eq!(secs, ["library", "home", "subscriptions", "shorts"], "the viewer's order stays");
         show_section(&mut secs, "my_videos");
         assert_eq!(secs[1], "my_videos", "after Library, its default neighbour");
-        assert_eq!(pos("copy_list"), pos("watched") + 1);
+        assert_eq!(pos("copy_list"), pos("pin") + 1);
         assert_eq!(s.card_menu.len(), crate::screens::menu::CARD_ITEMS.len());
         assert!(!s.keep_play_next);
     }

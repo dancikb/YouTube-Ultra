@@ -178,7 +178,7 @@ unsafe fn sim_window() -> *mut std::os::raw::c_void {
     if std::env::var_os("YTNATIVE_SIM_HIDDEN").is_some() {
         flags |= sdl::SDL_WINDOW_HIDDEN;
     }
-    let title = CString::new("ytnative (simulator)").unwrap();
+    let title = CString::new("YouTube Ultra (simulator)").unwrap();
     let attempts: [(&str, Option<(i32, i32, i32)>); 3] = [
         ("GL 4.1 core", Some((sdl::SDL_GL_CONTEXT_PROFILE_CORE, 4, 1))),
         ("GLES 2.0", Some((sdl::SDL_GL_CONTEXT_PROFILE_ES, 2, 0))),
@@ -326,7 +326,7 @@ fn main() {
             ] {
                 sdl::SDL_GL_SetAttribute(a, v);
             }
-            let title = CString::new("ytnative").unwrap();
+            let title = CString::new("YouTube Ultra").unwrap();
             let win = sdl::SDL_CreateWindow(title.as_ptr(), 0, 0, 1920, 1080, sdl::SDL_WINDOW_OPENGL | sdl::SDL_WINDOW_FULLSCREEN);
             if win.is_null() {
                 log(&format!("SDL_CreateWindow failed: {}", sdl::error()));

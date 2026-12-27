@@ -12,14 +12,14 @@ pub mod player;
 pub mod shot;
 
 /// The data dir (token, accounts, settings) and runtime root: `YTNATIVE_SIM_DATA`, else
-/// `%LOCALAPPDATA%\ytnative`, else `~/.local/share/ytnative`.
+/// `%LOCALAPPDATA%\YouTube Ultra`, else `~/.local/share/YouTube Ultra`.
 pub fn base_dir() -> std::path::PathBuf {
     if let Some(d) = std::env::var_os("YTNATIVE_SIM_DATA") {
         return d.into();
     }
     let home = || std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share").into_os_string());
     let base = std::env::var_os("LOCALAPPDATA").or_else(home).map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("ytnative")
+    base.join("YouTube Ultra")
 }
 
 /// Local time offset from UTC in seconds.

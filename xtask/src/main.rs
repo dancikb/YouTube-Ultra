@@ -589,7 +589,7 @@ mod sim {
 
     fn data_dir() -> Result<PathBuf> {
         let base = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set (the simulator is Windows-only)")?;
-        Ok(PathBuf::from(base).join("ytnative"))
+        Ok(PathBuf::from(base).join("YouTube Ultra"))
     }
 
     /// The signed-in token for testing: `YTNATIVE_SIM_TOKEN`, else `token.json` in this checkout,

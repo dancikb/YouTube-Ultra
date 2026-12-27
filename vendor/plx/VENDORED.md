@@ -73,3 +73,4 @@ The ytnative simulator (`cargo xtask sim`, `crates/app/src/sim/`) builds these c
   count is unchanged (ytnative's mini player: such an arrow toward its window gives it the keys).
 - build_support/host_link.rs: takes the committed `vendor/nanosvg` headers instead of running
   plx-native's `ci/deps.py`, so host builds work outside Windows too.
+- ui/src/theme.rs: `RESUME_FILL` (the resume bar on cards) is YouTube's red.

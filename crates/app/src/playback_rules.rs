@@ -230,7 +230,7 @@ mod sponsorblock_tests {
         let (mut pos, mut seeks, mut sought_back) = (0u64, vec![], false);
         while pos < 300_000 && seeks.len() < 20 {
             if let Some(s) = t.check_where(segments, pos, |_| true).cloned() {
-                for e in sb_segment(SbAction::Skip, &s) {
+                for e in sb_segment(SbAction::Skip, &s, false) {
                     if let SbEffect::Seek(to) = e {
                         seeks.push(to);
                         pos = to.saturating_sub(land_early);
