@@ -803,6 +803,8 @@ impl Machine<YtHost> for BrowseScreen {
         // Picked in the "More" sheet: shown, with the focus in its cards.
         if let Some(s) = PICKED.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.switch(s, cx, fx);
+            // Loaded again, as OK on a tab does (a load already under way is not repeated).
+            fx.push(Fx::App(YtFx::Load(self.key())));
             self.nav_open.set(false);
             self.focus_req.set(self.way_down(cx));
         }

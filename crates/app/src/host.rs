@@ -3632,6 +3632,8 @@ impl AppRig {
         self.sb_ask = yt_core::ext::sponsorblock::SkipTracker::new(!s.sb_skip_once);
         self.sb_ask.min_duration_ms = s.sb_min_segment_ms as u64;
         self.sb_offer = None;
+        // Going back after a skip is for the video it was skipped in.
+        self.sb_unskip = None;
         self.highlight_for.clear();
         let memory = yt_core::memory::PlayerMemory::load();
         let channel = self.store.card_channel(&video_id);

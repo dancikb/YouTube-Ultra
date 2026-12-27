@@ -144,7 +144,7 @@ impl Section {
     /// the viewer took out of it is not opened on its own.
     pub fn boot(key: &str, s: &crate::settings::Settings, signed_in: bool, kids: bool) -> Section {
         match Section::from_key(key) {
-            Some(sec) if sec.allowed(signed_in, crate::approved::child(s), kids) && (!sec.needs_account() || s.sections.iter().any(|k| k == sec.key())) => sec,
+            Some(sec) if sec.allowed(signed_in, crate::approved::child(s), kids) && (sec != Section::Notifications || s.sections.iter().any(|k| k == sec.key())) => sec,
             _ => Section::Home,
         }
     }
@@ -1784,6 +1784,10 @@ mod tests {
         assert_eq!(Section::boot("notifications", &s, true, false), Section::Home, "turned off");
         // Other sections open as before, in the sidebar or not.
         assert_eq!(Section::boot("music", &s, false, false), Section::Music);
+        // "My videos" is opened from the "More" sheet too, without a tab of its own.
+        assert!(!s.sections.iter().any(|k| k == "my_videos"));
+        assert_eq!(Section::boot("my_videos", &s, true, false), Section::MyVideos);
+        assert_eq!(Section::boot("my_videos", &s, false, false), Section::Home, "signed out");
         assert_eq!(Section::boot("nonsense", &s, true, false), Section::Home);
         assert_eq!(Section::boot("music", &s, true, true), Section::Home, "a kids profile");
     }
