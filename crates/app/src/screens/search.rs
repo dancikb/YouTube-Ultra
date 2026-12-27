@@ -19,29 +19,28 @@ use std::borrow::Cow;
 
 const G_KEYS: GroupId = GroupId(1);
 const G_SUG: GroupId = GroupId(2);
+const G_SUG2: GroupId = GroupId(3);
 const KEY_BASE: u32 = 0x1000_0000;
 const SUG_BASE: u32 = 0x2000_0000;
 
-const COLS: usize = 8;
-const KEY_W: f32 = 92.0;
-
-/// Columns of keys: three wide keys when the TV's keyboard types (`crate::textin::exclusive`).
-fn cols() -> usize {
-    if crate::textin::exclusive() { 1 } else { COLS }
-}
-
-/// A key's width (wide ones beside the TV's keyboard).
-fn key_w() -> f32 {
-    if crate::textin::exclusive() { FIELD.w } else { KEY_W }
-}
-
 /// The search field.
 const FIELD: Rect = Rect::new(64.0, 136.0, 1792.0, 92.0);
-const KEY_H: f32 = 84.0;
+const KEY_H: f32 = 80.0;
 /// The space between two keys.
 const KEY_GAP: f32 = 12.0;
 const KEYS_X: f32 = 90.0;
 const KEYS_Y: f32 = 288.0;
+/// The width every row of keys fills.
+const KEYS_W: f32 = 900.0;
+/// The most keys in a row.
+const ROW_MAX: usize = 10;
+
+/// Beside the TV's own keyboard the suggestions stand in two columns between the field and it: LG's
+/// keyboard slides up over the whole width and the lower third of the screen (a little more with
+/// its row of words), and hid a list placed any lower.
+const TV_ROWS: usize = 5;
+const TV_Y: f32 = 292.0;
+const TV_ROW_H: f32 = 66.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum K {
@@ -59,8 +58,8 @@ enum K {
     Go,
 }
 
-/// The plain letters.
-const LETTERS: &str = "abcdefghijklmnopqrstuvwxyz";
+/// The plain letters, as on every keyboard.
+const LETTERS: &str = "qwertyuiopasdfghjklzxcvbnm";
 /// The accented letters (Hungarian, German, Spanish, French and a few more), in the plain
 /// letters' places.
 const ACCENTED: &str = "áéíóöőúüűäßñçèêàâîôûëïœæãõ";
@@ -110,30 +109,89 @@ fn letters(l: Layout) -> &'static str {
     }
 }
 
-/// The keys: the letters (of the layout), digits, marks and the controls. Names also get a
-/// Shift key for capital letters.
-fn keys_for(naming: bool, layout: Layout) -> Vec<K> {
+/// The keyboard's rows, each key with its share of the row's width: every row is full.
+type Rows = Vec<Vec<(K, f32)>>;
+
+/// The digits, the letters (of the layout) with the marks, the layout key and Backspace at their
+/// end, and the wide keys under them. Names also get a Shift key for capital letters.
+fn keys_for(naming: bool, layout: Layout) -> Rows {
     // The TV's keyboard types: the field is the one thing to focus (its Enter searches / saves).
     if crate::textin::exclusive() {
-        return vec![K::Field];
+        return vec![vec![(K::Field, 1.0)]];
     }
-    let mut v: Vec<K> = letters(layout).chars().chain("1234567890".chars()).map(K::Ch).collect();
-    v.extend([K::Ch('-'), K::Ch('\''), K::Space, K::Back, K::Clear, K::Accents]);
-    if naming {
-        v.push(K::Shift);
+    let mut rows: Rows = vec!["1234567890".chars().map(|c| (K::Ch(c), 1.0)).collect()];
+    let mut mid: Vec<K> = letters(layout).chars().map(K::Ch).collect();
+    if layout == Layout::Latin {
+        // asdfghjkl' and áé zxcvbnm - Backspace, as on a phone.
+        mid.insert(19, K::Ch('\''));
+        mid.insert(20, K::Accents);
+        mid.extend([K::Ch('-'), K::Back]);
+    } else {
+        mid.extend([K::Ch('\''), K::Ch('-'), K::Accents, K::Back]);
     }
-    v.push(K::Go);
-    v
+    // As even as they go: 37 keys are 10, 9, 9 and 9, each row's keys a little wider for it.
+    let n = mid.len().div_ceil(ROW_MAX);
+    let (each, more) = (mid.len() / n, mid.len() % n);
+    let mut it = mid.into_iter();
+    for i in 0..n {
+        rows.push(it.by_ref().take(each + usize::from(i < more)).map(|k| (k, 1.0)).collect());
+    }
+    rows.push(if naming {
+        vec![(K::Shift, 1.5), (K::Clear, 1.5), (K::Space, 4.5), (K::Go, 2.5)]
+    } else {
+        vec![(K::Clear, 2.0), (K::Space, 5.0), (K::Go, 3.0)]
+    });
+    rows
 }
 
 /// The keys for an address: Latin letters, digits, the marks a URL needs and the controls.
-fn address_keys() -> Vec<K> {
+fn address_keys() -> Rows {
     if crate::textin::exclusive() {
-        return vec![K::Field];
+        return vec![vec![(K::Field, 1.0)]];
     }
-    let mut v: Vec<K> = LETTERS.chars().chain("1234567890".chars()).chain(":/.-_@".chars()).map(K::Ch).collect();
-    v.extend([K::Back, K::Clear, K::Shift, K::Go]);
-    v
+    let mut rows: Rows = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm-_:"].iter().map(|r| r.chars().map(|c| (K::Ch(c), 1.0)).collect()).collect();
+    rows.push(vec![(K::Shift, 1.5), (K::Clear, 1.5), (K::Ch('.'), 1.0), (K::Ch('/'), 1.0), (K::Back, 2.0), (K::Go, 3.0)]);
+    rows
+}
+
+/// Where the keys are, in the order of their numbers.
+fn place_keys(rows: &Rows) -> Vec<(K, Rect)> {
+    let mut out = Vec::new();
+    for (r, row) in rows.iter().enumerate() {
+        let unit = (KEYS_W - KEY_GAP * (row.len() - 1) as f32) / row.iter().map(|k| k.1).sum::<f32>();
+        let mut x = KEYS_X;
+        for (k, share) in row {
+            let w = unit * share;
+            out.push((*k, if *k == K::Field { FIELD } else { Rect::new(x, KEYS_Y + r as f32 * (KEY_H + KEY_GAP), w, KEY_H) }));
+            x += w + KEY_GAP;
+        }
+    }
+    out
+}
+
+/// The key an arrow leads to from key `i`: beside it in its row, or the one of the next row it
+/// stands over or under the most.
+fn key_toward(keys: &[(K, Rect)], i: usize, dir: Dir) -> Option<usize> {
+    let from = keys[i].1;
+    match dir {
+        Dir::Left => (i > 0 && keys[i - 1].1.y == from.y).then(|| i - 1),
+        Dir::Right => (i + 1 < keys.len() && keys[i + 1].1.y == from.y).then_some(i + 1),
+        Dir::Up | Dir::Down => {
+            let y = if dir == Dir::Up { from.y - KEY_H - KEY_GAP } else { from.y + KEY_H + KEY_GAP };
+            let mid = |r: &Rect| r.x + r.w / 2.0;
+            let shared = |r: &Rect| (r.x + r.w).min(from.x + from.w) - r.x.max(from.x);
+            keys.iter()
+                .enumerate()
+                .filter(|(_, (_, r))| (r.y - y).abs() < 1.0)
+                .max_by(|(_, (_, a)), (_, (_, b))| {
+                    let off = |r: &Rect| (mid(r) - mid(&from)).abs();
+                    let d = shared(a) - shared(b);
+                    // As much of one as of the other: the nearer one.
+                    if d.abs() < 1.0 { off(b).total_cmp(&off(a)) } else { d.total_cmp(&0.0) }
+                })
+                .map(|(j, _)| j)
+        }
+    }
 }
 
 /// What is wrong with a typed proxy address, if anything (empty = no proxy, fine).
@@ -201,6 +259,8 @@ pub struct SearchScreen {
     query: String,
     recent: Vec<String>,
     sug: VList,
+    /// The two columns of suggestions beside the TV's keyboard.
+    tv_sug: [VList; 2],
     state: State,
 }
 
@@ -219,7 +279,16 @@ impl SearchScreen {
             focus_req: std::cell::Cell::new(None),
             query: String::new(),
             recent: recent_searches(),
-            sug: VList { entry, group: G_SUG, base: SUG_BASE, rect: Rect::new(990.0, 308.0, 866.0, 700.0), row_h: 70.0, text_size: 29, top: Default::default() },
+            sug: VList { entry, group: G_SUG, base: SUG_BASE, rect: Rect::new(1056.0, 308.0, 800.0, 700.0), row_h: 70.0, text_size: 29, top: Default::default() },
+            tv_sug: [(G_SUG, 0), (G_SUG2, 1)].map(|(group, c)| VList {
+                entry,
+                group,
+                base: SUG_BASE + (c * TV_ROWS) as u32,
+                rect: Rect::new(64.0 + c as f32 * 908.0, TV_Y, 884.0, TV_ROWS as f32 * TV_ROW_H),
+                row_h: TV_ROW_H,
+                text_size: 29,
+                top: Default::default(),
+            }),
             state: State(String::new()),
         }
     }
@@ -248,27 +317,49 @@ impl SearchScreen {
     fn address(&self) -> bool {
         matches!(self.naming, Some(NamePurpose::Proxy(_)))
     }
-    fn keys(&self) -> Vec<K> {
-        if self.address() { address_keys() } else { keys_for(self.names(), self.layout) }
+    /// The keys and where they are.
+    fn keys(&self) -> Vec<(K, Rect)> {
+        place_keys(&if self.address() { address_keys() } else { keys_for(self.names(), self.layout) })
     }
-    fn key_rect(i: usize) -> Rect {
-        if crate::textin::exclusive() {
-            return FIELD;
+    /// The key the focus starts on: the first letter.
+    fn first_key(&self) -> FocusKey<u32> {
+        self.kkey(self.keys().iter().position(|(k, _)| matches!(k, K::Ch(c) if !c.is_ascii_digit())).unwrap_or(0))
+    }
+    /// The last key of the row at height `y` (Left from the suggestions).
+    fn key_at_side(&self, y: f32) -> FocusKey<u32> {
+        let keys = self.keys();
+        let off = |r: &Rect| (r.y + r.h / 2.0 - y).abs();
+        let i = (0..keys.len()).min_by(|&a, &b| off(&keys[a].1).total_cmp(&off(&keys[b].1)).then(b.cmp(&a))).unwrap_or(0);
+        self.kkey(i)
+    }
+    /// The lists the `n` suggestions stand in: each with its first one's number and how many.
+    fn lists(&self, n: usize) -> Vec<(&VList, usize, usize)> {
+        self.lists_beside(n, crate::textin::exclusive())
+    }
+    fn lists_beside(&self, n: usize, tv_keyboard: bool) -> Vec<(&VList, usize, usize)> {
+        if tv_keyboard {
+            let left = n.min(TV_ROWS);
+            vec![(&self.tv_sug[0], 0, left), (&self.tv_sug[1], left, n - left)]
+        } else {
+            vec![(&self.sug, 0, n)]
         }
-        Rect::new(KEYS_X + (i % cols()) as f32 * (key_w() + KEY_GAP), KEYS_Y + (i / cols()) as f32 * (KEY_H + KEY_GAP), key_w(), KEY_H)
+    }
+    fn sug_key(&self, i: usize) -> FocusKey<u32> {
+        FocusKey { entry: self.entry, elem: SUG_BASE + i as u32 }
     }
     fn kkey(&self, i: usize) -> FocusKey<u32> {
         FocusKey { entry: self.entry, elem: KEY_BASE + i as u32 }
     }
     /// Recent searches while nothing is typed, live suggestions after.
     fn suggestions<'a>(&'a self, cx: &'a Cx<'_, YtHost>) -> &'a [String] {
-        if self.naming.is_some() {
+        let all: &[String] = if self.naming.is_some() {
             &[]
         } else if self.query.is_empty() {
             &self.recent
         } else {
             &cx.views.store.suggestions
-        }
+        };
+        &all[..if crate::textin::exclusive() { all.len().min(2 * TV_ROWS) } else { all.len() }]
     }
     fn search(&self, q: &str, record: bool, fx: &mut Effects<'_, YtHost>) {
         // The TV's keyboard goes with the search (a suggestion picked as well as its Enter).
@@ -377,7 +468,7 @@ impl SearchScreen {
             K::Accents => {
                 self.layout = next_layout(self.layout, native_alphabet(crate::i18n::current()).is_some());
                 // The letters' count changed: the focus stays on this key in its new place.
-                if let Some(i) = self.keys().iter().position(|k| *k == K::Accents) {
+                if let Some(i) = self.keys().iter().position(|(k, _)| *k == K::Accents) {
                     self.focus_req.set(Some(KEY_BASE + i as u32));
                 }
             }
@@ -416,7 +507,7 @@ impl Machine<YtHost> for SearchScreen {
         }
         match ev {
             ScreenEvent::Activate(e) if (KEY_BASE..SUG_BASE).contains(e) => {
-                if let Some(k) = self.keys().get((e - KEY_BASE) as usize).copied() {
+                if let Some((k, _)) = self.keys().get((e - KEY_BASE) as usize).copied() {
                     self.press(k, cx.views.store.settings.search_history, fx);
                 }
                 Handled::Yes
@@ -480,62 +571,70 @@ impl Machine<YtHost> for SearchScreen {
 
 impl Focusable<YtHost> for SearchScreen {
     fn groups(&self, cx: &Cx<'_, YtHost>, out: &mut Vec<GroupSpec>) {
-        let n = self.keys().len();
+        let keys = self.keys();
         out.push(GroupSpec {
             id: G_KEYS,
-            kind: GroupKind::Grid { cols: cols(), holes: &[] },
+            kind: GroupKind::Free,
             seat: Seat::Remembered,
             reachable: AxisMask::BOTH,
             edge: [EdgeRule::Geometric; 4],
-            extent: Rect::new(KEYS_X, KEYS_Y, cols() as f32 * (key_w() + KEY_GAP), (n.div_ceil(cols())) as f32 * (KEY_H + KEY_GAP)),
-            len: n,
+            extent: keys.iter().map(|k| k.1).reduce(|a, b| Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x + a.w).max(b.x + b.w) - a.x.min(b.x), (a.y + a.h).max(b.y + b.h) - a.y.min(b.y))).unwrap_or(FIELD),
+            len: keys.len(),
             elem: ElemKind::Control,
         });
-        let s = self.suggestions(cx).len();
-        if s > 0 {
-            out.push(self.sug.spec(s));
+        for (l, _, len) in self.lists(self.suggestions(cx).len()) {
+            if len > 0 {
+                out.push(l.spec(len));
+            }
         }
     }
     fn group_of(&self, key: &u32, _cx: &Cx<'_, YtHost>) -> Option<GroupId> {
-        Some(if *key >= SUG_BASE { G_SUG } else { G_KEYS })
+        Some(match key.checked_sub(SUG_BASE) {
+            None => G_KEYS,
+            Some(i) if crate::textin::exclusive() && i as usize >= TV_ROWS => G_SUG2,
+            Some(_) => G_SUG,
+        })
     }
     fn neighbour(&self, key: FocusKey<u32>, dir: Dir, cx: &Cx<'_, YtHost>) -> Step<u32> {
         let sugs = self.suggestions(cx).len();
         if key.elem >= SUG_BASE {
-            if dir == Dir::Left {
-                return Step::Move(self.kkey((cols() - 1).min(self.keys().len() - 1)));
+            let i = (key.elem - SUG_BASE) as usize;
+            if !crate::textin::exclusive() {
+                if dir == Dir::Left {
+                    let y = self.sug.place(key.elem, sugs, Some(i)).map_or(KEYS_Y, |p| p.rect.y + p.rect.h / 2.0);
+                    return Step::Move(self.key_at_side(y));
+                }
+                return self.sug.neighbour(key, dir, sugs);
             }
-            // Up from the first suggestion: the field.
-            if crate::textin::exclusive() && dir == Dir::Up && self.sug.index(key.elem, sugs) == Some(0) {
-                return Step::Move(self.kkey(0));
-            }
-            return self.sug.neighbour(key, dir, sugs);
+            let to = match dir {
+                // Up from the top: the field, which brings the keyboard back.
+                Dir::Up if i % TV_ROWS == 0 => return Step::Move(self.kkey(0)),
+                Dir::Up => Some(i - 1),
+                Dir::Down if i % TV_ROWS + 1 < TV_ROWS && i + 1 < sugs => Some(i + 1),
+                Dir::Left if i >= TV_ROWS => Some(i - TV_ROWS),
+                Dir::Right if i < TV_ROWS && sugs > TV_ROWS => Some((i + TV_ROWS).min(sugs - 1)),
+                _ => None,
+            };
+            return to.map_or(Step::Edge, |j| Step::Move(self.sug_key(j)));
         }
         if crate::textin::exclusive() {
-            return if matches!(dir, Dir::Right | Dir::Down) && sugs > 0 { Step::Move(self.sug.key(0)) } else { Step::Edge };
+            return if dir == Dir::Down && sugs > 0 { Step::Move(self.sug_key(0)) } else { Step::Edge };
         }
-        let n = self.keys().len();
-        let i = (key.elem - KEY_BASE) as usize;
-        let (r, c) = (i / cols(), i % cols());
-        let to = match dir {
-            Dir::Left if c > 0 => Some(i - 1),
-            Dir::Right if c + 1 < cols() && i + 1 < n => Some(i + 1),
-            Dir::Right if sugs > 0 => return Step::Move(self.sug.key(0)),
-            Dir::Up if r > 0 => Some(i - cols()),
-            Dir::Down if i + cols() < n => Some(i + cols()),
-            Dir::Down if r + 1 < n.div_ceil(cols()) => Some(n - 1),
-            _ => None,
-        };
-        to.map_or(Step::Edge, |j| Step::Move(self.kkey(j)))
+        let keys = self.keys();
+        let i = ((key.elem - KEY_BASE) as usize).min(keys.len() - 1);
+        match key_toward(&keys, i, dir) {
+            Some(j) => Step::Move(self.kkey(j)),
+            None if dir == Dir::Right && sugs > 0 => Step::Move(self.sug.key(0)),
+            None => Step::Edge,
+        }
     }
     fn place(&self, key: &u32, cx: &Cx<'_, YtHost>, _at: At) -> Option<Placed> {
         if *key >= SUG_BASE {
             let n = self.suggestions(cx).len();
-            return self.sug.place(*key, n, self.sug.focused(cx, n));
+            return self.lists(n).into_iter().find_map(|(l, _, len)| l.place(*key, len, l.focused(cx, len)));
         }
         let i = key.checked_sub(KEY_BASE)? as usize;
-        (i < self.keys().len()).then(|| {
-            let r = Self::key_rect(i);
+        self.keys().get(i).map(|&(_, r)| {
             Placed { rect: r, rest_rect: r, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), index: Some(i as u32) }
         })
     }
@@ -548,19 +647,19 @@ impl Focusable<YtHost> for SearchScreen {
         if (KEY_BASE..SUG_BASE.min(KEY_BASE + 10_000)).contains(&want.elem) && (want.elem - KEY_BASE) as usize >= n {
             return self.kkey(n - 1);
         }
-        if want.elem >= SUG_BASE && self.sug.index(want.elem, self.suggestions(cx).len()).is_none() {
-            return self.kkey((cols() - 1).min(n - 1));
+        if want.elem >= SUG_BASE && (want.elem - SUG_BASE) as usize >= self.suggestions(cx).len() {
+            return self.first_key();
         }
         if want.elem < KEY_BASE {
-            return self.kkey(0);
+            return self.first_key();
         }
         want
     }
     fn seat(&self, g: GroupId, _from: Placed, _cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
-        if g == G_SUG {
-            self.sug.key(0)
-        } else {
-            self.kkey(0)
+        match g {
+            G_SUG => self.sug_key(0),
+            G_SUG2 => self.sug_key(TV_ROWS),
+            _ => self.first_key(),
         }
     }
 }
@@ -583,8 +682,8 @@ impl Screen<YtHost> for SearchScreen {
         // keyboard with no gaps. A click types the key at once, as the button goes down: the Magic
         // Remote's pointer jiggles as it is pressed, and a press held until the button came up was
         // cancelled whenever the pointer slipped onto another key meanwhile (the key never typed).
-        for i in 0..self.keys().len() {
-            let r = Self::key_rect(i);
+        let keys = self.keys();
+        for (i, &(_, r)) in keys.iter().enumerate() {
             let half = KEY_GAP / 2.0;
             let hit = Rect::new(r.x - half, r.y - half, r.w + KEY_GAP, r.h + KEY_GAP);
             let p = f.painter;
@@ -615,7 +714,7 @@ impl Screen<YtHost> for SearchScreen {
         let room = field.w - 140.0;
         if self.query.is_empty() {
             let hint = crate::i18n::tr(if crate::textin::exclusive() {
-                "Press OK to type"
+                if crate::textin::active() { "Type with the TV's keyboard" } else { "Press OK to type" }
             } else if self.address() {
                 "For example socks5h://192.168.0.10:1080"
             } else if self.names() {
@@ -636,21 +735,19 @@ impl Screen<YtHost> for SearchScreen {
             ui::text_cut_start(p, f.measure, &shown, field.x + 92.0, field.y + 20.0, room, 40, ui::WHITE, false);
         }
         // Keyboard, on a slab of glass.
-        let rows = self.keys().len().div_ceil(cols()) as f32;
-        if !crate::textin::exclusive() {
-            let slab = Rect::new(KEYS_X - 26.0, KEYS_Y - 26.0, cols() as f32 * (key_w() + KEY_GAP) - KEY_GAP + 52.0, rows * (KEY_H + KEY_GAP) - KEY_GAP + 52.0);
+        if let Some((_, last)) = keys.last().filter(|_| !crate::textin::exclusive()) {
+            let slab = Rect::new(KEYS_X - 26.0, KEYS_Y - 26.0, KEYS_W + 52.0, last.y + last.h - KEYS_Y + 52.0);
             crate::glass::panel(p, slab, 48.0);
         }
         let focused = cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem);
         let naming = self.names();
-        for (i, k) in self.keys().into_iter().enumerate() {
+        for (i, (k, r)) in keys.into_iter().enumerate() {
             if k == K::Field {
                 continue; // drawn above, as the field
             }
-            let r = Self::key_rect(i);
             let is_focus = focused == Some(KEY_BASE + i as u32);
             crate::glass::key(p, r, crate::glass::Look { focused: is_focus, on: k == K::Go, ..Default::default() });
-            let mut size = if matches!(k, K::Ch(_)) { 36 } else { 22 };
+            let mut size = if matches!(k, K::Ch(_)) { 36 } else if r.w > KEY_H * 1.4 { 28 } else { 24 };
             let ink = if is_focus { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
             // A long word ("Очистить", "Leerzeichen") smaller until it fits its key.
             let label = key_label(k, naming, self.upper, self.layout);
@@ -662,15 +759,25 @@ impl Screen<YtHost> for SearchScreen {
         }
         // Suggestions
         let sugs = self.suggestions(cx);
-        if !sugs.is_empty() {
-            let rows: Vec<Row> = sugs.iter().map(|s| Row::new(s.clone()).icon(ui::icon::Kind::Search).raw()).collect();
-            self.sug.draw(p, f.measure, &rows, self.sug.focused(cx, sugs.len()));
-            self.sug.stops(f, sugs.len());
-        } else if self.naming.is_none() {
-            ui::text(p, "Suggestions appear here as you type.", 1014.0, 300.0, 28, ui::FAINT, ui::ALIGN_LEFT, false);
+        let tv = crate::textin::exclusive();
+        for (l, from, len) in self.lists(sugs.len()) {
+            let rows: Vec<Row> = sugs[from..from + len].iter().map(|s| Row::new(s.clone()).icon(ui::icon::Kind::Search).raw()).collect();
+            l.draw(p, f.measure, &rows, l.focused(cx, len));
+            l.stops(f, len);
         }
-        if self.query.is_empty() && !self.recent.is_empty() {
-            ui::text(p, "Recent searches", 1014.0, 262.0, 26, ui::FAINT, ui::ALIGN_LEFT, false);
+        if self.naming.is_none() {
+            let (x, y) = if tv { (88.0, 246.0) } else { (1080.0, 262.0) };
+            if sugs.is_empty() {
+                ui::text(p, "Suggestions appear here as you type.", x, y + if tv { 12.0 } else { 38.0 }, 28, ui::FAINT, ui::ALIGN_LEFT, false);
+            } else if self.query.is_empty() {
+                ui::text(p, "Recent searches", x, y, 26, ui::FAINT, ui::ALIGN_LEFT, false);
+            }
+        }
+        #[cfg(feature = "sim")]
+        if tv && crate::textin::active() {
+            // Where the TV's keyboard would be.
+            ui::fill(p, Rect::new(0.0, 720.0, 1920.0, 360.0), 0.0, [0.20, 0.21, 0.24, 1.0]);
+            ui::text_raw(p, "Simulator: the TV's keyboard is here", 960.0, 870.0, 30, ui::DIM, ui::ALIGN_CENTER, false);
         }
         // A refused name or address says why here.
         super::common::toast(p, cx);
@@ -693,9 +800,9 @@ mod tests {
             assert!(proxy_problem(bad).is_some(), "{bad}");
         }
         // Every key a URL needs is on the address keyboard.
-        let keys = address_keys();
+        let keys = place_keys(&address_keys());
         for c in "socks5h://user@192.168.0.10:1080/".chars() {
-            assert!(keys.contains(&K::Ch(c)), "{c}");
+            assert!(keys.iter().any(|k| k.0 == K::Ch(c)), "{c}");
         }
     }
 
@@ -730,15 +837,64 @@ mod tests {
         assert_eq!(s.query, "bcd");
     }
 
+    /// No holes, whatever the letters: every row spans the keyboard, and all of it is on the screen.
     #[test]
-    fn native_alphabets_fit_seven_rows() {
-        // The most keys (a name: Shift too) still end on the screen.
-        let others = keys_for(true, Layout::Latin).len() - LETTERS.chars().count();
-        for code in ["ru", "uk", "bg", "sr", "el", "he", "ar", "fa", "hy", "ka"] {
-            let n = native_alphabet(code).unwrap().chars().count() + others;
-            let bottom = SearchScreen::key_rect(n - 1);
-            assert!(bottom.y + bottom.h <= 1070.0, "{code}: {n} keys end at {}", bottom.y + bottom.h);
+    fn every_row_of_keys_is_full() {
+        let alphabets = ["ru", "uk", "bg", "sr", "el", "he", "ar", "fa", "hy", "ka"].map(|c| native_alphabet(c).unwrap().chars().count() + 4);
+        assert!(alphabets.iter().all(|n| n.div_ceil(ROW_MAX) <= 5), "at most seven rows");
+        assert!(KEYS_Y + 7.0 * (KEY_H + KEY_GAP) <= 1040.0);
+        for rows in [keys_for(false, Layout::Latin), keys_for(true, Layout::Latin), keys_for(false, Layout::Accented), address_keys()] {
+            assert_eq!(rows.len(), 5);
+            let keys = place_keys(&rows);
+            let mut i = 0;
+            for row in &rows {
+                let (first, last) = (keys[i].1, keys[i + row.len() - 1].1);
+                assert!((first.x - KEYS_X).abs() < 0.1 && (last.x + last.w - KEYS_X - KEYS_W).abs() < 0.1);
+                i += row.len();
+            }
         }
+    }
+
+    #[test]
+    fn arrows_go_to_the_key_in_that_direction() {
+        let keys = place_keys(&keys_for(false, Layout::Latin));
+        let at = |k: K| keys.iter().position(|x| x.0 == k).unwrap();
+        let go = |k: K, d: Dir| key_toward(&keys, at(k), d).map(|i| keys[i].0);
+        assert!(go(K::Ch('q'), Dir::Down) == Some(K::Ch('a')) && go(K::Ch('a'), Dir::Up) == Some(K::Ch('q')));
+        assert!(go(K::Ch('q'), Dir::Left).is_none() && go(K::Ch('p'), Dir::Right).is_none(), "a row does not run into the next");
+        assert!(go(K::Accents, Dir::Down) == Some(K::Clear) && go(K::Back, Dir::Down) == Some(K::Go));
+        assert!(go(K::Ch('v'), Dir::Down) == Some(K::Space) && go(K::Space, Dir::Down).is_none());
+        assert!(go(K::Clear, Dir::Right) == Some(K::Space) && go(K::Space, Dir::Right) == Some(K::Go));
+        // Every key can be reached from the first.
+        let (mut seen, mut todo) = (vec![false; keys.len()], vec![0]);
+        while let Some(i) = todo.pop() {
+            if !std::mem::replace(&mut seen[i], true) {
+                todo.extend([Dir::Left, Dir::Right, Dir::Up, Dir::Down].iter().filter_map(|d| key_toward(&keys, i, *d)));
+            }
+        }
+        assert!(seen.iter().all(|s| *s));
+    }
+
+    #[test]
+    fn every_suggestion_has_a_place_above_the_tv_keyboard() {
+        let s = SearchScreen::new(plx_machine::machine::EntryId(1));
+        for n in 0..=2 * TV_ROWS {
+            let mut next = 0;
+            for (l, from, len) in s.lists_beside(n, true) {
+                assert_eq!(from, next, "of {n}");
+                next += len;
+                for i in from..from + len {
+                    assert_eq!(l.elem(i - from), SUG_BASE + i as u32, "of {n}");
+                    let r = l.row_rect(i - from, 0);
+                    assert!(r.y + r.h <= 660.0, "well above the keyboard, which starts at 720");
+                }
+            }
+            assert_eq!(next, n);
+        }
+    }
+
+    #[test]
+    fn more_alphabets() {
         assert_eq!(native_alphabet("ru").unwrap().chars().count(), 33);
         assert_eq!(next_layout(Layout::Latin, true), Layout::Native);
         assert_eq!(next_layout(Layout::Latin, false), Layout::Accented);

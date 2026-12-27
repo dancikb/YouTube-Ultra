@@ -459,10 +459,12 @@ fn main() {
                     // reaches the idle hide below: it would hide the pointer at each typed letter
                     // (#49). Counted as moving while the keyboard is up.
                     cursor_motion_at = now;
-                } else if now.wrapping_sub(kb_since) > 1500 {
+                } else if now.wrapping_sub(kb_since) > textin::patience_ms() {
                     sdl::SDL_StopTextInput();
                     textin::set_active(false);
                     textin::note_missing();
+                    // Search lays itself out anew without it.
+                    plx_machine::present::wake_from_worker();
                 }
             }
             while sdl::SDL_PollEvent(ev.as_mut_ptr().cast()) != 0 {
@@ -471,6 +473,9 @@ fn main() {
                     // Text typed on the TV's keyboard (only while it is up: desktop SDL sends text
                     // for every key).
                     sdl::SDL_TEXTINPUT if textin::active() => {
+                        // It types, so it is there, whatever SDL says of it.
+                        textin::note_shown();
+                        kb_since = now;
                         if let Some(t) = input::text_of(&ev) {
                             inputs.push(input::text(plx_machine::machine::TextEdit::Commit(t.into()), tick));
                         }

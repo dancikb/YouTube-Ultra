@@ -92,7 +92,7 @@ pub enum YtArg {
     /// none) and Unsubscribe, as YouTube's button offers them.
     BellMenu,
     Accounts,
-    /// Pick another user (OK on the bar's account): only the accounts, switching
+    /// Pick another user (OK on the bar's account): a drop-down of the accounts, switching
     /// at once. Adding and removing them is the Accounts page (a held OK on it).
     AccountsSwitch,
     /// "Who's watching?" at start: the accounts as big pictures, as YouTube's TV app asks.
@@ -484,7 +484,7 @@ impl Mounter<YtHost> for Mount {
             YtArg::UpdatePrompt => Box::new(screens::menu::MenuScreen::update(entry)),
             YtArg::WhatsNew => Box::new(screens::whats_new::WhatsNewScreen::new(entry)),
             YtArg::Accounts => Box::new(screens::accounts::AccountsScreen::new(entry)),
-            YtArg::AccountsSwitch => Box::new(screens::accounts::AccountsScreen::switcher(entry)),
+            YtArg::AccountsSwitch => Box::new(screens::accounts::AccountsScreen::switcher(entry, cx)),
             YtArg::WhoIsWatching => Box::new(screens::accounts::WhoScreen::new(entry)),
             YtArg::CommentTimes(times, replies, video) => Box::new(screens::menu::MenuScreen::comment_times(entry, times, replies.clone(), video)),
             YtArg::Comments(v) => Box::new(screens::comments::CommentsScreen::new(entry, v.clone(), None, v.clone())),

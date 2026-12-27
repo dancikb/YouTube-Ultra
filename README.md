@@ -42,7 +42,7 @@ There is no public release: build the package yourself (see [Building](#building
 or a rooted system.
 
 ```bash
-ares-install --device <tv> io.github.dancikbalancik.youtubeultra_1.0.0_arm.ipk
+ares-install --device <tv> io.github.dancikbalancik.youtubeultra_<version>_arm.ipk
 ```
 
 It has its own app id, so it installs beside YTNative. A settings backup made in YTNative can be
@@ -50,8 +50,7 @@ restored in YouTube Ultra.
 
 ### Requirements
 
-- An LG TV with webOS 4 or newer. **YouTube Ultra 1.0.0 has not been run on a TV yet**, only in the
-  simulator. YTNative, whose playback it uses, is tested on an LG C3 (OLED65C3, webOS 23 / 10.2.2),
+- An LG TV with webOS 4 or newer. YTNative, whose playback it uses, is tested on an LG C3 (OLED65C3, webOS 23 / 10.2.2),
   an LG BX (OLED55BX, webOS 5.5) and an LG C9 (OLED65C9, webOS 4.10.2; thanks to
   [2esq](https://github.com/2esq)). On webOS 4 video plays through the 4K engine only: no HDR yet, the
   picture stays full screen beside the comments, and speeds other than normal are not available.

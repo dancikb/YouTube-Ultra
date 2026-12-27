@@ -33,6 +33,14 @@ static MINI: AtomicBool = AtomicBool::new(false);
 /// Search uses the TV's keyboard alone (on the TV, unless it never came up). The simulator keeps
 /// ytnative's keys, and so do the tests on every host (as on Windows, where CI runs them).
 pub fn exclusive() -> bool {
+    #[cfg(all(feature = "sim", not(test)))]
+    {
+        // The simulator can lay Search out as beside the TV's keyboard.
+        static LIKE_TV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *LIKE_TV.get_or_init(|| std::env::var_os("YTNATIVE_SIM_TV_KEYBOARD").is_some_and(|v| v != "0")) {
+            return wanted();
+        }
+    }
     cfg!(not(feature = "sim")) && !cfg!(test) && may_open() && !MISSING.load(Ordering::SeqCst)
 }
 
@@ -88,6 +96,12 @@ pub fn possible() -> bool {
 /// Main loop: the keyboard is on screen.
 pub fn note_shown() {
     SEEN.store(true, Ordering::SeqCst);
+}
+
+/// How long it may take to come up: longer the first time in a run, when the TV may still have to
+/// start it (given up too soon, Search kept its own keys for the rest of the run).
+pub fn patience_ms() -> u32 {
+    if SEEN.load(Ordering::SeqCst) { 1500 } else { 4000 }
 }
 
 /// Main loop: asked for, not on screen after a while.

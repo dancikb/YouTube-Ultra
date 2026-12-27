@@ -35,6 +35,10 @@ enum Step {
     Repeat(u32, u32),
     Move(f32, f32),
     Wheel(f32),
+    /// Text as the TV's keyboard types it.
+    Text(String),
+    /// The TV's keyboard closed by the viewer.
+    KeyboardOff,
     Click(f32, f32),
     /// The pointer's button goes down here and stays down (`press:X,Y`), until `release`.
     Press(f32, f32),
@@ -98,6 +102,8 @@ fn parse(tok: &str) -> Option<Step> {
         "end" => Step::End,
         t if t.starts_with("wait:") => Step::Wait(t[5..].parse().ok()?),
         t if t.starts_with("wheel:") => Step::Wheel(t[6..].parse().ok()?),
+        t if t.starts_with("text:") => Step::Text(t[5..].replace('_', " ")),
+        "kboff" => Step::KeyboardOff,
         "release" => Step::ReleasePointer,
         t if ["move:", "click:", "press:", "drag:"].iter().any(|p| t.starts_with(p)) => {
             let (kind, rest) = t.split_once(':')?;
@@ -235,6 +241,12 @@ impl Remote {
                     self.not_before = now.ms + if sym == 13 { OK_SETTLE_MS } else { KEY_GAP_MS / 2 };
                     break;
                 }
+                Step::Text(t) => {
+                    out.push(crate::input::text(plx_machine::machine::TextEdit::Commit(t.into()), now));
+                    self.not_before = now.ms + KEY_GAP_MS;
+                    break;
+                }
+                Step::KeyboardOff => crate::textin::hide(),
                 Step::Wheel(dy) => {
                     out.push(crate::input::wheel_event(dy, now));
                     self.not_before = now.ms + KEY_GAP_MS;

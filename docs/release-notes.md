@@ -1,6 +1,3 @@
-- New: the whole interface. A floating glass tab bar, menus and sheets in the style of YTKACE, laid out for a TV and its remote
-- New: downloads. Hold OK on a video, or open a playlist, and choose Download: up to 4K or the sound alone, on the TV or a USB drive, with subtitles. They wait under the Downloads tab and play without a connection
-- New: player controls you arrange yourself (Settings > Player > Player buttons), with a red seek bar and Up next below it
-- New: SponsorBlock colours of your own, and OK after a skip goes back to where it was
-- New: Play next puts a video first in the queue, Play last puts it at the end
-- New: choose the tabs and their order (Settings > Tabs)
+- Changed: the search keyboard is laid out like a real one: QWERTY, full rows, wide Space and Search keys
+- Fixed: with the TV's own keyboard, Search shows its suggestions above it instead of behind it
+- Changed: the account button opens a drop-down to switch accounts, without leaving the page

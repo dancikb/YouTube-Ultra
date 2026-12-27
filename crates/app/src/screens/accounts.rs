@@ -2,7 +2,7 @@
 
 use crate::host::{UserAction, YtArg, YtFx, YtHost, YtMsg};
 use crate::ui::{self, Row, VList};
-use plx_machine::machine::{Canon, Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, LogicalState, Machine, NavOp, ScreenEvent};
+use plx_machine::machine::{Canon, Cx, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputEvent, InputKind, Key, LogicalState, Machine, NavOp, ScreenEvent};
 use plx_ui::frame::Budget;
 use plx_ui::screen::{At, Dir, DrawFrame, Focusable, GroupSpec, Placed, RenderStrategy, Screen, Step};
 use plx_ui::Rect;
@@ -17,7 +17,19 @@ enum RowAct {
     /// Watch as a guest (#79): no account, all of them kept.
     Guest,
     Add,
+    /// The full page, from the drop-down.
+    Manage,
     Remove(String, String),
+}
+
+/// What stands at the end of an account's row: a tick in the drop-down, a word on the page.
+fn state(current: bool, manage: bool) -> &'static str {
+    match (manage, current) {
+        (true, true) => crate::i18n::tr("current"),
+        (true, false) => crate::i18n::tr("switch"),
+        (false, true) => "\u{2713}",
+        (false, false) => "",
+    }
 }
 
 fn rows_of(cx: &Cx<'_, YtHost>, manage: bool) -> Vec<(Row, RowAct)> {
@@ -27,17 +39,16 @@ fn rows_of(cx: &Cx<'_, YtHost>, manage: bool) -> Vec<(Row, RowAct)> {
         .accounts
         .iter()
         .map(|a| {
-            let state = crate::i18n::tr(if a.current { "current" } else { "switch" });
             // A YouTube Kids profile says so after its name.
             let name = if a.kids { format!("{}  \u{00B7}  {}", a.name, crate::i18n::tr("Kids")) } else { a.name.clone() };
-            let row = Row::new(name).value(state).active(a.current).raw().icon(crate::ui::icon::Kind::User).picture(a.avatar.clone());
+            let row = Row::new(name).value(state(a.current, manage)).active(a.current).raw().icon(crate::ui::icon::Kind::User).picture(a.avatar.clone());
             (row, RowAct::Switch(a.id.clone()))
         })
         .collect();
     // With accounts to come back to, a guest's row after them.
     if !v.is_empty() {
         let guest = cx.views.store.guest;
-        let row = Row::new("Guest").value(crate::i18n::tr(if guest { "current" } else { "switch" })).active(guest).icon(crate::ui::icon::Kind::User);
+        let row = Row::new("Guest").value(state(guest, manage)).active(guest).icon(crate::ui::icon::Kind::User);
         v.push((row, RowAct::Guest));
     }
     if manage {
@@ -46,8 +57,10 @@ fn rows_of(cx: &Cx<'_, YtHost>, manage: bool) -> Vec<(Row, RowAct)> {
             v.push((Row::new(crate::i18n::tr("Remove {}").replace("{}", &a.name)).raw(), RowAct::Remove(a.id.clone(), a.name.clone())));
         }
     } else if v.is_empty() {
-        // The quick picker with nobody signed in: the way to one is still there.
+        // The drop-down with nobody signed in: the way to one is still there.
         v.push((Row::new("+  Add an account").icon(crate::ui::icon::Kind::User), RowAct::Add));
+    } else {
+        v.push((Row::new("Add or remove accounts").icon(crate::ui::icon::Kind::Gear), RowAct::Manage));
     }
     v
 }
@@ -87,6 +100,13 @@ impl LogicalState for State {
     }
 }
 
+/// The drop-down: right-aligned with the bar's buttons, just under them.
+const DROP_W: f32 = 520.0;
+const DROP_X: f32 = 1856.0 - DROP_W;
+const DROP_Y: f32 = 116.0;
+/// More rows than this scroll.
+const DROP_ROWS: usize = 12;
+
 /// The second OK on "Remove" counts this long after the first.
 const CONFIRM_MS: u32 = 5000;
 
@@ -94,8 +114,8 @@ pub struct AccountsScreen {
     list: VList,
     /// "Remove" pressed once: the account, and when (app time, ms).
     confirm_remove: Option<(String, u32)>,
-    /// The full page (switch, add, remove) or the quick picker a click on the sidebar's account
-    /// row opens (the accounts only; switching at once).
+    /// The full page (switch, add, remove) or the drop-down under the bar's account button (the
+    /// accounts only; switching at once).
     manage: bool,
 }
 
@@ -104,9 +124,37 @@ impl AccountsScreen {
         Self::with(entry, true)
     }
 
-    /// The quick picker of a click on the sidebar's account row.
-    pub fn switcher(entry: EntryId) -> Self {
-        Self::with(entry, false)
+    /// The drop-down under the bar's account button, over the page.
+    pub fn switcher(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
+        let mut s = Self::with(entry, false);
+        s.list.rect = Rect::new(DROP_X + 12.0, DROP_Y + 12.0, DROP_W - 24.0, rows_of(cx, false).len().clamp(1, DROP_ROWS) as f32 * s.list.row_h);
+        s
+    }
+
+    /// Where the focus starts: the drop-down's on the one in use.
+    fn start(&self, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
+        let st = &cx.views.store;
+        let at = if self.manage {
+            0
+        } else if st.guest {
+            st.accounts.len()
+        } else {
+            st.accounts.iter().position(|a| a.current).unwrap_or(0)
+        };
+        self.list.key(at)
+    }
+
+    /// The drop-down's sheet.
+    fn sheet(&self) -> Rect {
+        let r = self.list.rect;
+        Rect::new(r.x - 12.0, r.y - 12.0, r.w + 24.0, r.h + 18.0)
+    }
+
+    /// The drop-down goes, before what was picked in it happens.
+    fn close(&self, fx: &mut Effects<'_, YtHost>) {
+        if !self.manage {
+            fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+        }
     }
 
     fn with(entry: EntryId, manage: bool) -> Self {
@@ -126,30 +174,34 @@ impl Machine<YtHost> for AccountsScreen {
         }
         let rows = rows_of(cx, self.manage);
         match ev {
+            // Left leaves the drop-down, as it does the menus.
+            ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Left, edge: Edge::Down, .. }, .. }) if !self.manage => {
+                self.close(fx);
+                Handled::Yes
+            }
             ScreenEvent::Activate(e) => {
                 if let Some(i) = self.list.index(*e, rows.len()) {
                     match rows[i].1.clone() {
                         RowAct::Switch(id) => {
-                            // The quick picker (a pushed page) goes away at once: the page under
-                            // it comes back with the other account's feeds.
-                            if !self.manage {
-                                fx.push(Fx::Nav(NavOp::Pop));
+                            self.close(fx);
+                            // The one in use, picked again in the drop-down: only closes it.
+                            if self.manage || !cx.views.store.accounts.iter().any(|a| a.current && a.id == id) {
+                                switch_to(id, fx);
                             }
-                            switch_to(id, fx);
                         }
                         RowAct::Guest => {
-                            if !self.manage {
-                                fx.push(Fx::Nav(NavOp::Pop));
-                            }
+                            self.close(fx);
                             if !cx.views.store.guest {
                                 fx.push(Fx::App(YtFx::Act(UserAction::UseAsGuest)));
                             }
                         }
                         RowAct::Add => {
-                            if !self.manage {
-                                fx.push(Fx::Nav(NavOp::Pop));
-                            }
+                            self.close(fx);
                             fx.push(Fx::Nav(NavOp::Push(YtArg::SignIn)));
+                        }
+                        RowAct::Manage => {
+                            self.close(fx);
+                            fx.push(Fx::Nav(NavOp::Push(YtArg::Accounts)));
                         }
                         RowAct::Remove(id, name) => {
                             // Press twice to confirm.
@@ -194,10 +246,10 @@ impl Focusable<YtHost> for AccountsScreen {
         self.list.place(*key, n, self.list.focused(cx, n))
     }
     fn reconcile(&self, want: FocusKey<u32>, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
-        if self.list.index(want.elem, rows_of(cx, self.manage).len()).is_some() { want } else { self.list.key(0) }
+        if self.list.index(want.elem, rows_of(cx, self.manage).len()).is_some() { want } else { self.start(cx) }
     }
-    fn seat(&self, _g: GroupId, _from: Placed, _cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
-        self.list.key(0)
+    fn seat(&self, _g: GroupId, _from: Placed, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
+        self.start(cx)
     }
 }
 
@@ -215,8 +267,16 @@ impl Screen<YtHost> for AccountsScreen {
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
         let cx = f.cx;
-        let title = if self.manage { "Accounts" } else { "Switch account" };
-        ui::text(p, title, 960.0, 96.0, 48, ui::WHITE, ui::ALIGN_CENTER, true);
+        if !self.manage {
+            crate::glass::scrim(p, 0.25);
+            crate::glass::panel(p, self.sheet(), 36.0);
+            let rows: Vec<Row> = rows_of(cx, false).into_iter().map(|r| r.0).collect();
+            self.list.draw(p, f.measure, &rows, self.list.focused(cx, rows.len()));
+            self.list.stops(f, rows.len());
+            super::common::toast(p, cx);
+            return;
+        }
+        ui::text(p, "Accounts", 960.0, 96.0, 48, ui::WHITE, ui::ALIGN_CENTER, true);
         let rows: Vec<Row> = rows_of(cx, self.manage).into_iter().map(|r| r.0).collect();
         let r = self.list.rect;
         let h = (rows.len() as f32 * self.list.row_h).min(r.h);

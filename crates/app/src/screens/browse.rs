@@ -530,14 +530,13 @@ impl BrowseScreen {
                     super::accounts::switch_to_next(cx, fx);
                     return;
                 }
-                fx.push(Fx::Nav(NavOp::Push(match (store.signed_in, store.accounts.len()) {
-                    // More than one user: a click picks one; a held OK manages them.
-                    (true, n) if n > 1 => YtArg::AccountsSwitch,
-                    (true, _) => YtArg::Accounts,
-                    // A guest with accounts kept: back to one of them (#79).
-                    (false, n) if n > 0 => YtArg::AccountsSwitch,
-                    (false, _) => YtArg::SignIn,
-                })))
+                // A drop-down of the accounts and Guest (back to one of them, #79); a held OK opens
+                // the page that also adds and removes them.
+                fx.push(Fx::Nav(match (store.accounts.len(), store.signed_in) {
+                    (0, false) => NavOp::Push(YtArg::SignIn),
+                    (0, true) => NavOp::Push(YtArg::Accounts),
+                    _ => NavOp::Present(YtArg::AccountsSwitch),
+                }))
             }
         }
     }
