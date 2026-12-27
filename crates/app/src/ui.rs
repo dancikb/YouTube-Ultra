@@ -1100,6 +1100,8 @@ pub struct Row {
     pub picture: Option<String>,
     /// A colour sample before the label (the accent colour's values).
     pub swatch: Option<[f32; 4]>,
+    /// Only labels the rows under it: small and quiet, no lens.
+    pub heading: bool,
     /// Label and value are drawn as given (server / user content, or already translated).
     pub raw: bool,
 }
@@ -1114,6 +1116,10 @@ impl Row {
     }
     pub fn active(mut self, on: bool) -> Row {
         self.active = on;
+        self
+    }
+    pub fn heading(mut self, on: bool) -> Row {
+        self.heading = on;
         self
     }
     pub fn icon(mut self, k: icon::Kind) -> Row {
@@ -1257,6 +1263,11 @@ impl VList {
                 fill(p, r, ROW_RAD, [1.0, 1.0, 1.0, 0.09]);
             }
             let ty = r.y + (r.h - self.text_size as f32 * 1.3) / 2.0;
+            if row.heading {
+                let size = self.text_size - 4;
+                text_cut(p, m, &row.label, r.x + 24.0, r.y + r.h - size as f32 * 1.5, r.w - 48.0, size, DIM, ALIGN_LEFT, true);
+                continue;
+            }
             let ink = if focused { crate::glass::LENS_INK } else { INK_REST };
             let mut lx = r.x + 24.0;
             if let Some(k) = row.icon {
@@ -1284,7 +1295,9 @@ impl VList {
             // A tick written with the words ("1080p  \u{2713}") stands at the row's end.
             let label = tr(&row.label);
             let ticked = label.trim().starts_with(TICK) || label.trim_end().ends_with(TICK);
-            let label = label.trim_matches(|c: char| c == TICK || c == ' ').to_string();
+            let label = label.trim_matches(|c: char| c == TICK || c == ' ');
+            // The icon already says "add".
+            let label = if row.icon.is_some() { label.strip_prefix("+  ").unwrap_or(label) } else { label }.to_string();
             let value = row.value.as_deref().map(tr).filter(|v| !v.is_empty());
             if ticked || value.as_deref() == Some("\u{2713}") {
                 let s = self.text_size as f32 * 1.1;

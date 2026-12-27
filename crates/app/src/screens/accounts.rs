@@ -41,13 +41,13 @@ fn rows_of(cx: &Cx<'_, YtHost>, manage: bool) -> Vec<(Row, RowAct)> {
         v.push((row, RowAct::Guest));
     }
     if manage {
-        v.push((Row::new("+  Add an account"), RowAct::Add));
+        v.push((Row::new("+  Add an account").icon(crate::ui::icon::Kind::User), RowAct::Add));
         for a in &cx.views.store.accounts {
             v.push((Row::new(crate::i18n::tr("Remove {}").replace("{}", &a.name)).raw(), RowAct::Remove(a.id.clone(), a.name.clone())));
         }
     } else if v.is_empty() {
         // The quick picker with nobody signed in: the way to one is still there.
-        v.push((Row::new("+  Add an account"), RowAct::Add));
+        v.push((Row::new("+  Add an account").icon(crate::ui::icon::Kind::User), RowAct::Add));
     }
     v
 }

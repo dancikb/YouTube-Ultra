@@ -1863,8 +1863,7 @@ impl Screen<YtHost> for MenuScreen {
             .acts
             .iter()
             .map(|(label, act)| {
-                // A heading row is marked like the active choice of a list.
-                let mut r = Row::new(label.clone()).raw().active(matches!(act, Act::Header));
+                let mut r = Row::new(label.clone()).raw().heading(matches!(act, Act::Header));
                 r.icon = icon_of(act);
                 match self.value(act, cx) {
                     Some(v) => r.value(v),

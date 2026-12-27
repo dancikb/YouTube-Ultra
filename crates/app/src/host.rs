@@ -4538,6 +4538,10 @@ impl Rig<YtHost> for AppRig {
                 self.store.video_info = Some((video_id.clone(), None));
                 let epoch = self.account_epoch;
                 self.spawn(from, "video info", move |s| {
+                    #[cfg(feature = "sim")]
+                    if crate::sim::demo::on() {
+                        return Work::VideoInfo(epoch, video_id.clone(), Ok(crate::sim::demo::watch(&video_id)));
+                    }
                     let r = with_session(s, |s| s.watch(&video_id, None)).map_err(|e| {
                         crate::log(&format!("video info: {e:#}"));
                         format!("{e:#}")

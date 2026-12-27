@@ -186,9 +186,42 @@ pub fn account(store: &mut Store) {
     store.account_avatar = Some("demo:face/3".into());
 }
 
+/// The number a demo video's id ends with.
+fn number(video_id: &str) -> usize {
+    video_id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(4)
+}
+
+/// A video's page: its details, chapters and suggestions.
+pub fn watch(video_id: &str) -> yt_core::watch::WatchInfo {
+    let n = number(video_id);
+    let it = video(n);
+    let chapter = |t: &str, at: u64| yt_core::watch::Chapter { title: t.into(), start_ms: at * 1000, thumbnail: None };
+    yt_core::watch::WatchInfo {
+    video_id: video_id.into(),
+    title: it.title.clone(),
+    channel_id: it.channel_id.clone().unwrap_or_default(),
+    channel_name: it.channel.clone().unwrap_or_default(),
+    channel_avatar: Some(format!("demo:face/{}", n % 10)),
+    subscribed: Some(n % 2 == 0),
+    subscriber_count_text: Some("482K subscribers".into()),
+    view_count_text: Some("386,204 views".into()),
+    short_view_count_text: Some("386K views".into()),
+    published_text: Some("4 days ago".into()),
+    description: "Thirty loaves, one oven and a notebook.\n\nEvery loaf used the same flour, the same water and the same tin. Only one step changed each time.\n\n0:00 The first loaf\n2:20 Water\n5:40 Time\n11:10 The oven\n\nMusic by Tiny Orchestra.".into(),
+    like_count_text: Some("21K".into()),
+    chapters: vec![chapter("The first loaf", 0), chapter("Water", 140), chapter("Time", 340), chapter("The oven", 670)],
+    heatmap: (0..100).map(|i| yt_core::watch::HeatMarker { start_ms: i * 9710, duration_ms: 9710, intensity: (0.5 + 0.5 * ((i as f32) * 0.21).sin()) * (0.4 + 0.6 * ((i as f32) * 0.05).cos().abs()) }).collect(),
+    suggestions: vec![shelf("Up next", (n + 1..n + 16).map(video).collect())],
+    comments_continuation: Some("demo".into()),
+    comments_count_text: Some("1.2K".into()),
+    autoplay_next: Some(video(n + 1)),
+    ..Default::default()
+        }
+}
+
 /// The video as the player shows it: playing, with chapters, segments, comments and suggestions.
 pub fn play(s: &mut Status, video_id: &str, start_ms: u64) {
-    let n: usize = video_id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(4);
+    let n = number(video_id);
     let it = video(n);
     s.title = it.title.clone();
     s.author = it.channel.clone().unwrap_or_default();
@@ -205,7 +238,6 @@ pub fn play(s: &mut Status, video_id: &str, start_ms: u64) {
         .iter()
         .map(|l| yt_core::streams::CaptionTrack { base_url: String::new(), name: crate::i18n::language_name(l), language: (*l).into(), auto: *l == "en", translatable: true, dub: false })
         .collect();
-    let chapter = |t: &str, at: u64| yt_core::watch::Chapter { title: t.into(), start_ms: at * 1000, thumbnail: None };
     let seg = |category, a: u64, b: u64| yt_core::ext::sponsorblock::Segment {
         category,
         start_ms: a * 1000,
@@ -215,27 +247,7 @@ pub fn play(s: &mut Status, video_id: &str, start_ms: u64) {
     };
     use yt_core::ext::sponsorblock::Category;
     s.extras = Arc::new(Extras {
-        watch: Some(yt_core::watch::WatchInfo {
-            video_id: video_id.into(),
-            title: it.title.clone(),
-            channel_id: s.channel_id.clone(),
-            channel_name: s.author.clone(),
-            channel_avatar: Some(format!("demo:face/{}", n % 10)),
-            subscribed: Some(n % 2 == 0),
-            subscriber_count_text: Some("482K subscribers".into()),
-            view_count_text: Some("386,204 views".into()),
-            short_view_count_text: Some("386K views".into()),
-            published_text: Some("4 days ago".into()),
-            description: "Thirty loaves, one oven and a notebook.\n\nEvery loaf used the same flour, the same water and the same tin. Only one step changed each time.\n\n0:00 The first loaf\n2:20 Water\n5:40 Time\n11:10 The oven\n\nMusic by Tiny Orchestra.".into(),
-            like_count_text: Some("21K".into()),
-            chapters: vec![chapter("The first loaf", 0), chapter("Water", 140), chapter("Time", 340), chapter("The oven", 670)],
-            heatmap: (0..100).map(|i| yt_core::watch::HeatMarker { start_ms: i * 9710, duration_ms: 9710, intensity: (0.5 + 0.5 * ((i as f32) * 0.21).sin()) * (0.4 + 0.6 * ((i as f32) * 0.05).cos().abs()) }).collect(),
-            suggestions: vec![shelf("Up next", (n + 1..n + 16).map(video).collect())],
-            comments_continuation: Some("demo".into()),
-            comments_count_text: Some("1.2K".into()),
-            autoplay_next: Some(video(n + 1)),
-            ..Default::default()
-        }),
+        watch: Some(watch(video_id)),
         segments: vec![seg(Category::Sponsor, 62, 118), seg(Category::SelfPromo, 520, 548), seg(Category::Outro, 930, 965)],
         votes: Some(yt_core::ext::ryd::Votes { likes: 21_480, dislikes: 312, rating: 4.9, view_count: 386_204, deleted: false }),
         cues: (0..160).map(|i| yt_core::captions::Cue { start_ms: i * 6000, end_ms: i * 6000 + 4500, text: "The dough should feel\nlike your earlobe".into() }).collect(),
