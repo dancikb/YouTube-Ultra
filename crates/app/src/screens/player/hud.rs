@@ -467,12 +467,13 @@ impl PlayerScreen {
         if st.duration_ms > 0 {
             if let Some(w) = ex.watch.as_ref().filter(|_| s.most_replayed && !st.live && focus) {
                 // Only while seeking: the time and the buttons stand where it rises.
-                draw_most_replayed(p, bar, 20.0, &w.heatmap, st.duration_ms, s.sb_markers.then_some(&ex.segments[..]), focus);
+                draw_most_replayed(p, bar, 20.0, &w.heatmap, st.duration_ms, s.sb_markers.then_some(&ex.segments[..]), s, focus);
             }
             if s.sb_markers {
                 for seg in ex.segments.iter().filter(|s| s.is_ranged()) {
+                    let c = s.sb_colour(&seg.category);
                     let (x0, x1) = (bar.x + bar.w * of(seg.start_ms), bar.x + bar.w * of(seg.end_ms));
-                    ui::fill(p, Rect::new(x0, bar.y, (x1 - x0).max(4.0), h), 2.0, segment_colour(&seg.category, 0.95));
+                    ui::fill(p, Rect::new(x0, bar.y, (x1 - x0).max(4.0), h), 2.0, [c[0], c[1], c[2], 0.95]);
                 }
             }
         }
@@ -510,12 +511,6 @@ impl PlayerScreen {
             }
         }
     }
-}
-
-/// A SponsorBlock category's colour.
-pub(super) fn segment_colour(category: &yt_core::ext::sponsorblock::Category, a: f32) -> [f32; 4] {
-    let c = yt_core::ext::sponsorblock::colour(category);
-    [((c >> 16) & 0xff) as f32 / 255.0, ((c >> 8) & 0xff) as f32 / 255.0, (c & 0xff) as f32 / 255.0, a]
 }
 
 #[cfg(test)]

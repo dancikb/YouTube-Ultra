@@ -81,6 +81,28 @@ impl RememberSpeed {
     }
 }
 
+/// Colours a SponsorBlock category can be given on the seek bar.
+pub const SB_COLOURS: &[(&str, u32)] = &[
+    ("green", 0x1ED760),
+    ("yellow", 0xFFD60A),
+    ("orange", 0xFF9F0A),
+    ("pink", 0xFF5FA2),
+    ("purple", 0xBF5AF2),
+    ("blue", 0x3E8BFF),
+    ("cyan", 0x4FD8EB),
+    ("white", 0xFFFFFF),
+    ("gray", 0x9A9AA0),
+];
+
+fn rgb(c: u32) -> [f32; 3] {
+    [16, 8, 0].map(|b| ((c >> b) & 0xff) as f32 / 255.0)
+}
+
+pub fn sb_colour_named(name: &str) -> Option<[f32; 4]> {
+    let c = rgb(SB_COLOURS.iter().find(|c| c.0 == name)?.1);
+    Some([c[0], c[1], c[2], 1.0])
+}
+
 fn names(l: &[&str]) -> Vec<String> {
     l.iter().map(|n| n.to_string()).collect()
 }
@@ -488,6 +510,12 @@ pub struct Settings {
     pub tv_warn_cpu: u32,
     /// ...except these categories (API names: "sponsor", "intro", ...).
     pub sb_marker_hidden: Vec<String>,
+    /// The colours chosen for categories (their API names) on the seek bar, by [`SB_COLOURS`] name.
+    pub sb_colours: std::collections::BTreeMap<String, String>,
+    /// How long a message about a skipped or offered segment stays up.
+    pub sb_notice_secs: u32,
+    /// OK while that message is up goes back to the skipped segment.
+    pub sb_unskip: bool,
     /// Segments shorter than this are not skipped (0 = all are).
     pub sb_min_segment_ms: u32,
     /// Channels (by name) SponsorBlock leaves alone.
@@ -717,6 +745,9 @@ impl Default for Settings {
             tv_warn_temp: 85,
             tv_warn_cpu: 95,
             sb_marker_hidden: Vec::new(),
+            sb_colours: Default::default(),
+            sb_notice_secs: 4,
+            sb_unskip: true,
             sb_min_segment_ms: 5000,
             sb_excluded_channels: Vec::new(),
             sb_alt_server: false,
@@ -878,6 +909,34 @@ impl Settings {
             Some(p) => p.0.clone(),
             None => crate::store::Section::from_key(&self.boot_section).unwrap_or(crate::store::Section::Home).title().into(),
         }
+    }
+
+    /// How a SponsorBlock category (its API name) is marked on the seek bar: "Default" (the colour
+    /// SponsorBlock gives it), a colour's name or "Hidden".
+    pub fn sb_marker(&self, cat: &str) -> &str {
+        if self.sb_marker_hidden.iter().any(|c| c == cat) {
+            "Hidden"
+        } else {
+            self.sb_colours.get(cat).map_or("Default", String::as_str)
+        }
+    }
+
+    pub fn set_sb_marker(&mut self, cat: &str, v: &str) {
+        self.sb_marker_hidden.retain(|c| c != cat);
+        self.sb_colours.remove(cat);
+        match v {
+            "Hidden" => self.sb_marker_hidden.push(cat.into()),
+            "Default" => {}
+            v => {
+                self.sb_colours.insert(cat.into(), v.into());
+            }
+        }
+    }
+
+    /// A category's colour on the seek bar.
+    pub fn sb_colour(&self, cat: &yt_core::ext::sponsorblock::Category) -> [f32; 3] {
+        let named = self.sb_colours.get(cat.as_str()).and_then(|n| sb_colour_named(n));
+        named.map_or_else(|| rgb(yt_core::ext::sponsorblock::colour(cat)), |c| [c[0], c[1], c[2]])
     }
 
     /// Steps "Start in" `dir` values: the sections, then what is pinned to the sidebar.

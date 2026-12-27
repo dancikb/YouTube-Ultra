@@ -12,7 +12,10 @@
 
 use crate::host::{SettingsPage, YtArg, YtFx, YtHost};
 use crate::settings::{secs_label, Codec, ControlsTime, KeyPair, OkAction, PlaybackMode, RememberSpeed, SbAction, Settings, SPEEDS};
+use crate::glass;
+use yt_core::ext::sponsorblock::Category;
 use crate::store::Section;
+use super::player::hud;
 use crate::ui::{self, VList};
 use plx_machine::machine::{
     Canon, Cx, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputEvent, InputKind, Key, LogicalState, Machine, NavOp, ScreenEvent,
@@ -28,23 +31,28 @@ const G_RIGHT: GroupId = GroupId(2);
 const LEFT_BASE: u32 = 0x3000_0000;
 const RIGHT_BASE: u32 = 0x3100_0000;
 
-/// The categories down the left pane, with their icons.
-const CATS: [(SettingsPage, ui::icon::Kind); 7] = [
-    (SettingsPage::Playback, ui::icon::Kind::CirclePlay),
-    (SettingsPage::Subtitles, ui::icon::Kind::Captions),
-    (SettingsPage::SponsorBlock, ui::icon::Kind::Shield),
-    (SettingsPage::Content, ui::icon::Kind::Filter),
-    (SettingsPage::Interface, ui::icon::Kind::Monitor),
-    (SettingsPage::Remote, ui::icon::Kind::Cast),
-    (SettingsPage::About, ui::icon::Kind::User),
+/// The categories down the left pane, with their icons and what is in them.
+const CATS: [(SettingsPage, ui::icon::Kind, &str); 11] = [
+    (SettingsPage::Player, ui::icon::Kind::CirclePlay, "Buttons, seeking, screen dimming"),
+    (SettingsPage::Playback, ui::icon::Kind::Hd, "Quality, speed, sound, resuming"),
+    (SettingsPage::Subtitles, ui::icon::Kind::Captions, "Language, size, colour"),
+    (SettingsPage::SponsorBlock, ui::icon::Kind::Shield, "Skipping, colours, titles"),
+    (SettingsPage::Downloads, ui::icon::Kind::Download, "Quality, space on the TV"),
+    (SettingsPage::Feed, ui::icon::Kind::Home, "Cards, previews, card menu"),
+    (SettingsPage::Tabs, ui::icon::Kind::Grid, "Which tabs, and their order"),
+    (SettingsPage::Interface, ui::icon::Kind::Palette, "Glass, colours, language, clock"),
+    (SettingsPage::Content, ui::icon::Kind::Filter, "Shorts, watched videos, child mode"),
+    (SettingsPage::Remote, ui::icon::Kind::Cast, "Buttons, casting, network"),
+    (SettingsPage::About, ui::icon::Kind::User, "Sign-in, backup, updates"),
 ];
 
 /// The category a page is shown under (a sub-page under the category that opens it).
 fn category_of(page: SettingsPage) -> usize {
     let p = match page {
         SettingsPage::Blocked => SettingsPage::Content,
-        SettingsPage::Markers => SettingsPage::SponsorBlock,
-        SettingsPage::CardMenu => SettingsPage::Interface,
+        SettingsPage::Markers | SettingsPage::Excluded => SettingsPage::SponsorBlock,
+        SettingsPage::CardMenu => SettingsPage::Feed,
+        SettingsPage::Buttons => SettingsPage::Player,
         p => p,
     };
     CATS.iter().position(|c| c.0 == p).unwrap_or(0)
@@ -70,14 +78,19 @@ fn row_of_slot(slot: usize) -> usize {
 
 /// The pages a settings search looks through, in the order their results are listed (a sub-page
 /// right after the category that opens it). The blocked channels are content, not options.
-const SEARCHED: [SettingsPage; 9] = [
+const SEARCHED: [SettingsPage; 14] = [
+    SettingsPage::Player,
+    SettingsPage::Buttons,
     SettingsPage::Playback,
     SettingsPage::Subtitles,
     SettingsPage::SponsorBlock,
     SettingsPage::Markers,
-    SettingsPage::Content,
-    SettingsPage::Interface,
+    SettingsPage::Downloads,
+    SettingsPage::Feed,
     SettingsPage::CardMenu,
+    SettingsPage::Tabs,
+    SettingsPage::Interface,
+    SettingsPage::Content,
     SettingsPage::Remote,
     SettingsPage::About,
 ];
@@ -111,19 +124,127 @@ fn hit_place(page: SettingsPage) -> String {
 }
 
 // Layout (the 1920 x 1080 frame).
-const LEFT_W: f32 = 600.0;
-const RIGHT_X: f32 = 676.0;
-const RIGHT_W: f32 = 1168.0;
-const LIST_Y: f32 = 176.0;
+const LEFT_X: f32 = 72.0;
+const LEFT_W: f32 = 500.0;
+const LEFT_Y: f32 = 158.0;
+const LEFT_ROW_H: f32 = 72.0;
+const RIGHT_X: f32 = 652.0;
+const RIGHT_W: f32 = 1172.0;
+const LIST_Y: f32 = 158.0;
 const RIGHT_ROW_H: f32 = 64.0;
-const RIGHT_ROWS: f32 = 13.0;
+const RIGHT_ROWS: f32 = 12.0;
 const TEXT: i32 = 28;
-const SWITCH_W: f32 = 66.0;
-const SWITCH_H: f32 = 36.0;
-/// What the "Card menu" page says above its rows.
-const CARD_MENU_NOTE: &str = "The card menu opens when you hold OK on a video, channel or playlist. Here you choose what it offers and in what order: OK shows or hides an item; to move one, press Right, then Up or Down, then OK.";
-/// The "Card menu" page: room above its rows for what a card menu is and how to edit it.
-const NOTE_H: f32 = 104.0;
+const SWITCH_W: f32 = 70.0;
+const SWITCH_H: f32 = 38.0;
+/// A pane's glass stands this far around its rows.
+const PANE_PAD: f32 = 14.0;
+/// The line under the options: what the focused one does.
+const HINT_Y: f32 = 964.0;
+
+/// The bell in the corner is kept among the tabs, but is not one.
+const BELL: &str = "notifications";
+
+/// What the viewer puts in order, across places: the tabs (shown, hidden) and the player's
+/// buttons (top right, above the seek bar, hidden). Right on a row picks it up, Up and Down move
+/// it, over the edge of a place into the next; OK puts it into another place at once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Order {
+    Tabs,
+    Buttons,
+}
+
+impl Order {
+    /// The items of each place, by their names in the settings. The last place holds what is in
+    /// no other, in the standard order.
+    fn groups(self, s: &Settings) -> Vec<Vec<String>> {
+        match self {
+            Order::Tabs => {
+                let all: Vec<&str> = Section::ALL.iter().map(|x| x.key()).filter(|k| *k != BELL).collect();
+                let on: Vec<String> = s.sections.iter().filter(|k| all.contains(&k.as_str())).cloned().collect();
+                let off = all.iter().filter(|k| !on.iter().any(|x| x == *k)).map(|k| k.to_string()).collect();
+                vec![on, off]
+            }
+            Order::Buttons => {
+                let known = |l: &[String]| -> Vec<String> { l.iter().filter(|k| hud::BUTTONS.iter().any(|b| b.0 == *k)).cloned().collect() };
+                let (top, bar) = (known(&s.player_top), known(&s.player_bar));
+                let off = hud::BUTTONS.iter().map(|b| b.0.to_string()).filter(|k| !top.contains(k) && !bar.contains(k)).collect();
+                vec![top, bar, off]
+            }
+        }
+    }
+
+    fn set(self, s: &mut Settings, mut g: Vec<Vec<String>>) {
+        match self {
+            Order::Tabs => {
+                let bell = s.sections.iter().any(|k| k == BELL);
+                s.sections = std::mem::take(&mut g[0]);
+                if bell {
+                    s.sections.push(BELL.into());
+                }
+            }
+            Order::Buttons => {
+                s.player_top = std::mem::take(&mut g[0]);
+                s.player_bar = std::mem::take(&mut g[1]);
+            }
+        }
+    }
+
+    /// Item `i` counted through the places: its place and name.
+    fn at(self, s: &Settings, i: usize) -> Option<(usize, String)> {
+        self.groups(s).into_iter().enumerate().flat_map(|(g, l)| l.into_iter().map(move |k| (g, k))).nth(i)
+    }
+
+    /// Where `key` is, counted through the places.
+    fn position(self, s: &Settings, key: &str) -> Option<usize> {
+        self.groups(s).into_iter().flatten().position(|k| k == key)
+    }
+
+    /// `key` one row up (-1) or down (1), into the next place at the end of its own.
+    fn step(self, s: &mut Settings, key: &str, dir: i32) {
+        let mut g = self.groups(s);
+        let Some((p, i)) = g.iter().enumerate().find_map(|(p, l)| l.iter().position(|k| k == key).map(|i| (p, i))) else { return };
+        let last = g.len() - 1;
+        if dir < 0 {
+            // (The last place has no order of its own: up is out of it.)
+            if i > 0 && p < last {
+                g[p].swap(i, i - 1);
+            } else if p > 0 {
+                let k = g[p].remove(i);
+                g[p - 1].push(k);
+            }
+        } else if p < last {
+            if i + 1 < g[p].len() {
+                g[p].swap(i, i + 1);
+            } else {
+                let k = g[p].remove(i);
+                g[p + 1].insert(0, k);
+            }
+        }
+        self.set(s, g);
+    }
+
+    /// `key` to the end of the next place, round to the first.
+    fn turn(self, s: &mut Settings, key: &str) {
+        let mut g = self.groups(s);
+        let Some(p) = g.iter().position(|l| l.iter().any(|k| k == key)) else { return };
+        g[p].retain(|k| k != key);
+        let to = (p + 1) % g.len();
+        g[to].push(key.to_string());
+        self.set(s, g);
+    }
+
+    fn label(self, key: &str) -> Option<&'static str> {
+        match self {
+            Order::Tabs => Section::from_key(key).map(Section::title),
+            Order::Buttons => hud::BUTTONS.iter().find(|b| b.0 == key).map(|b| super::player::osd_name(b.1)),
+        }
+    }
+
+    /// The player button's place, in words.
+    fn place_name(place: usize) -> &'static str {
+        ["Top right", "Above the seek bar", "Hidden"][place.min(2)]
+    }
+}
 
 type Get = fn(&Settings) -> String;
 type Change = fn(&mut Settings, i32);
@@ -143,14 +264,21 @@ enum Item {
     /// A card-menu item (by its place in `Settings::card_menu`): OK shows or hides it, Right
     /// picks it up to move with Up / Down.
     CardItem(usize),
+    /// An item of an [`Order`], counted through its places.
+    Placed(Order, usize),
+    /// Puts something back as it was at first.
+    Reset(&'static str, fn(&mut Settings)),
+    /// A channel without SponsorBlock (by index in the settings): OK skips there again.
+    Excluded(usize),
 }
 
 /// The label a row is found by (in a settings search, and again when going to it).
 fn label_of(it: &Item, s: &Settings) -> Option<&'static str> {
     match it {
-        Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) => Some(*l),
+        Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Reset(l, _) => Some(*l),
         Item::CardItem(i) => s.card_menu.get(*i).and_then(|k| card_label(k)),
-        Item::Blocked(_) | Item::Hit(..) => None,
+        Item::Placed(o, i) => o.at(s, *i).and_then(|(_, k)| o.label(&k)),
+        Item::Blocked(_) | Item::Excluded(_) | Item::Hit(..) => None,
     }
 }
 
@@ -288,25 +416,48 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
         SettingsPage::Blocked => (0..s.blocked_channels.len() + s.ai_reported.len()).map(Blocked).collect(),
         SettingsPage::CardMenu => {
             let mut v: Vec<Item> = (0..s.card_menu.len()).map(CardItem).collect();
-            v.push(Action("Reset the card menu", |fx| {
-                fx.push(Fx::App(YtFx::EditSettings(Box::new(|s| {
-                    let d = Settings::default();
-                    s.card_menu = d.card_menu;
-                    s.card_menu_hidden = d.card_menu_hidden;
-                }))));
-                fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Card menu reset").into())));
+            v.push(Reset("Reset the card menu", |s| {
+                let d = Settings::default();
+                s.card_menu = d.card_menu;
+                s.card_menu_hidden = d.card_menu_hidden;
+            }));
+            v
+        }
+        SettingsPage::Tabs => {
+            let n = Order::Tabs.groups(s).iter().map(Vec::len).sum();
+            let mut v: Vec<Item> = (0..n).map(|i| Placed(Order::Tabs, i)).collect();
+            v.extend([
+                Opt("Start in", |s| s.boot_label(), |s, d| s.step_boot(d)),
+                Opt("Notifications bell", |s| on_off(s.sections.iter().any(|k| k == BELL)), |s, _| {
+                    if let Some(i) = s.sections.iter().position(|k| k == BELL) {
+                        s.sections.remove(i);
+                    } else {
+                        s.sections.push(BELL.into());
+                    }
+                }),
+                Opt("Hide tab labels", |s| on_off(s.hide_tab_labels), |s, _| s.hide_tab_labels = !s.hide_tab_labels),
+                Reset("Reset the tabs", |s| s.sections = Settings::default().sections),
+            ]);
+            v
+        }
+        SettingsPage::Buttons => {
+            let n = Order::Buttons.groups(s).iter().map(Vec::len).sum();
+            let mut v: Vec<Item> = (0..n).map(|i| Placed(Order::Buttons, i)).collect();
+            v.push(Reset("Reset the player buttons", |s| {
+                s.player_top = crate::settings::player_top_default();
+                s.player_bar = crate::settings::player_bar_default();
             }));
             v
         }
         SettingsPage::Markers => {
+            // A category's colour on the seek bar, or no mark.
             macro_rules! marker {
                 ($label:expr, $cat:expr) => {
-                    Opt($label, |s| on_off(!s.sb_marker_hidden.iter().any(|c| c == $cat)), |s, _| {
-                        if let Some(i) = s.sb_marker_hidden.iter().position(|c| c == $cat) {
-                            s.sb_marker_hidden.remove(i);
-                        } else {
-                            s.sb_marker_hidden.push($cat.to_string());
-                        }
+                    Opt($label, |s| s.sb_marker($cat).into(), |s, d| {
+                        let all: Vec<&str> = ["Default"].into_iter().chain(crate::settings::SB_COLOURS.iter().map(|c| c.0)).chain(["Hidden"]).collect();
+                        let mut v = s.sb_marker($cat).to_string();
+                        cycle_str(&all, &mut v, d);
+                        s.set_sb_marker($cat, &v);
                     })
                 };
             }
@@ -323,14 +474,35 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                 marker!("Highlight", "poi_highlight"),
             ]
         }
-        SettingsPage::Root => vec![
-            Page("Playback", SettingsPage::Playback),
-            Page("Subtitles", SettingsPage::Subtitles),
-            Page("SponsorBlock & DeArrow", SettingsPage::SponsorBlock),
-            Page("Content filters", SettingsPage::Content),
-            Page("Interface", SettingsPage::Interface),
-            Page("Remote control", SettingsPage::Remote),
-            Page("Account & about", SettingsPage::About),
+        SettingsPage::Root => Vec::new(),
+        SettingsPage::Excluded if s.sb_excluded_channels.is_empty() => vec![Info("SponsorBlock is on for every channel", |_| String::new())],
+        SettingsPage::Excluded => (0..s.sb_excluded_channels.len()).map(Excluded).collect(),
+        SettingsPage::Downloads => Vec::new(),
+        SettingsPage::Player => vec![
+            Page("Player buttons", SettingsPage::Buttons),
+            Opt("OK button during playback", |s| s.ok_action.label().into(), |s, d| s.ok_action = cycle(OkAction::ALL, s.ok_action, d)),
+            Opt("Hide controls after", |s| if s.hud_timeout_secs == 0 { "Never".into() } else { secs_label(s.hud_timeout_secs) }, |s, d| {
+                s.hud_timeout_secs = cycle(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], s.hud_timeout_secs, d)
+            }),
+            Opt("Seek step", |s| secs_label(s.seek_step_secs), |s, d| s.seek_step_secs = cycle(&[1, 2, 3, 5, 7, 10, 15, 20, 30, 60], s.seek_step_secs, d)),
+            Opt("Confirm seeking with OK", |s| on_off(s.seek_confirm), |s, _| s.seek_confirm = !s.seek_confirm),
+            Opt("Seek with number keys", |s| on_off(s.seek_number_keys), |s, _| s.seek_number_keys = !s.seek_number_keys),
+            Opt("Time in the controls", |s| s.controls_time.label().into(), |s, d| s.controls_time = cycle(ControlsTime::ALL, s.controls_time, d)),
+            Opt("Clock in player", |s| on_off(s.show_clock), |s, _| s.show_clock = !s.show_clock),
+            Opt("Most replayed graph above the seek bar", |s| on_off(s.most_replayed), |s, _| s.most_replayed = !s.most_replayed),
+            Opt("Show the chapter's name", |s| on_off(s.chapter_notification), |s, _| s.chapter_notification = !s.chapter_notification),
+            Opt("Show the controls when the next video starts", |s| on_off(s.hud_on_next_video), |s, _| s.hud_on_next_video = !s.hud_on_next_video),
+            Opt("Leave the player with a double BACK", |s| on_off(s.double_back_exit), |s, _| s.double_back_exit = !s.double_back_exit),
+            Opt("Mini player", |s| on_off(s.mini_player), |s, _| s.mini_player = !s.mini_player),
+            Opt("Live chat in live streams", |s| on_off(s.live_chat), |s, _| s.live_chat = !s.live_chat),
+            Opt("Ambient mode", |s| on_off(s.ambient_mode), |s, _| s.ambient_mode = !s.ambient_mode),
+            Opt("Screen dimming amount", |s| format!("{} %", s.screen_off_dimming), |s, d| {
+                s.screen_off_dimming = cycle(crate::settings::DIM_PERCENTS, s.screen_off_dimming, d)
+            }),
+            Opt("Screen dimming timeout", |s| crate::settings::dim_timeout_label(s.screen_off_timeout_secs), |s, d| {
+                s.screen_off_timeout_secs = cycle(crate::settings::DIM_TIMEOUTS, s.screen_off_timeout_secs, d)
+            }),
+            Opt("Video details", |s| on_off(s.video_details), |s, _| s.video_details = !s.video_details),
         ],
         SettingsPage::Playback => vec![
             Opt("Maximum quality", |s| format!("{}p", s.max_height), |s, d| s.max_height = cycle(&[480, 720, 1080, 1440, 2160], s.max_height, d)),
@@ -346,57 +518,32 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             ),
             Opt("HDR", |s| on_off(s.hdr), |s, _| s.hdr = !s.hdr),
             Opt("Fast video start", |s| on_off(s.fast_start), |s, _| s.fast_start = !s.fast_start),
-            Opt("Audio delay", |s| format!("{:+} ms", s.audio_delay_ms).replace("+0 ms", "0 ms"), |s, d| {
-                let steps: Vec<i32> = (-10..=10).map(|i| i * 50).collect();
-                s.audio_delay_ms = cycle(&steps, s.audio_delay_ms, d)
-            }),
             Opt("Playback engine", |s| if s.engine == "auto" { "4K / VP9 / AV1 (engine B)".into() } else { "System player".into() }, |s, _| {
                 s.engine = if s.engine == "auto" { "system".into() } else { "auto".into() }
             }),
             Opt("When a video ends", |s| s.playback_mode.label().into(), |s, d| s.playback_mode = cycle(PlaybackMode::ALL, s.playback_mode, d)),
-            Opt("Mini player", |s| on_off(s.mini_player), |s, _| s.mini_player = !s.mini_player),
             Opt("Default speed", |s| format!("{}x", s.speed), |s, d| {
                 let i = crate::settings::speed_index(s.speed) as i32;
                 s.speed = SPEEDS[((i + d).rem_euclid(SPEEDS.len() as i32)) as usize];
             }),
             Opt("Remember speed", |s| s.remember_speed.label().into(), |s, d| s.remember_speed = cycle(RememberSpeed::ALL, s.remember_speed, d)),
-            Opt("OK button during playback", |s| s.ok_action.label().into(), |s, d| s.ok_action = cycle(OkAction::ALL, s.ok_action, d)),
-            Opt("CH+ / CH- buttons", |s| s.channel_keys.label().into(), |s, d| s.channel_keys = cycle(KeyPair::ALL, s.channel_keys, d)),
-            Opt("Fast-forward / rewind buttons", |s| s.ff_keys.label().into(), |s, d| s.ff_keys = cycle(KeyPair::ALL, s.ff_keys, d)),
-            Opt("Confirm seeking with OK", |s| on_off(s.seek_confirm), |s, _| s.seek_confirm = !s.seek_confirm),
-            Opt("Show the chapter's name", |s| on_off(s.chapter_notification), |s, _| s.chapter_notification = !s.chapter_notification),
-            Opt("Most replayed graph above the seek bar", |s| on_off(s.most_replayed), |s, _| s.most_replayed = !s.most_replayed),
-            Opt("Hide controls after", |s| if s.hud_timeout_secs == 0 { "Never".into() } else { secs_label(s.hud_timeout_secs) }, |s, d| {
-                s.hud_timeout_secs = cycle(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], s.hud_timeout_secs, d)
-            }),
-            Opt("Seek step", |s| secs_label(s.seek_step_secs), |s, d| s.seek_step_secs = cycle(&[1, 2, 3, 5, 7, 10, 15, 20, 30, 60], s.seek_step_secs, d)),
-            Opt("Seek with number keys", |s| on_off(s.seek_number_keys), |s, _| s.seek_number_keys = !s.seek_number_keys),
-            Opt("Time in the controls", |s| s.controls_time.label().into(), |s, d| s.controls_time = cycle(ControlsTime::ALL, s.controls_time, d)),
-            Opt("Clock in player", |s| on_off(s.show_clock), |s, _| s.show_clock = !s.show_clock),
-            Opt("Screen dimming amount", |s| format!("{} %", s.screen_off_dimming), |s, d| {
-                s.screen_off_dimming = cycle(crate::settings::DIM_PERCENTS, s.screen_off_dimming, d)
-            }),
-            Opt("Screen dimming timeout", |s| crate::settings::dim_timeout_label(s.screen_off_timeout_secs), |s, d| {
-                s.screen_off_timeout_secs = cycle(crate::settings::DIM_TIMEOUTS, s.screen_off_timeout_secs, d)
-            }),
             Opt("Resume where you left off", |s| on_off(s.resume_playback), |s, _| s.resume_playback = !s.resume_playback),
             Opt("Resume short videos (under 5 minutes)", |s| on_off(s.resume_short_videos), |s, _| s.resume_short_videos = !s.resume_short_videos),
             Opt("Remember live stream position", |s| on_off(s.resume_live), |s, _| s.resume_live = !s.resume_live),
             Opt("Keep up with live", |s| on_off(s.keep_live), |s, _| s.keep_live = !s.keep_live),
-            Opt("Live chat in live streams", |s| on_off(s.live_chat), |s, _| s.live_chat = !s.live_chat),
             Opt("Loop Shorts", |s| on_off(s.loop_shorts), |s, _| s.loop_shorts = !s.loop_shorts),
-            Opt("Leave the player with a double BACK", |s| on_off(s.double_back_exit), |s, _| s.double_back_exit = !s.double_back_exit),
-            Opt("Show the controls when the next video starts", |s| on_off(s.hud_on_next_video), |s, _| s.hud_on_next_video = !s.hud_on_next_video),
             Opt("Keep Play next after closing", |s| on_off(s.keep_play_next), |s, _| s.keep_play_next = !s.keep_play_next),
-            Opt("Ambient mode", |s| on_off(s.ambient_mode), |s, _| s.ambient_mode = !s.ambient_mode),
             Opt("Preferred audio language", |s| if s.audio_language.is_empty() { "Original".into() } else { language_name(&s.audio_language) }, |s, d| {
                 let mut l = vec![""];
                 l.extend(language_codes());
                 cycle_lang(&l, &mut s.audio_language, d);
             }),
             Opt("Audio only", |s| on_off(s.audio_only), |s, _| s.audio_only = !s.audio_only),
-            Opt("Video details", |s| on_off(s.video_details), |s, _| s.video_details = !s.video_details),
             Opt("Same volume for every video", |s| on_off(s.same_volume), |s, _| s.same_volume = !s.same_volume),
+            Opt("Audio delay", |s| format!("{:+} ms", s.audio_delay_ms).replace("+0 ms", "0 ms"), |s, d| {
+                let steps: Vec<i32> = (-10..=10).map(|i| i * 50).collect();
+                s.audio_delay_ms = cycle(&steps, s.audio_delay_ms, d)
+            }),
         ],
         SettingsPage::Subtitles => vec![
             Opt("Subtitles", |s| on_off(s.subtitles), |s, _| s.subtitles = !s.subtitles),
@@ -438,12 +585,15 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Opt("Non-music section", |s| sb(s.sb_music_offtopic), |s, d| s.sb_music_offtopic = cycle(SB, s.sb_music_offtopic, d)),
             Opt("Filler", |s| sb(s.sb_filler), |s, d| s.sb_filler = cycle(SB, s.sb_filler, d)),
             Opt("Highlight", |s| sb(s.sb_highlight), |s, d| s.sb_highlight = cycle(SB, s.sb_highlight, d)),
+            Page("Colours on the seek bar", SettingsPage::Markers),
+            Page("Channels without SponsorBlock", SettingsPage::Excluded),
+            Opt("Skip message stays for", |s| secs_label(s.sb_notice_secs), |s, d| s.sb_notice_secs = cycle(&[2, 3, 4, 5, 6, 8, 10, 15], s.sb_notice_secs, d)),
+            Opt("Go back with OK after a skip", |s| on_off(s.sb_unskip), |s, _| s.sb_unskip = !s.sb_unskip),
             Opt("Skip each segment only once", |s| on_off(s.sb_skip_once), |s, _| s.sb_skip_once = !s.sb_skip_once),
             Opt("Ignore short segments", |s| crate::settings::ms_label(s.sb_min_segment_ms), |s, d| {
                 let l: Vec<u32> = (0..=40).map(|i| i * 500).collect();
                 s.sb_min_segment_ms = cycle(&l, s.sb_min_segment_ms, d);
             }),
-            Page("Segment markers", SettingsPage::Markers),
             Opt("Use the alternative server", |s| on_off(s.sb_alt_server), |s, _| s.sb_alt_server = !s.sb_alt_server),
             Opt("Paid promotion notice", |s| on_off(s.sb_paid_notice), |s, _| s.sb_paid_notice = !s.sb_paid_notice),
             Opt("DeArrow titles", |s| on_off(s.dearrow_titles), |s, _| s.dearrow_titles = !s.dearrow_titles),
@@ -494,55 +644,56 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Action("Set settings PIN", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::Pin(crate::host::PinPurpose::Set))))),
             Opt("Settings PIN", |s| (if s.settings_pin.is_empty() { "Off" } else { "On" }).into(), |s, _| s.settings_pin.clear()),
         ],
-        SettingsPage::Interface => {
-            let mut v = vec![
-                Opt("Start in", |s| s.boot_label(), |s, d| s.step_boot(d)),
-                Opt("Continue watching on Home", |s| on_off(s.continue_watching_home), |s, _| s.continue_watching_home = !s.continue_watching_home),
-                Opt("Remember position in Subscriptions", |s| on_off(s.remember_subs_position), |s, _| s.remember_subs_position = !s.remember_subs_position),
-                Opt(BACKGROUND, |s| s.background_name().into(), |s, d| {
-                    let mut name = s.background_name().to_string();
-                    cycle_str(&ui::BACKGROUNDS.map(|b| b.0), &mut name, d);
-                    s.set_background_name(&name);
-                }),
-                Opt("Blank screen when idle (OLED)", |s| match s.idle_blank_secs {
-                    0 => "Off".into(),
-                    n if n < 60 => format!("{n} {}", crate::i18n::tr("seconds")),
-                    n => format!("{} {}", n / 60, crate::i18n::tr("minutes")),
-                }, |s, d| s.idle_blank_secs = cycle(&[0u32, 30, 120, 300, 600, 1800], s.idle_blank_secs, d)),
-                Opt("Screen size", |s| format!("{}%", s.ui_scale), |s, d| s.ui_scale = cycle(&[100u8, 97, 95, 92, 90], s.ui_scale, d)),
-                Opt("Titles under thumbnails", |s| on_off(s.titles_under), |s, _| s.titles_under = !s.titles_under),
-                Opt("Original video titles", |s| on_off(s.original_titles), |s, _| s.original_titles = !s.original_titles),
-                Opt("Card size", |s| match s.card_columns { 3 => "large".into(), 5 => "small".into(), _ => "medium".into() }, |s, d| {
+        SettingsPage::Feed => vec![
+            Opt("Continue watching on Home", |s| on_off(s.continue_watching_home), |s, _| s.continue_watching_home = !s.continue_watching_home),
+            Opt("Remember position in Subscriptions", |s| on_off(s.remember_subs_position), |s, _| s.remember_subs_position = !s.remember_subs_position),
+            Opt("Card size", |s| match s.card_columns { 3 => "large".into(), 5 => "small".into(), _ => "medium".into() }, |s, d| {
                     s.card_columns = cycle(&[3u8, 4, 5], s.card_columns, d)
                 }),
-                Opt("Interface language", |s| language_name(&s.ui_language), |s, d| {
-                    let l = crate::i18n::picker_languages();
-                    let i = l.iter().position(|x| *x == s.ui_language).unwrap_or(0) as i32;
-                    s.ui_language = l[((i + d).rem_euclid(l.len() as i32)) as usize].into();
-                }),
-                Opt("Content country", |s| crate::settings::country_name(&s.content_country), |s, d| {
-                    cycle_str(&country_codes(), &mut s.content_country, d);
-                }),
-                Opt("Thumbnail picture", |s| crate::settings::thumbnail_frame_label(&s.thumbnail_frame).into(), |s, d| {
+            Opt("Titles under thumbnails", |s| on_off(s.titles_under), |s, _| s.titles_under = !s.titles_under),
+            Opt("Original video titles", |s| on_off(s.original_titles), |s, _| s.original_titles = !s.original_titles),
+            Opt("Thumbnail picture", |s| crate::settings::thumbnail_frame_label(&s.thumbnail_frame).into(), |s, d| {
                     cycle_str(crate::settings::THUMBNAIL_FRAMES, &mut s.thumbnail_frame, d)
                 }),
-                Opt("Channels sorting", |s| (if s.channels_alphabetical { "Alphabetically" } else { "Last viewed" }).into(), |s, _| {
+            Opt("Play a preview of the focused video", |s| on_off(s.video_previews), |s, _| s.video_previews = !s.video_previews),
+            Page("Card menu", SettingsPage::CardMenu),
+            Opt("Channels sorting", |s| (if s.channels_alphabetical { "Alphabetically" } else { "Last viewed" }).into(), |s, _| {
                     s.channels_alphabetical = !s.channels_alphabetical
                 }),
-                Opt("Clock on video lists", |s| on_off(s.clock_on_pages), |s, _| s.clock_on_pages = !s.clock_on_pages),
-                Opt("Hide tab labels", |s| on_off(s.hide_tab_labels), |s, _| s.hide_tab_labels = !s.hide_tab_labels),
-                Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
-                Opt("24-hour clock", |s| on_off(s.time_24h), |s, _| s.time_24h = !s.time_24h),
+            Opt("Recommendations on the TV's Home", |s| on_off(s.home_recommendations), |s, _| {
+                s.home_recommendations = !s.home_recommendations
+            }),
+            Opt("The TV Home row shows", |s| s.home_row_label(), |s, d| s.step_home_row_source(d)),
+        ],
+        SettingsPage::Interface => {
+            let mut v = vec![
+            Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
             Opt(ACCENT, |s| s.accent.clone(), |s, d| {
                 const C: &[&str] = &["red", "blue", "green", "purple", "orange"];
                 let i = C.iter().position(|c| *c == s.accent).unwrap_or(0) as i32;
                 s.accent = C[((i + d).rem_euclid(C.len() as i32)) as usize].into();
             }),
-            Opt("Play a preview of the focused video", |s| on_off(s.video_previews), |s, _| s.video_previews = !s.video_previews),
-            Opt("Recommendations on the TV's Home", |s| on_off(s.home_recommendations), |s, _| {
-                s.home_recommendations = !s.home_recommendations
-            }),
-            Opt("The TV Home row shows", |s| s.home_row_label(), |s, d| s.step_home_row_source(d)),
+            Opt(BACKGROUND, |s| s.background_name().into(), |s, d| {
+                    let mut name = s.background_name().to_string();
+                    cycle_str(&ui::BACKGROUNDS.map(|b| b.0), &mut name, d);
+                    s.set_background_name(&name);
+                }),
+            Opt("Screen size", |s| format!("{}%", s.ui_scale), |s, d| s.ui_scale = cycle(&[100u8, 97, 95, 92, 90], s.ui_scale, d)),
+            Opt("Interface language", |s| language_name(&s.ui_language), |s, d| {
+                    let l = crate::i18n::picker_languages();
+                    let i = l.iter().position(|x| *x == s.ui_language).unwrap_or(0) as i32;
+                    s.ui_language = l[((i + d).rem_euclid(l.len() as i32)) as usize].into();
+                }),
+            Opt("Content country", |s| crate::settings::country_name(&s.content_country), |s, d| {
+                    cycle_str(&country_codes(), &mut s.content_country, d);
+                }),
+            Opt("24-hour clock", |s| on_off(s.time_24h), |s, _| s.time_24h = !s.time_24h),
+            Opt("Clock on video lists", |s| on_off(s.clock_on_pages), |s, _| s.clock_on_pages = !s.clock_on_pages),
+            Opt("Blank screen when idle (OLED)", |s| match s.idle_blank_secs {
+                    0 => "Off".into(),
+                    n if n < 60 => format!("{n} {}", crate::i18n::tr("seconds")),
+                    n => format!("{} {}", n / 60, crate::i18n::tr("minutes")),
+                }, |s, d| s.idle_blank_secs = cycle(&[0u32, 30, 120, 300, 600, 1800], s.idle_blank_secs, d)),
             Opt("TV temperature and CPU warnings", |s| on_off(s.tv_warnings), |s, _| s.tv_warnings = !s.tv_warnings),
             ];
             if s.tv_warnings {
@@ -558,53 +709,15 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             }
             // Only where the TV has a keyboard to choose (`textin::possible`).
             if crate::textin::possible() {
-                v.push(Opt("Search keyboard", |s| (if s.tv_keyboard { "The TV's keyboard" } else { "ytnative's keyboard" }).into(), |s, _| {
+                v.push(Opt("Search keyboard", |s| (if s.tv_keyboard { "The TV's keyboard" } else { "This app's keyboard" }).into(), |s, _| {
                     s.tv_keyboard = !s.tv_keyboard
                 }));
             }
-            // One toggle per sidebar section.
-            macro_rules! section_toggle {
-                ($label:expr, $sec:expr) => {
-                    Opt($label, |s| on_off(s.sections.iter().any(|k| k == $sec.key())), |s, _| {
-                        let k = $sec.key().to_string();
-                        if let Some(i) = s.sections.iter().position(|x| *x == k) {
-                            s.sections.remove(i);
-                        } else {
-                            crate::settings::show_section(&mut s.sections, &k);
-                        }
-                    })
-                };
-            }
-            v.extend([
-                section_toggle!("Sidebar: Home", Section::Home),
-                section_toggle!("Sidebar: Subscriptions", Section::Subscriptions),
-                section_toggle!("Sidebar: Shorts", Section::Shorts),
-                section_toggle!("Sidebar: Channels", Section::Channels),
-                section_toggle!("Sidebar: History", Section::History),
-                section_toggle!("Sidebar: Library", Section::Library),
-                section_toggle!("Sidebar: My videos", Section::MyVideos),
-                section_toggle!("Sidebar: Music", Section::Music),
-                section_toggle!("Sidebar: Gaming", Section::Gaming),
-                section_toggle!("Sidebar: News", Section::News),
-                section_toggle!("Sidebar: Podcasts", Section::Podcasts),
-                section_toggle!("Sidebar: Live", Section::Live),
-                section_toggle!("Sidebar: Movies", Section::Movies),
-                section_toggle!("Sidebar: Sports", Section::Sports),
-                section_toggle!("Sidebar: Kids", Section::Kids),
-                section_toggle!("Sidebar: Notifications", Section::Notifications),
-            ]);
-            v.push(Page("Card menu", SettingsPage::CardMenu));
             v
         }
         SettingsPage::Remote => vec![
-            Opt("Link with TV code (after restart)", |s| on_off(s.lounge_enabled), |s, _| s.lounge_enabled = !s.lounge_enabled),
-            Opt("Show a message when a phone connects or disconnects", |s| on_off(s.lounge_connect_notice), |s, _| {
-                s.lounge_connect_notice = !s.lounge_connect_notice
-            }),
-            Opt("Close the player when the phone disconnects", |s| on_off(s.lounge_close_on_disconnect), |s, _| {
-                s.lounge_close_on_disconnect = !s.lounge_close_on_disconnect
-            }),
-            Opt("No watch history for videos started from the phone", |s| on_off(s.lounge_no_history), |s, _| s.lounge_no_history = !s.lounge_no_history),
+            Opt("CH+ / CH- buttons", |s| s.channel_keys.label().into(), |s, d| s.channel_keys = cycle(KeyPair::ALL, s.channel_keys, d)),
+            Opt("Fast-forward / rewind buttons", |s| s.ff_keys.label().into(), |s, d| s.ff_keys = cycle(KeyPair::ALL, s.ff_keys, d)),
             Opt("Red button", |s| s.color_keys[0].clone(), |s, d| {
                 let mini = mini_offered(s);
                 cycle_key(&mut s.color_keys[0], d, mini)
@@ -621,6 +734,21 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                 let mini = mini_offered(s);
                 cycle_key(&mut s.color_keys[3], d, mini)
             }),
+            Opt("Link with TV code (after restart)", |s| on_off(s.lounge_enabled), |s, _| s.lounge_enabled = !s.lounge_enabled),
+            Opt("Show in the phone's cast menu (after restart)", |s| on_off(s.dial_enabled), |s, _| s.dial_enabled = !s.dial_enabled),
+            Info("TV code", |cx| match &cx.views.store.lounge_code {
+                Some(c) => c.clone(),
+                None if cx.views.store.settings.lounge_enabled => crate::i18n::tr("getting a code\u{2026}").into(),
+                None => crate::i18n::tr("off").into(),
+            }),
+            Info("On your phone", |_| crate::i18n::tr("YouTube \u{203A} Cast \u{203A} Link with TV code").into()),
+            Opt("Show a message when a phone connects or disconnects", |s| on_off(s.lounge_connect_notice), |s, _| {
+                s.lounge_connect_notice = !s.lounge_connect_notice
+            }),
+            Opt("Close the player when the phone disconnects", |s| on_off(s.lounge_close_on_disconnect), |s, _| {
+                s.lounge_close_on_disconnect = !s.lounge_close_on_disconnect
+            }),
+            Opt("No watch history for videos started from the phone", |s| on_off(s.lounge_no_history), |s, _| s.lounge_no_history = !s.lounge_no_history),
             Opt("DNS over HTTPS (after restart)", |s| match s.doh.as_str() {
                 "cloudflare" => "Cloudflare".into(),
                 "google" => "Google".into(),
@@ -635,13 +763,6 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             Text("Proxy (after restart)", |s| if s.proxy_url.is_empty() { crate::i18n::tr("none").into() } else { s.proxy_url.clone() }, |s| {
                 crate::host::NamePurpose::Proxy(s.proxy_url.clone())
             }),
-            Opt("Show in the phone's cast menu (after restart)", |s| on_off(s.dial_enabled), |s, _| s.dial_enabled = !s.dial_enabled),
-            Info("TV code", |cx| match &cx.views.store.lounge_code {
-                Some(c) => c.clone(),
-                None if cx.views.store.settings.lounge_enabled => crate::i18n::tr("getting a code\u{2026}").into(),
-                None => crate::i18n::tr("off").into(),
-            }),
-            Info("On your phone", |_| crate::i18n::tr("YouTube \u{203A} Cast \u{203A} Link with TV code").into()),
         ],
         SettingsPage::About => {
             let mut v = vec![
@@ -683,14 +804,20 @@ fn title(page: SettingsPage) -> &'static str {
     match page {
         SettingsPage::Root => "Settings",
         SettingsPage::Playback => "Playback",
-        SettingsPage::Subtitles => "Subtitles",
+        SettingsPage::Subtitles => "Captions",
         SettingsPage::SponsorBlock => "SponsorBlock & DeArrow",
         SettingsPage::Content => "Content filters",
-        SettingsPage::Interface => "Interface",
-        SettingsPage::Remote => "Remote control",
+        SettingsPage::Interface => "Appearance",
+        SettingsPage::Player => "Player",
+        SettingsPage::Buttons => "Player buttons",
+        SettingsPage::Feed => "Home & feed",
+        SettingsPage::Tabs => "Tabs",
+        SettingsPage::Downloads => "Downloads",
+        SettingsPage::Excluded => "Channels without SponsorBlock",
+        SettingsPage::Remote => "Remote & phone",
         SettingsPage::About => "Account & about",
         SettingsPage::Blocked => "Blocked channels",
-        SettingsPage::Markers => "Segment markers",
+        SettingsPage::Markers => "Colours on the seek bar",
         SettingsPage::CardMenu => "Card menu",
     }
 }
@@ -749,11 +876,7 @@ impl SettingsScreen {
             entry,
             group: G_RIGHT,
             base: RIGHT_BASE,
-            rect: if page == SettingsPage::CardMenu {
-                Rect::new(RIGHT_X, LIST_Y + NOTE_H, RIGHT_W, RIGHT_ROW_H * (RIGHT_ROWS - 2.0))
-            } else {
-                Rect::new(RIGHT_X, LIST_Y, RIGHT_W, RIGHT_ROW_H * RIGHT_ROWS)
-            },
+            rect: Rect::new(RIGHT_X, LIST_Y, RIGHT_W, RIGHT_ROW_H * RIGHT_ROWS),
             row_h: RIGHT_ROW_H,
             text_size: TEXT,
             top: Default::default(),
@@ -766,8 +889,8 @@ impl SettingsScreen {
                 entry,
                 group: G_LEFT,
                 base: LEFT_BASE,
-                rect: Rect::new(36.0, LIST_Y, LEFT_W - 72.0, 84.0 * LEFT_N as f32),
-                row_h: 84.0,
+                rect: Rect::new(LEFT_X, LEFT_Y, LEFT_W, LEFT_ROW_H * LEFT_N as f32),
+                row_h: LEFT_ROW_H,
                 text_size: 30,
                 top: Default::default(),
             },
@@ -890,6 +1013,31 @@ impl SettingsScreen {
                 fx.invalidate(plx_machine::present::Provenance::Input);
             }
             Some(Item::Action(_, act)) if dir >= 0 => act(fx),
+            Some(Item::Reset(_, back)) if dir >= 0 => {
+                let back = *back;
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(back))));
+                fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Done").into())));
+                fx.invalidate(plx_machine::present::Provenance::Input);
+            }
+            Some(Item::Excluded(c)) if dir >= 0 => {
+                if let Some(name) = cx.views.store.settings.sb_excluded_channels.get(*c).cloned() {
+                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.sb_excluded_channels.retain(|c| *c != name)))));
+                    fx.invalidate(plx_machine::present::Provenance::Input);
+                }
+            }
+            Some(Item::Placed(o, i)) => {
+                let (o, s) = (*o, &cx.views.store.settings);
+                if let Some((_, key)) = o.at(s, *i) {
+                    let mut after = s.clone();
+                    o.turn(&mut after, &key);
+                    // The focus goes along, so another press takes it on.
+                    if let Some(to) = o.position(&after, &key) {
+                        self.focus(self.list.elem(to), fx);
+                    }
+                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| o.turn(s, &key)))));
+                    fx.invalidate(plx_machine::present::Provenance::Input);
+                }
+            }
             Some(Item::Text(_, _, purpose)) if dir >= 0 => fx.push(Fx::Nav(NavOp::Push(YtArg::NameEntry(purpose(&cx.views.store.settings))))),
             Some(Item::CardItem(c)) => {
                 if let Some(key) = cx.views.store.settings.card_menu.get(*c).cloned() {
@@ -936,16 +1084,29 @@ impl SettingsScreen {
 }
 
 impl SettingsScreen {
-    /// The "Card menu" page's moving: Right on an item picks it up, Up / Down then move it one
-    /// place, and OK, Left, Right or BACK put it down. `None`: the event is not about moving.
+    /// The name and the row of the item the focus is on, where items can be moved: the card
+    /// menu's, the tabs, the player's buttons.
+    fn movable(&self, cx: &Cx<'_, YtHost>) -> Option<(String, usize, Option<Order>)> {
+        let rows = self.rows(cx);
+        let i = self.list.focused(cx, rows.len())?;
+        let s = &cx.views.store.settings;
+        match rows.get(i)? {
+            Item::CardItem(c) => Some((s.card_menu.get(*c)?.clone(), i, None)),
+            Item::Placed(o, k) => Some((o.at(s, *k)?.1, i, Some(*o))),
+            _ => None,
+        }
+    }
+
+    /// Moving an item: Right picks it up, Up / Down then move it one place, and OK, Left, Right
+    /// or BACK put it down. `None`: the event is not about moving.
     fn step_moving(&mut self, ev: &ScreenEvent<YtHost>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Option<Handled> {
-        if self.page != SettingsPage::CardMenu || self.choice.is_some() {
+        if self.choice.is_some() {
             return None;
         }
-        let order = &cx.views.store.settings.card_menu;
-        let focused = self.list.focused(cx, self.rows(cx).len()).filter(|i| *i < order.len());
+        let s = &cx.views.store.settings;
+        let focused = self.movable(cx);
         // The focus went elsewhere (the pointer, a click): the item is put down where it is.
-        if self.moving.is_some() && (focused.is_none() || focused.map(|i| &order[i]) != self.moving.as_ref()) {
+        if self.moving.is_some() && focused.as_ref().map(|f| &f.0) != self.moving.as_ref() {
             self.moving = None;
             fx.invalidate(plx_machine::present::Provenance::Input);
         }
@@ -961,10 +1122,19 @@ impl SettingsScreen {
             }
             (Some(m), _) => match key(ev)? {
                 (Key::Up | Key::Down, Edge::Down | Edge::Repeat) => {
-                    let i = focused?;
-                    let j = if key(ev)?.0 == Key::Up { i.checked_sub(1) } else { Some(i + 1).filter(|j| *j < order.len()) };
-                    if let Some(j) = j {
-                        let (a, b) = (m.clone(), order[j].clone());
+                    let (_, i, order) = focused?;
+                    let dir = if key(ev)?.0 == Key::Up { -1 } else { 1 };
+                    if let Some(o) = order {
+                        let mut after = s.clone();
+                        o.step(&mut after, m, dir);
+                        let key = m.clone();
+                        fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| o.step(s, &key, dir)))));
+                        if let Some(to) = o.position(&after, m) {
+                            self.focus(self.list.elem(to), fx);
+                        }
+                    } else if let Some(b) = i.checked_add_signed(dir as isize).and_then(|j| s.card_menu.get(j)) {
+                        let (a, b) = (m.clone(), b.clone());
+                        let j = i.saturating_add_signed(dir as isize);
                         fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| card_swap(s, &a, &b)))));
                         self.focus(self.list.elem(j), fx);
                     }
@@ -982,7 +1152,7 @@ impl SettingsScreen {
             },
             (None, _) => match key(ev)? {
                 (Key::Right, Edge::Down) => {
-                    self.moving = Some(order[focused?].clone());
+                    self.moving = Some(focused?.0);
                     fx.invalidate(plx_machine::present::Provenance::Input);
                     Some(Handled::Yes)
                 }
@@ -1299,46 +1469,52 @@ impl Screen<YtHost> for SettingsScreen {
 }
 
 impl SettingsScreen {
-    /// The left pane: the title, "Search settings" (a search field, showing the words looked
-    /// for), the categories, the version at the bottom.
+    /// The left pane: the title with the version under it, "Search settings" (a search field,
+    /// showing the words looked for) and the categories, each with what is in it.
     fn draw_left(&self, p: Painter, m: &dyn Measure, cat: usize, focus: Option<usize>) {
-        ui::fill(p, Rect::new(0.0, 0.0, LEFT_W, 1080.0), 0.0, [1.0, 1.0, 1.0, 0.035]);
-        ui::icon::draw(p, ui::icon::Kind::Gear, Rect::new(64.0, 70.0, 46.0, 46.0), ui::WHITE, false);
-        ui::text(p, "Settings", 130.0, 64.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text(p, "Settings", LEFT_X + 10.0, 44.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text_raw(p, &format!("YouTube Ultra {}", app_version()), LEFT_X + 10.0, 102.0, 22, ui::FAINT, ui::ALIGN_LEFT, false);
+        let cats = self.left.row_rect(1, 0);
+        pane(p, Rect::new(cats.x, cats.y, cats.w, LEFT_ROW_H * CATS.len() as f32));
         for i in 0..LEFT_N {
             let slot = slot_of_row(i);
-            let (label, icon) = match slot {
-                SEARCH if self.query.is_empty() => (crate::i18n::tr("Search settings"), ui::icon::Kind::Search),
-                // The words typed: shown as they are.
-                SEARCH => (self.query.as_str(), ui::icon::Kind::Search),
-                c => (crate::i18n::tr(title(CATS[c].0)), CATS[c].1),
-            };
             let r = self.left.row_rect(i, 0);
             let focused = focus == Some(i);
             let selected = slot == cat;
+            let (ink, soft) = if focused { (glass::LENS_INK, [0.04, 0.04, 0.05, 0.6]) } else { (ui::WHITE, ui::DIM) };
+            if slot == SEARCH {
+                // A search field: a pill of its own above the categories.
+                let r = Rect::new(r.x - PANE_PAD, r.y - 10.0, r.w + 2.0 * PANE_PAD, 58.0);
+                if focused {
+                    glass::lens(p, r, r.h / 2.0);
+                } else {
+                    ui::fill(p, r, r.h / 2.0, if selected { glass::REST_LENS } else { [1.0, 1.0, 1.0, 0.09] });
+                }
+                ui::icon::draw(p, ui::icon::Kind::Search, Rect::new(r.x + 24.0, r.y + 15.0, 28.0, 28.0), if focused { ink } else { ui::DIM }, false);
+                // The words typed are shown as they are.
+                let words = if self.query.is_empty() { crate::i18n::tr("Search settings") } else { &self.query };
+                ui::text_cut(p, m, words, r.x + 68.0, r.y + 12.0, r.w - 96.0, 26, if focused { ink } else { ui::DIM }, ui::ALIGN_LEFT, focused);
+                continue;
+            }
+            let (page, icon, about) = CATS[slot];
             if focused {
-                ui::fill(p, r, 14.0, ui::ROW_FOCUS);
-            } else if selected || slot == SEARCH {
-                // The search row always looks like a field.
-                ui::fill(p, r, 14.0, [1.0, 1.0, 1.0, 0.06]);
+                glass::lens(p, r, 24.0);
+            } else if selected {
+                ui::fill(p, r, 24.0, glass::REST_LENS);
             }
-            if selected {
-                ui::fill(p, Rect::new(r.x, r.y + 18.0, 6.0, r.h - 36.0), 3.0, ui::accent());
-            }
-            let ink = if focused || selected { ui::WHITE } else { ui::DIM };
-            let s = 36.0;
-            ui::icon::draw(p, icon, Rect::new(r.x + 30.0, r.y + (r.h - s) / 2.0, s, s), if selected { ui::accent() } else { ink }, false);
-            let ty = r.y + (r.h - 30.0 * 1.3) / 2.0;
-            ui::text_cut(p, m, label, r.x + 92.0, ty, r.w - 116.0, 30, ink, ui::ALIGN_LEFT, focused || selected);
+            let s = 32.0;
+            ui::icon::draw(p, icon, Rect::new(r.x + 22.0, r.y + (r.h - s) / 2.0, s, s), if selected && !focused { ui::accent() } else { ink }, false);
+            let (x, w) = (r.x + 76.0, r.w - 100.0);
+            ui::text_cut(p, m, crate::i18n::tr(title(page)), x, r.y + 5.0, w, 26, ink, ui::ALIGN_LEFT, true);
+            ui::text_cut(p, m, crate::i18n::tr(about), x, r.y + 37.0, w, 19, soft, ui::ALIGN_LEFT, false);
         }
-        ui::text_raw(p, &format!("ytnative {}", app_version()), 64.0, 1008.0, 22, ui::FAINT, ui::ALIGN_LEFT, false);
     }
 
     /// The right pane: the category's (or sub-page's) title and its rows.
     fn draw_right(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>, top: usize) {
         let s = &cx.views.store.settings;
         if self.root() && cat == SEARCH {
-            ui::text(p, "Search settings", RIGHT_X + 28.0, 64.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
+            ui::text(p, "Search settings", RIGHT_X + 10.0, 58.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
             if rows.is_empty() {
                 let note = if self.query.is_empty() {
                     crate::i18n::tr("Press OK and type part of an option's name.").to_string()
@@ -1348,18 +1524,24 @@ impl SettingsScreen {
                 ui::text_cut(p, m, &note, RIGHT_X + 28.0, LIST_Y + 14.0, RIGHT_W - 56.0, TEXT, ui::FAINT, ui::ALIGN_LEFT, false);
             }
         } else if self.root() {
-            ui::text(p, title(CATS[cat].0), RIGHT_X + 28.0, 64.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
+            ui::text(p, title(CATS[cat].0), RIGHT_X + 10.0, 58.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
         } else {
             // A sub-page: its category above its title.
-            let (top_page, icon) = CATS[cat];
-            ui::icon::draw(p, icon, Rect::new(RIGHT_X + 28.0, 40.0, 26.0, 26.0), ui::DIM, false);
-            ui::text(p, title(top_page), RIGHT_X + 66.0, 38.0, 24, ui::DIM, ui::ALIGN_LEFT, false);
-            ui::text(p, title(self.page), RIGHT_X + 28.0, 82.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
-            if self.page == SettingsPage::CardMenu {
-                let note = crate::i18n::tr(CARD_MENU_NOTE);
-                for (k, line) in ui::wrap_lines(m, note, RIGHT_W - 56.0, 24, false, 3).iter().enumerate() {
-                    ui::text_raw(p, line, RIGHT_X + 28.0, LIST_Y - 8.0 + 34.0 * k as f32, 24, ui::DIM, ui::ALIGN_LEFT, false);
-                }
+            let (top_page, icon, _) = CATS[cat];
+            ui::icon::draw(p, icon, Rect::new(RIGHT_X + 10.0, 36.0, 24.0, 24.0), ui::DIM, false);
+            ui::text(p, title(top_page), RIGHT_X + 44.0, 32.0, 24, ui::DIM, ui::ALIGN_LEFT, false);
+            ui::text(p, title(self.page), RIGHT_X + 10.0, 72.0, 44, ui::WHITE, ui::ALIGN_LEFT, true);
+        }
+        if self.shown(cx) == SettingsPage::Buttons {
+            buttons_preview(p, cx);
+        }
+        if !rows.is_empty() {
+            let shown = rows.len().min(self.list.rows_visible());
+            pane(p, Rect::new(self.list.rect.x, self.list.rect.y, self.list.rect.w, self.list.row_h * shown as f32));
+        }
+        if let Some(hint) = focus.and_then(|i| rows.get(i)).and_then(hint) {
+            for (k, line) in ui::wrap_lines(m, crate::i18n::tr(hint), RIGHT_W - 20.0, 24, false, 2).iter().enumerate() {
+                ui::text_raw(p, line, RIGHT_X + 10.0, HINT_Y + 34.0 * k as f32, 24, ui::DIM, ui::ALIGN_LEFT, false);
             }
         }
         let n = rows.len();
@@ -1367,16 +1549,26 @@ impl SettingsScreen {
         for (i, item) in rows.iter().enumerate().skip(top).take(vis) {
             let r = self.list.row_rect(i, top);
             let focused = focus == Some(i);
-            let moving = matches!(item, Item::CardItem(c) if s.card_menu.get(*c).is_some_and(|k| Some(k) == self.moving.as_ref()));
+            let name = match item {
+                Item::CardItem(c) => s.card_menu.get(*c).cloned(),
+                Item::Placed(o, k) => o.at(s, *k).map(|(_, key)| key),
+                _ => None,
+            };
+            let moving = name.is_some() && name == self.moving;
             if moving {
-                // Picked up: lifted in the accent colour while Up / Down move it.
-                let a = ui::accent();
-                ui::fill(p, r, 12.0, [a[0], a[1], a[2], 0.45]);
+                // Picked up: in the accent colour while Up / Down move it.
+                ui::fill(p, r, 22.0, ui::accent());
             } else if focused {
-                ui::fill(p, r, 12.0, ui::ROW_FOCUS);
+                glass::lens(p, r, 22.0);
+            } else if i > top && focus != Some(i - 1) {
+                // A hairline between two rows.
+                ui::fill(p, Rect::new(r.x + 24.0, r.y - 3.5, r.w - 48.0, 1.0), 0.0, [1.0, 1.0, 1.0, 0.07]);
             }
+            let lens = focused && !moving;
             let ty = r.y + (r.h - TEXT as f32 * 1.3) / 2.0;
-            let ink = if focused { ui::WHITE } else { ui::DIM };
+            // A value: red, as in YTKACE.
+            let ink = if moving { ui::WHITE } else if lens { ui::VALUE_ON_LENS } else { ui::accent() };
+            let faint = if lens { [0.04, 0.04, 0.05, 0.5] } else { ui::FAINT };
             let right = r.x + r.w - 28.0;
             // What the row shows at its right end, and the room that takes.
             let used = match item {
@@ -1384,13 +1576,14 @@ impl SettingsScreen {
                     let v = get(s);
                     let on_off = *self.switches.borrow_mut().entry((self.shown(cx) as u8, *label)).or_insert_with(|| is_switch(s, *get, *change));
                     if on_off {
-                        switch(p, right - SWITCH_W, r.y + (r.h - SWITCH_H) / 2.0, v == "On", focused);
+                        glass::switch(p, switch_at(right, r), v == "On");
                         SWITCH_W
                     } else {
-                        let c = chevron(p, right, r, ink);
+                        let c = chevron(p, right, r, faint);
                         let w = c + value(p, m, crate::i18n::tr(&v), right - c, ty, r.w, ink, focused);
                         // A colour: a sample of it before its name.
-                        match sample_of(label)(&v) {
+                        let usual = MARKED.iter().find(|(l, _)| l == label && v == "Default").map(|(_, cat)| s.sb_colour(cat)).map(|c| [c[0], c[1], c[2], 1.0]);
+                        match sample_of(label)(&v).or(usual) {
                             Some(col) => {
                                 let d = TEXT as f32;
                                 ui::swatch(p, right - w - 16.0 - d, r.y + r.h / 2.0, d, col);
@@ -1400,52 +1593,78 @@ impl SettingsScreen {
                         }
                     }
                 }
-                Item::Page(..) | Item::Hit(..) => chevron(p, right, r, ink),
+                Item::Page(..) | Item::Hit(..) => chevron(p, right, r, faint),
                 // The value is content (a code, an address, a version) or translated where made.
-                Item::Info(_, get) => value(p, m, &get(cx), right, ty, r.w, if focused { ui::WHITE } else { [1.0, 1.0, 1.0, 0.8] }, focused),
-                Item::Blocked(_) => value(p, m, crate::i18n::tr("Unblock"), right, ty, r.w, if focused { ui::WHITE } else { ui::FAINT }, focused),
-                Item::Action(..) => 0.0,
+                Item::Info(_, get) => value(p, m, &get(cx), right, ty, r.w, if lens { glass::LENS_INK } else { ui::DIM }, focused),
+                Item::Blocked(_) => value(p, m, crate::i18n::tr("Unblock"), right, ty, r.w, faint, focused),
+                Item::Excluded(_) => value(p, m, crate::i18n::tr("Skip here again"), right, ty, r.w, faint, focused),
+                Item::Action(..) | Item::Reset(..) => 0.0,
                 // Typed content: shown as it is.
                 Item::Text(_, get, _) => {
-                    let c = chevron(p, right, r, ink);
+                    let c = chevron(p, right, r, faint);
                     c + value(p, m, &get(s), right - c, ty, r.w, ink, focused)
                 }
-                Item::CardItem(_) if moving => value(p, m, crate::i18n::tr("Up / Down to move, OK to place"), right, ty, r.w, ui::WHITE, focused),
+                Item::CardItem(_) | Item::Placed(..) if moving => value(p, m, crate::i18n::tr("Up / Down to move, OK to place"), right, ty, r.w, ui::WHITE, focused),
                 Item::CardItem(c) => {
                     let shown = s.card_menu.get(*c).is_some_and(|k| !s.card_menu_hidden.contains(k));
-                    switch(p, right - SWITCH_W, r.y + (r.h - SWITCH_H) / 2.0, shown, focused);
+                    glass::switch(p, switch_at(right, r), shown);
                     SWITCH_W
                 }
+                Item::Placed(o, k) => {
+                    let place = o.at(s, *k).map_or(0, |(g, _)| g);
+                    match o {
+                        Order::Tabs => {
+                            glass::switch(p, switch_at(right, r), place == 0);
+                            SWITCH_W
+                        }
+                        Order::Buttons => value(p, m, crate::i18n::tr(Order::place_name(place)), right, ty, r.w, if place == 2 { faint } else { ink }, focused),
+                    }
+                }
             };
-            let lx = r.x + 28.0;
+            // A button's icon before its name.
+            let icon = match (item, &name) {
+                (Item::Placed(Order::Buttons, _), Some(k)) => hud::BUTTONS.iter().find(|b| b.0 == k).map(|b| hud::icon_of(b.1, cx.views.player, s)),
+                (Item::Placed(Order::Tabs, _), Some(k)) => Section::from_key(k).map(super::browse::section_icon),
+                _ => None,
+            };
+            let mut lx = r.x + 28.0;
+            if let Some(k) = icon {
+                let d = 30.0;
+                ui::icon::draw(p, k, Rect::new(lx, r.y + (r.h - d) / 2.0, d, d), if lens { glass::LENS_INK } else { ui::WHITE }, false);
+                lx += d + 22.0;
+            }
             let room = (right - lx - if used > 0.0 { used + 28.0 } else { 0.0 }).max(40.0);
             let label = match item {
                 // A channel's name: shown as it is.
                 Item::Blocked(b) => s.blocked_channels.get(*b).cloned().or_else(|| reported_at(s, *b).map(|c| format!("{} (AiSList)", c.name))).unwrap_or_default(),
                 Item::CardItem(c) => s.card_menu.get(*c).map(|k| card_name(k)).unwrap_or_default(),
-                Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) => crate::i18n::tr(l).to_string(),
+                Item::Placed(Order::Tabs, _) => name.as_deref().and_then(Section::from_key).map(|x| crate::i18n::tr(&x.name(s)).to_string()).unwrap_or_default(),
+                Item::Placed(o, _) => name.as_deref().and_then(|k| o.label(k)).unwrap_or_default().to_string(),
+                Item::Excluded(c) => s.sb_excluded_channels.get(*c).cloned().unwrap_or_default(),
+                Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Reset(l, _) => crate::i18n::tr(l).to_string(),
                 Item::Hit(_, _, l) => hit_name(l),
             };
             let label_ink = match item {
-                _ if focused || moving => ui::WHITE,
-                // A hidden card-menu item: dimmed beside the shown ones.
+                _ if moving => ui::WHITE,
+                _ if lens => glass::LENS_INK,
+                // A hidden item: dimmed beside the shown ones.
                 Item::CardItem(c) if s.card_menu.get(*c).is_some_and(|k| s.card_menu_hidden.contains(k)) => ui::FAINT,
                 Item::Info(..) => ui::DIM,
-                _ => [1.0, 1.0, 1.0, 0.84],
+                _ => ui::WHITE,
             };
             ui::text_cut(p, m, &label, lx, ty, room, TEXT, label_ink, ui::ALIGN_LEFT, focused);
             // A search result: its category after it, dimmed.
             if let Item::Hit(page, ..) = item {
                 let w = ui::text_width(m, &label, TEXT, focused).min(room) + 22.0;
                 if room - w > 60.0 {
-                    ui::text_cut(p, m, &hit_place(*page), lx + w, ty, room - w, TEXT, if focused { ui::DIM } else { ui::FAINT }, ui::ALIGN_LEFT, false);
+                    ui::text_cut(p, m, &hit_place(*page), lx + w, ty, room - w, TEXT, faint, ui::ALIGN_LEFT, false);
                 }
             }
         }
         // A scroll bar when the rows do not all fit.
         if n > vis {
             let track = self.list.rect;
-            let (x, h) = (track.x + track.w + 22.0, track.h - 6.0);
+            let (x, h) = (track.x + track.w + PANE_PAD + 14.0, track.h - 6.0);
             ui::fill(p, Rect::new(x, track.y, 6.0, h), 3.0, [1.0, 1.0, 1.0, 0.08]);
             let th = (h * vis as f32 / n as f32).max(40.0);
             let ty = track.y + (h - th) * top as f32 / (n - vis) as f32;
@@ -1458,6 +1677,18 @@ impl SettingsScreen {
 const ACCENT: &str = "Accent colour";
 const BACKGROUND: &str = "Background colour";
 const SUBTITLE_COLOUR: &str = "Colour";
+/// The SponsorBlock categories, as their rows are named.
+const MARKED: [(&str, Category); 9] = [
+    ("Sponsor", Category::Sponsor),
+    ("Self-promotion", Category::SelfPromo),
+    ("Interaction reminder", Category::Interaction),
+    ("Intro", Category::Intro),
+    ("Outro / endcards", Category::Outro),
+    ("Preview / recap", Category::Preview),
+    ("Non-music section", Category::MusicOfftopic),
+    ("Filler", Category::Filler),
+    ("Highlight", Category::PoiHighlight),
+];
 
 /// Row `i` of "Blocked channels" past the blocked ones: a channel reported to AiSList.
 fn reported_at(s: &Settings, i: usize) -> Option<&crate::settings::ReportedChannel> {
@@ -1469,23 +1700,66 @@ fn sample_of(label: &str) -> fn(&str) -> Option<[f32; 4]> {
         ACCENT => ui::accent_named,
         BACKGROUND => ui::background_named,
         SUBTITLE_COLOUR => ui::subtitle_colour_named,
+        _ if MARKED.iter().any(|(l, _)| *l == label) => crate::settings::sb_colour_named,
         _ => |_| None,
     }
 }
 
-/// An on / off switch with its top-left at x, y.
-fn switch(p: Painter, x: f32, y: f32, on: bool, focused: bool) {
-    let track = if on {
-        ui::accent()
-    } else if focused {
-        [1.0, 1.0, 1.0, 0.32]
-    } else {
-        [1.0, 1.0, 1.0, 0.18]
-    };
-    ui::fill(p, Rect::new(x, y, SWITCH_W, SWITCH_H), SWITCH_H / 2.0, track);
-    let k = SWITCH_H - 8.0;
-    let kx = if on { x + SWITCH_W - k - 4.0 } else { x + 4.0 };
-    ui::fill(p, Rect::new(kx, y + 4.0, k, k), k / 2.0, if on || focused { ui::WHITE } else { [0.85, 0.85, 0.88, 1.0] });
+/// The glass a pane's rows stand on.
+fn pane(p: Painter, r: Rect) {
+    ui::fill(p, Rect::new(r.x - PANE_PAD, r.y - PANE_PAD, r.w + 2.0 * PANE_PAD, r.h + 2.0 * PANE_PAD - 6.0), 34.0, [1.0, 1.0, 1.0, 0.065]);
+}
+
+fn switch_at(right: f32, r: Rect) -> Rect {
+    Rect::new(right - SWITCH_W, r.y + (r.h - SWITCH_H) / 2.0, SWITCH_W, SWITCH_H)
+}
+
+/// The player's two lines of buttons as they are set now, at the page's top right.
+fn buttons_preview(p: Painter, cx: &Cx<'_, YtHost>) {
+    let s = &cx.views.store.settings;
+    const D: f32 = 42.0;
+    for (line, y) in [(&s.player_top, 30.0), (&s.player_bar, 82.0)] {
+        let ids = hud::ids(line);
+        let x0 = RIGHT_X + RIGHT_W - ids.len() as f32 * (D + 8.0) + 8.0;
+        for (k, i) in ids.into_iter().enumerate() {
+            let r = Rect::new(x0 + k as f32 * (D + 8.0), y, D, D);
+            ui::fill(p, r, D / 2.0, [1.0, 1.0, 1.0, 0.1]);
+            glass::icon_cell(p, r, hud::icon_of(i, cx.views.player, s), Default::default());
+        }
+    }
+}
+
+/// What a row does, where its name alone does not say it: shown under the options.
+fn hint(it: &Item) -> Option<&'static str> {
+    Some(match it {
+        Item::CardItem(_) => "The card menu opens when you hold OK on a video, channel or playlist. OK shows or hides an item. To move it, press Right, then Up or Down, then OK.",
+        Item::Placed(Order::Tabs, _) => "OK shows or hides the tab; hidden ones are under More. To move it, press Right, then Up or Down, then OK.",
+        Item::Placed(Order::Buttons, _) => "OK moves the button to the other line or hides it. To change its order, press Right, then Up or Down, then OK.",
+        Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) => match *l {
+            "Liquid Glass" => "Bars and menus blur what is behind them. Switch it off if moving around feels slow on this TV.",
+            "Mini player" => "BACK keeps the video playing in a small window while you look around.",
+            "Confirm seeking with OK" => "Left and Right only move the target on the seek bar; OK jumps there, BACK cancels.",
+            "Most replayed graph above the seek bar" => "The curve of the parts people watch again, shown while seeking.",
+            "Fast video start" => "Starts in a lower quality and rises within seconds.",
+            "Playback engine" => "Engine B plays what the TV's own player cannot, such as 4K. Try the system player if a video stutters.",
+            "Audio delay" => "Moves the sound against the picture, for a soundbar or Bluetooth speaker.",
+            "Same volume for every video" => "Turns loud videos down to YouTube's reference level.",
+            "Keep up with live" => "Catches up when a live stream falls behind.",
+            "Go back with OK after a skip" => "While the message about a skipped segment is up, OK returns to where it was skipped.",
+            "Ignore short segments" => "Segments shorter than this are played.",
+            "Use the alternative server" => "For when the main SponsorBlock server cannot be reached.",
+            "DeArrow titles" => "Titles written by viewers in place of clickbait.",
+            "DeArrow thumbnails" => "A frame of the video in place of a made-up thumbnail.",
+            "Screen dimming amount" => "How dark the player's Screen dimming button makes the picture; 100 % is black, for listening.",
+            "Blank screen when idle (OLED)" => "A still page goes black after this long without a key, to spare the panel.",
+            "Hide AI channels (AiSList)" => "Leaves out channels on the community list of AI-made videos.",
+            "Hide tab labels" => "Only the icons in the tab bar; the selected tab keeps its name.",
+            "Link with TV code (after restart)" => "Lets the YouTube app on a phone play on this TV.",
+            "Problem report" => "A log to send along when something does not work.",
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 /// The chevron of a row that opens a page or a list, at the row's right end; returns its room.
@@ -1582,7 +1856,7 @@ mod search_tests {
         assert!(find("no option is called this", &s).is_empty());
         // The mini player's switch, only where the TV can place the picture (the simulator can).
         let hits = find("mini player", &s);
-        assert_eq!(hits.iter().any(|h| h.0 == SettingsPage::Playback && h.2 == "Mini player"), crate::mini::available(), "{hits:?}");
+        assert_eq!(hits.iter().any(|h| h.0 == SettingsPage::Player && h.2 == "Mini player"), crate::mini::available(), "{hits:?}");
     }
 
     #[test]
@@ -1614,7 +1888,7 @@ mod search_tests {
         assert_eq!(rows.len(), super::super::menu::CARD_ITEMS.len() + 1);
         assert!(matches!(rows[0], Item::CardItem(0)));
         assert_eq!(s.card_menu[0], "play_start");
-        assert!(matches!(rows.last(), Some(Item::Action("Reset the card menu", _))));
+        assert!(matches!(rows.last(), Some(Item::Reset("Reset the card menu", _))));
         // Moved by name and hidden / shown again.
         card_swap(&mut s, "play", "play_start");
         assert_eq!(s.card_menu[..2], ["play", "play_start"]);
@@ -1636,7 +1910,7 @@ mod search_tests {
     #[test]
     fn a_result_names_its_category() {
         assert_eq!(hit_place(SettingsPage::Playback), "Playback");
-        assert_eq!(hit_place(SettingsPage::Markers), "SponsorBlock & DeArrow \u{203A} Segment markers");
+        assert_eq!(hit_place(SettingsPage::Markers), "SponsorBlock & DeArrow \u{203A} Colours on the seek bar");
     }
 
     #[test]

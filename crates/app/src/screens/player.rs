@@ -299,7 +299,7 @@ const OSD_QUEUE: usize = 24;
 /// `height` tall. Over a SponsorBlock segment marked on the bar it takes the segment's colour,
 /// so a peak that is only a sponsor read (or the highlight) shows as one. Fainter while the bar
 /// does not have the focus (a button has it).
-fn draw_most_replayed(p: plx_ui::Painter, bar: Rect, height: f32, heat: &[yt_core::watch::HeatMarker], duration_ms: u64, segments: Option<&[yt_core::ext::sponsorblock::Segment]>, focused: bool) {
+fn draw_most_replayed(p: plx_ui::Painter, bar: Rect, height: f32, heat: &[yt_core::watch::HeatMarker], duration_ms: u64, segments: Option<&[yt_core::ext::sponsorblock::Segment]>, settings: &crate::settings::Settings, focused: bool) {
     let k = if focused { 1.0 } else { 0.6 };
     if heat.len() < 2 || duration_ms == 0 {
         return;
@@ -333,7 +333,7 @@ fn draw_most_replayed(p: plx_ui::Painter, bar: Rect, height: f32, heat: &[yt_cor
             (m.start_ms, m.duration_ms, m.intensity.to_bits()).hash(&mut h);
         }
         for s in &ranged {
-            (s.start_ms, s.end_ms, &s.category).hash(&mut h);
+            (s.start_ms, s.end_ms, settings.sb_colour(&s.category).map(f32::to_bits)).hash(&mut h);
         }
         (duration_ms, focused, ui::dim_level().to_bits()).hash(&mut h);
         [bar.x, bar.w, base, height].map(f32::to_bits).hash(&mut h);
@@ -349,8 +349,8 @@ fn draw_most_replayed(p: plx_ui::Painter, bar: Rect, height: f32, heat: &[yt_cor
             let h = 2.0 + (height - 2.0) * at(ms);
             let col = match ranged.iter().find(|s| (s.start_ms as f32..s.end_ms as f32).contains(&ms)) {
                 Some(seg) => {
-                    let c = yt_core::ext::sponsorblock::colour(&seg.category);
-                    [((c >> 16) & 0xff) as f32 / 255.0, ((c >> 8) & 0xff) as f32 / 255.0, (c & 0xff) as f32 / 255.0, 0.6 * k]
+                    let c = settings.sb_colour(&seg.category);
+                    [c[0], c[1], c[2], 0.6 * k]
                 }
                 None => [1.0, 1.0, 1.0, 0.3 * k],
             };

@@ -147,15 +147,22 @@ pub enum SbEffect {
     Offer { to: u64, label: String, until: u64 },
 }
 
-/// Playback entered a segment whose category is set to `action`.
-pub fn sb_segment(action: crate::settings::SbAction, seg: &yt_core::ext::sponsorblock::Segment) -> Vec<SbEffect> {
+/// Playback entered a segment whose category is set to `action`. `unskip`: OK goes back after a
+/// skip, which the message says.
+pub fn sb_segment(action: crate::settings::SbAction, seg: &yt_core::ext::sponsorblock::Segment, unskip: bool) -> Vec<SbEffect> {
     use crate::settings::SbAction;
     let label = seg.category.label();
     let shown = crate::i18n::tr(label);
     match action {
         SbAction::Off => vec![],
         SbAction::Skip => vec![SbEffect::Seek(seg.end_ms)],
-        SbAction::SkipWithToast => vec![SbEffect::Seek(seg.end_ms), SbEffect::Toast(crate::i18n::tr("Skipped: {}").replace("{}", shown))],
+        SbAction::SkipWithToast => {
+            let mut said = crate::i18n::tr("Skipped: {}").replace("{}", shown);
+            if unskip {
+                said = format!("{said}  \u{00B7}  {}", crate::i18n::tr("OK to go back"));
+            }
+            vec![SbEffect::Seek(seg.end_ms), SbEffect::Toast(said)]
+        }
         SbAction::Ask => vec![
             SbEffect::Toast(crate::i18n::tr("{} \u{2014} press OK to skip").replace("{}", shown)),
             SbEffect::Offer { to: seg.end_ms, label: label.to_string(), until: seg.end_ms },
@@ -194,12 +201,12 @@ mod sponsorblock_tests {
     #[test]
     fn each_action_does_what_its_name_says() {
         let s = seg(Category::Sponsor, 10_000, 40_000, "a");
-        assert_eq!(sb_segment(SbAction::Off, &s), vec![]);
-        assert_eq!(sb_segment(SbAction::Skip, &s), vec![SbEffect::Seek(40_000)]);
-        let t = sb_segment(SbAction::SkipWithToast, &s);
+        assert_eq!(sb_segment(SbAction::Off, &s, false), vec![]);
+        assert_eq!(sb_segment(SbAction::Skip, &s, false), vec![SbEffect::Seek(40_000)]);
+        let t = sb_segment(SbAction::SkipWithToast, &s, false);
         assert_eq!(t[0], SbEffect::Seek(40_000));
         assert!(matches!(&t[1], SbEffect::Toast(m) if !m.contains("{}")));
-        let ask = sb_segment(SbAction::Ask, &s);
+        let ask = sb_segment(SbAction::Ask, &s, false);
         assert!(!ask.iter().any(|e| matches!(e, SbEffect::Seek(_))), "asking never skips by itself");
         assert!(ask.contains(&SbEffect::Offer { to: 40_000, label: "Sponsor".into(), until: 40_000 }));
     }

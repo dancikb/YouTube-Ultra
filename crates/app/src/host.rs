@@ -34,6 +34,16 @@ pub enum SettingsPage {
     Markers,
     /// The card menu's items: shown or hidden, and their order.
     CardMenu,
+    /// The player: its buttons, seeking, dimming.
+    Player,
+    /// Which buttons the player has, where.
+    Buttons,
+    /// Home and the other lists of videos.
+    Feed,
+    Tabs,
+    Downloads,
+    /// The channels SponsorBlock leaves alone.
+    Excluded,
 }
 
 /// What a navigation entry shows.
@@ -613,6 +623,8 @@ pub struct AppRig {
     pub sb_offer: Option<(u64, String, u64)>,
     /// Where the playback was when the offer came (a seek back before it withdraws it).
     sb_offer_at: u64,
+    /// The segment just skipped: where playback was, and when (OK goes back).
+    sb_unskip: Option<(u64, u32)>,
     /// When the offer's toast went up (app time): the offer goes with it.
     sb_offer_shown: u32,
     /// The video whose highlight was handled.
@@ -822,6 +834,7 @@ impl AppRig {
             sb_ask: Default::default(),
             sb_offer: None,
             sb_offer_at: 0,
+            sb_unskip: None,
             sb_offer_shown: 0,
             highlight_for: String::new(),
             paid_noticed: String::new(),
@@ -1939,7 +1952,7 @@ impl AppRig {
             }
         }
         self.sponsorblock(now_ms);
-        self.store.sb_offered = self.sb_offer.is_some();
+        self.store.sb_offered = self.sb_offer.is_some() || self.sb_unskip.is_some_and(|(_, at)| self.now_ms.wrapping_sub(at) < self.sb_notice_ms());
         let done = std::mem::take(&mut *self.done.lock().unwrap());
         let mut out = Vec::new();
         let reports = crate::ai_channels::take_reports();
@@ -2283,7 +2296,7 @@ impl AppRig {
             return;
         }
         // An offer goes with its toast: OK pauses again then, as the viewer expects (2026-12-19).
-        if now_ms.wrapping_sub(self.sb_offer_shown) as i32 >= crate::store::TOAST_MS as i32 {
+        if now_ms.wrapping_sub(self.sb_offer_shown) as i32 >= self.sb_notice_ms() as i32 {
             self.sb_offer = None;
         }
         if self.player_view.phase != Phase::Playing {
@@ -2317,8 +2330,11 @@ impl AppRig {
             found = self.sb_ask.check_where(&ex.segments, pos, |s| sb_action(settings, &s.category) == SbAction::Ask).cloned();
         }
         let Some(seg) = found else { return };
-        let effects = crate::playback_rules::sb_segment(sb_action(&self.store.settings, &seg.category), &seg);
+        let action = sb_action(&self.store.settings, &seg.category);
+        let unskip = action == SbAction::SkipWithToast && self.store.settings.sb_unskip;
+        let effects = crate::playback_rules::sb_segment(action, &seg, unskip);
         self.sb_apply(effects, now_ms);
+        self.sb_unskip = unskip.then(|| (pos, now_ms));
         self.sb.mark_done(&seg);
         self.sb_ask.mark_done(&seg);
     }
@@ -2349,7 +2365,7 @@ impl AppRig {
         for e in effects {
             match e {
                 SbEffect::Seek(to) => self.player.seek_to(to),
-                SbEffect::Toast(m) => self.store.toast(m, now_ms),
+                SbEffect::Toast(m) => self.store.toast_for(m, now_ms, self.sb_notice_ms()),
                 SbEffect::Offer { to, label, until } => {
                     self.sb_offer_at = self.player_view.position_ms;
                     self.sb_offer_shown = now_ms;
@@ -2597,6 +2613,25 @@ impl AppRig {
             }
         }
         self.save_settings();
+    }
+
+    /// How long a message about a segment stays up.
+    fn sb_notice_ms(&self) -> u32 {
+        self.store.settings.sb_notice_secs.clamp(1, 60) * 1000
+    }
+
+    /// OK while the message about a skipped segment is up: back to where it was skipped, to watch
+    /// it. Returns true when it did.
+    fn take_sb_unskip(&mut self) -> bool {
+        let Some((pos, _)) = self.sb_unskip.take_if(|(_, at)| self.now_ms.wrapping_sub(*at) < self.store.settings.sb_notice_secs * 1000) else {
+            self.sb_unskip = None;
+            return false;
+        };
+        // Watched this time: it is not skipped again as playback comes to it.
+        self.sb.chosen_where(&self.raw_extras.segments, pos + 1, |_| true);
+        self.player.seek_to(pos);
+        self.store.toast = None;
+        true
     }
 
     /// OK during an "Ask" segment skips it. Returns true when it did.
@@ -3984,7 +4019,7 @@ impl Rig<YtHost> for AppRig {
             }
             YtFx::TogglePause => self.player.toggle_pause(),
             YtFx::OkInPlayer => {
-                if !self.take_sb_offer() {
+                if !self.take_sb_unskip() && !self.take_sb_offer() {
                     self.player.toggle_pause();
                 }
             }
@@ -3997,6 +4032,7 @@ impl Rig<YtHost> for AppRig {
                 self.sb_ask.chosen_where(&self.raw_extras.segments, ms, ask);
                 // An offered skip of the segment left behind goes with it.
                 self.sb_offer = None;
+                self.sb_unskip = None;
                 self.player.seek_to(ms);
             }
             YtFx::SetSpeed(r) => {

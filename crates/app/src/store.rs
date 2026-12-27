@@ -960,7 +960,11 @@ impl Store {
     }
 
     pub fn toast(&mut self, msg: impl Into<String>, now_ms: u32) {
-        self.toast = Some((msg.into(), now_ms + TOAST_MS));
+        self.toast_for(msg, now_ms, TOAST_MS);
+    }
+
+    pub fn toast_for(&mut self, msg: impl Into<String>, now_ms: u32, ms: u32) {
+        self.toast = Some((msg.into(), now_ms.wrapping_add(ms)));
     }
 }
 
