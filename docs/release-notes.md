@@ -1,6 +1,6 @@
 - New: a video you come back to shows at once where it will go on: the knob already stands there on the seek bar with its time, and a light runs along the bar to it while the video loads. "Motion" sets how much of it moves
 - New: five looks for the whole app: Glass, Ink, Daylight, Arcade and Aura. Settings > Appearance > Look: move over one to try it on, OK keeps it. Glass is the design you have now
-- New: Edit screen. Arrange the home screen where it stands: the arrows go from piece to piece, OK picks one up and drops it, Back puts it back. Hold OK on a tab or on a video of Home, or open More or Settings > Tabs, and choose "Edit screen"
+- New: Edit screen. Arrange the home screen where it stands: the arrows go from piece to piece, OK picks one up and drops it, Back puts it back. Hold OK on a tab or on a video of Home, or open More or Settings > Appearance, and choose "Edit screen"
 - New: put the bar at the top, the bottom, the left or the right of the screen. At a side it is a slim strip of icons that opens when you go to it
 - New: move the rows of Home, make them bigger or smaller, or hide them
 - New: move or hide the clock, the bell and the account button. Settings always stays on the bar
