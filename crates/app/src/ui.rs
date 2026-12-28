@@ -89,10 +89,20 @@ pub fn set_titles_under(on: bool) {
     plx_ui::card_row::set_label_band_extra(if on { UNDER_EXTRA } else { 0.0 });
 }
 
+struct FocusedCaption {
+    /// The card on the screen, and its width at rest.
+    card: Rect,
+    rest_w: f32,
+    title: String,
+    detail: String,
+    opacity: f32,
+    /// A channel's: in the middle.
+    centred: bool,
+}
+
 thread_local! {
-    /// The focused card's caption, deferred to the end of the page draw: (card rect on screen,
-    /// width at rest, title, detail, the card's opacity).
-    static FOCUSED_CAPTION: std::cell::RefCell<Option<(Rect, f32, String, String, f32)>> = const { std::cell::RefCell::new(None) };
+    /// The focused card's caption, deferred to the end of the page draw.
+    static FOCUSED_CAPTION: std::cell::RefCell<Option<FocusedCaption>> = const { std::cell::RefCell::new(None) };
     /// Marquee clocks, one per line (card title, card detail, player title, player chapter):
     /// (text it runs for, its clock).
     static MARQUEE: std::cell::RefCell<[(String, Option<GlideClock>); 6]> = const {
@@ -167,7 +177,7 @@ pub fn reset_focused_caption() {
 /// pop. The text keeps exactly the line breaks the card had before it was focused (they are made at the card's resting width), so focusing never re-wraps a title; only a title too long for its
 /// two lines glides its second line, and a single word too long for the card glides its first.
 pub fn draw_focused_caption(p: Painter, m: &dyn plx_machine::machine::Measure, _min_x: f32) {
-    let Some((r, w0, title, detail, a)) = FOCUSED_CAPTION.with(|f| f.borrow_mut().take()) else { return };
+    let Some(FocusedCaption { card: r, rest_w: w0, title, detail, opacity: a, centred }) = FOCUSED_CAPTION.with(|f| f.borrow_mut().take()) else { return };
     if !titles_under() {
         return;
     }
@@ -179,21 +189,23 @@ pub fn draw_focused_caption(p: Painter, m: &dyn plx_machine::machine::Measure, _
     const SIZE: i32 = 24;
     let (ix, iy, w) = (r.x, r.y + r.h + CAPTION_GAP, r.w);
     let (l1, l2, d) = caption_lines(m, &title, &detail, w0);
+    // A line of a channel's stands in the middle, unless it is too long and glides.
+    let at = |s: &str, size: i32, bold: bool| if centred { ix + ((w - text_width(m, s, size, bold)) / 2.0).max(0.0) } else { ix };
     // A line that does not fit glides (`marquee` draws one that fits as it is).
     let dy = match &l2 {
         Some(l2) => {
-            text_raw(p, &l1, ix, iy, SIZE, WHITE, ALIGN_LEFT, true);
-            marquee(p, m, l2, ix, iy + CAPTION_LINE, w, TITLE_LINE);
+            text_raw(p, &l1, at(&l1, SIZE, true), iy, SIZE, WHITE, ALIGN_LEFT, true);
+            marquee(p, m, l2, at(l2, SIZE, true), iy + CAPTION_LINE, w, TITLE_LINE);
             CAPTION_LINE
         }
         None => {
-            marquee(p, m, &l1, ix, iy, w, TITLE_LINE);
+            marquee(p, m, &l1, at(&l1, SIZE, true), iy, w, TITLE_LINE);
             0.0
         }
     };
     if !d.is_empty() {
         // The channel, views and age: gliding too when the whole line does not fit.
-        marquee(p, m, &d, ix, iy + dy + CAPTION_DETAIL, w, DETAIL_LINE);
+        marquee(p, m, &d, at(&d, 20, false), iy + dy + CAPTION_DETAIL, w, DETAIL_LINE);
     }
 }
 
@@ -985,6 +997,9 @@ impl CardSource<YtHost> for CardsSrc<'_> {
         let res = if self.cards[i].item.kind == yt_core::model::ItemKind::Short { (405, 608) } else { (480, 270) };
         Art::Thumb { sid: 0, key: &self.cards[i].thumb, res }
     }
+    fn round(&self, i: usize) -> bool {
+        is_channel(&self.cards[i])
+    }
     fn label(&self, i: usize) -> TileLabel {
         if titles_under() {
             // Every card carries its own caption (`overlay`); plx's focused block would repeat it.
@@ -1013,8 +1028,9 @@ impl CardSource<YtHost> for CardsSrc<'_> {
         }
         if self.cards[i].thumb.is_empty() {
             let _raw = crate::looks::raw();
-            let r = tile.rect;
-            fill(p, r, CARD_RAD, [0.13, 0.13, 0.14, 1.0]);
+            let round = is_channel(&self.cards[i]);
+            let r = if round { circle_in(tile.rect) } else { tile.rect };
+            fill(p, r, if round { r.h / 2.0 } else { CARD_RAD }, [0.13, 0.13, 0.14, 1.0]);
             let s = (r.h * 0.42).min(110.0);
             icon::draw(p, link_icon(&self.cards[i]), Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s), [1.0, 1.0, 1.0, 0.85], false);
         }
@@ -1028,7 +1044,9 @@ impl CardSource<YtHost> for CardsSrc<'_> {
             if tile.focused {
                 // Drawn last, over the neighbours' captions (`draw_focused_caption`).
                 let screen = p.to_screen(r).0;
-                FOCUSED_CAPTION.with(|f| *f.borrow_mut() = Some((screen, w0, c.title.clone(), c.detail.clone(), p.opacity())));
+                FOCUSED_CAPTION.with(|f| {
+                    *f.borrow_mut() = Some(FocusedCaption { card: screen, rest_w: w0, title: c.title.clone(), detail: c.detail.clone(), opacity: p.opacity(), centred: is_channel(c) });
+                });
                 return self.badge(p, i, tile);
             }
             let s = whole(p, r);
@@ -1036,18 +1054,34 @@ impl CardSource<YtHost> for CardsSrc<'_> {
             // Wrapping measures a title word by word; done once per (card, width), not per frame
             // (the page is drawn several times a frame, and a scroll draws every frame).
             let (l1, l2, d) = caption_lines(m, &c.title, &c.detail, w0);
-            text_cut(p, m, &l1, x, y, w0, 24, INK_REST, ALIGN_LEFT, true);
+            let (x, align) = if is_channel(c) { (s.x + s.w / 2.0, ALIGN_CENTER) } else { (x, ALIGN_LEFT) };
+            text_cut(p, m, &l1, x, y, w0, 24, INK_REST, align, true);
             let mut dy = CAPTION_DETAIL;
             if let Some(l2) = &l2 {
-                text_cut(p, m, l2, x, y + CAPTION_LINE, w0, 24, INK_REST, ALIGN_LEFT, true);
+                text_cut(p, m, l2, x, y + CAPTION_LINE, w0, 24, INK_REST, align, true);
                 dy += CAPTION_LINE;
             }
             if !d.is_empty() {
-                text_cut(p, m, &d, x, y + dy, w0, 20, DETAIL_REST, ALIGN_LEFT, false);
+                text_cut(p, m, &d, x, y + dy, w0, 20, DETAIL_REST, align, false);
             }
         }
         self.badge(p, i, tile);
     }
+}
+
+/// A channel's card: its picture is a circle and its name stands centred under it, as on YouTube.
+pub fn is_channel(c: &Card) -> bool {
+    use yt_core::model::{Endpoint, ItemKind};
+    match c.item.kind {
+        ItemKind::Channel => true,
+        ItemKind::Unknown => matches!(&c.item.endpoint, Some(Endpoint::Browse { browse_id, .. }) if browse_id.starts_with("UC")),
+        _ => false,
+    }
+}
+
+/// The circle in the middle of a card.
+fn circle_in(r: Rect) -> Rect {
+    Rect::new(r.x + (r.w - r.h) / 2.0, r.y, r.h, r.h)
 }
 
 /// The icon of a card that has no picture: what its link opens.
@@ -1104,7 +1138,10 @@ impl CardsSrc<'_> {
         }
         // Pinned to the sidebar (#78): a pin in the top-right corner.
         if is_pinned(&self.cards[i]) {
-            let r = whole(p, tile.rect);
+            let mut r = whole(p, tile.rect);
+            if is_channel(&self.cards[i]) {
+                r = circle_in(r);
+            }
             let mark = Rect::new(r.x + r.w - 50.0, r.y + 10.0, 40.0, 40.0);
             fill(p, mark, 20.0, [0.0, 0.0, 0.0, 0.78]);
             icon::draw(p, icon::Kind::Pin, Rect::new(mark.x + 8.0, mark.y + 8.0, 24.0, 24.0), WHITE, false);

@@ -1014,16 +1014,17 @@ impl Shelf {
         };
         let pr = super::arriving(pr, rect);
         let label = focused.then(|| self.focused_label(src, i, at));
+        let (pic, style) = super::picture(src, i, rect, &self.style);
         if focused {
             #[cfg(feature = "devtriggers")]
             crate::card_probe::begin_card();
-            card_row::draw_focused_tile_led(pr, src.art(i), rect, s, &self.style, src.progress(i), None);
+            card_row::draw_focused_tile_led(pr, src.art(i), pic, s, &style, src.progress(i), None);
             #[cfg(feature = "devtriggers")]
             if !pr.is_recording() {
                 note_focused(pr, rect, i, src);
             }
         } else {
-            card_row::draw_tile(pr, src.art(i), rect, s, &self.style, src.progress(i));
+            card_row::draw_tile(pr, src.art(i), pic, s, &style, src.progress(i));
         }
         let tile = Tile { rect, scale: s, radius: self.style.tile_radius(rect, s), focused, pop: super::pop_progress(s, i, self.entry, src, f.cx, self.style.focus_scale), rest_w: self.style.w };
         src.compose(pr, i, &tile, f.measure, label.as_ref(), |paint, label| {

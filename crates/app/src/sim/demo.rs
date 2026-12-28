@@ -100,6 +100,18 @@ pub fn downloads() -> crate::downloads::View {
     crate::downloads::View::demo(saved, vec![e(video(18), Kind::Video, 1080, 326, None)])
 }
 
+fn channel(i: usize) -> Item {
+    Item {
+        kind: ItemKind::Channel,
+        id: format!("UCdemo{i:0>18}"),
+        title: CHANNELS[i].into(),
+        lines: vec![format!("{}K subscribers", 482 - i * 31)],
+        thumbnail: Some(format!("demo:face/{i}")),
+        endpoint: Some(Endpoint::Browse { browse_id: format!("UCdemo{i:0>18}"), params: None }),
+        ..Default::default()
+    }
+}
+
 fn playlist(n: usize, title: &str) -> Item {
     Item {
         kind: ItemKind::Playlist,
@@ -156,7 +168,10 @@ pub fn page(key: &FeedKey, more: bool) -> Page {
         }
         FeedKey::Search { query, .. } => {
             p.title = None;
-            p.shelves = vec![shelf("", videos((hash(query) % 90) as usize, 28))];
+            let n = hash(query) as usize;
+            let mut found = vec![channel(n % CHANNELS.len())];
+            found.extend(videos(n % 90, 27));
+            p.shelves = vec![shelf("", found)];
         }
         FeedKey::Browse { id, .. } if id.starts_with("UC") => {
             let i = id.trim_start_matches("UCdemo").parse::<usize>().unwrap_or(0) % CHANNELS.len();
