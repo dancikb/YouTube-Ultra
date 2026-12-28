@@ -399,8 +399,15 @@ const FOCUS_RIM: plx_ui::card_row::Rim = plx_ui::card_row::Rim { width: FOCUS_RI
 
 /// A 16:9 card style that fits `cols` cards (with `gap`) into `width`.
 pub fn card_style(cols: usize, width: f32, gap: f32) -> plx_ui::card_row::RowStyle {
-    let w = ((width - (cols as f32 - 1.0) * gap) / cols as f32).floor();
-    plx_ui::card_row::RowStyle { w, h: (w * 9.0 / 16.0).floor(), gap, radius: CARD_RAD, focus_scale: 1.07, rim: Some(FOCUS_RIM), ..plx_ui::card_row::RowStyle::HOME }
+    row_style(cols as f32, false, width, gap)
+}
+
+/// [`card_style`] for a row that shows `n` cards at once, the last of them perhaps in part, or
+/// that many Shorts.
+pub fn row_style(n: f32, shorts: bool, width: f32, gap: f32) -> plx_ui::card_row::RowStyle {
+    let w = ((width - (n.ceil() - 1.0) * gap) / n).floor();
+    let aspect = if shorts { SHORT_ASPECT } else { 9.0 / 16.0 };
+    plx_ui::card_row::RowStyle { w, h: (w * aspect).floor(), gap, radius: CARD_RAD, focus_scale: 1.07, rim: Some(FOCUS_RIM), ..plx_ui::card_row::RowStyle::HOME }
 }
 
 /// How much taller than wide a Short's card is (YouTube's own pictures of them: 405x608).
@@ -414,8 +421,7 @@ pub fn short_cols(cols: usize) -> usize {
 
 /// [`card_style`] for Shorts.
 pub fn short_style(cols: usize, width: f32, gap: f32) -> plx_ui::card_row::RowStyle {
-    let s = card_style(short_cols(cols), width, gap);
-    plx_ui::card_row::RowStyle { h: (s.w * SHORT_ASPECT).floor(), ..s }
+    row_style(short_cols(cols) as f32, true, width, gap)
 }
 
 /// Comments panels open over the player (the player hides its controls, shrinks its captions).

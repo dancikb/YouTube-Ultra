@@ -454,6 +454,10 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                     }
                 }),
                 Opt("Hide tab labels", |s| on_off(s.hide_tab_labels), |s, _| s.hide_tab_labels = !s.hide_tab_labels),
+                Action("Edit screen", |fx| {
+                    super::browse::edit::ask(None);
+                    fx.push(Fx::Nav(NavOp::PopToArg(YtArg::Browse)));
+                }),
                 Reset("Reset the tabs", |s| s.sections = Settings::default().sections),
             ]);
             v
@@ -722,6 +726,10 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
             let mut v = vec![
             Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
             Opt("Motion", |s| s.motion.clone(), |s, d| cycle_str(crate::motion::LEVELS, &mut s.motion, d)),
+            Action("Edit screen", |fx| {
+                    super::browse::edit::ask(None);
+                    fx.push(Fx::Nav(NavOp::PopToArg(YtArg::Browse)));
+                }),
             Opt("Festive logos", |s| on_off(s.festive_logos), |s, _| s.festive_logos = !s.festive_logos),
             Opt(ACCENT, |s| s.accent.clone(), |s, d| {
                 const C: &[&str] = &["red", "blue", "green", "purple", "orange"];

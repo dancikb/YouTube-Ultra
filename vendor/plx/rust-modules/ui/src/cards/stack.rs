@@ -291,6 +291,10 @@ pub struct Stack<K> {
     wheeled: bool,
     /// The clip every section's placement carries ([`Stack::clipped`]).
     clip: Rect,
+    /// ytnative: what is kept free under the page's end ([`Stack::foot`]), and whether the page
+    /// stays put when rows come or go above the focus ([`Stack::anchor`]).
+    foot: f32,
+    anchored: bool,
     /// The section and position focus was last on, for the reconcile rule.
     last: Option<(K, usize)>,
     /// `Want`s a tick could not report yet, oldest first. Only `Want`s wait here: an activation or
@@ -324,6 +328,8 @@ impl<K: Copy + Eq> Stack<K> {
             on_move: false,
             wheeled: false,
             clip: Rect::FULL,
+            foot: MARGIN_Y,
+            anchored: false,
             last: None,
             queue: Vec::new(),
             order: Vec::new(),
@@ -358,6 +364,23 @@ impl<K: Copy + Eq> Stack<K> {
     pub fn clipped(mut self, clip: Rect) -> Self {
         self.clip = clip;
         self
+    }
+
+    /// ytnative: keep `px` free under the page's last section (default: [`MARGIN_Y`]).
+    pub fn foot(mut self, px: f32) -> Self {
+        self.foot = px;
+        self
+    }
+
+    /// ytnative: when sections come or go above the one with the focus, scroll with them, so what
+    /// is on the screen stays where it is.
+    pub fn anchor(&mut self, on: bool) {
+        self.anchored = on;
+    }
+
+    /// ytnative: where section `k` is on the screen, its heading included.
+    pub fn section_rect<H: Host, P: StackPage<H, Key = K>>(&self, p: &P, cx: &Cx<'_, H>, k: K) -> Option<Rect> {
+        self.index(k).map(|i| self.rect(p, cx, i))
     }
 
     /// Teach the hold on this page: a standing "Hold OK for options" hint over the cards, on the
@@ -407,7 +430,7 @@ impl<K: Copy + Eq> Stack<K> {
     /// [`max_scroll`](Self::max_scroll) with focus on section `focus` (its bands the open ones).
     fn max_with_focus<H: Host, P: StackPage<H, Key = K>>(&self, p: &P, cx: &Cx<'_, H>, focus: usize) -> f32 {
         let h = |n: usize| self.settled_height(p, cx, n, focus);
-        ((0..self.specs.len()).map(h).sum::<f32>() - (SCR_H - MARGIN_Y)).max(0.0)
+        ((0..self.specs.len()).map(h).sum::<f32>() - (SCR_H - self.foot)).max(0.0)
     }
 
     pub fn target(&self) -> f32 {
@@ -698,7 +721,17 @@ impl<K: Copy + Eq> Stack<K> {
         cx: &Cx<'_, H>,
         fx: &mut Effects<'_, H>,
     ) -> Option<StackEvent<K, u32>> {
+        let anchor = self.last.filter(|_| self.anchored).and_then(|(k, _)| self.index(k).and_then(|i| self.tops.get(i)).map(|t| (k, *t)));
+        let before = self.revision;
         self.refresh(p, cx);
+        if let Some((k, was)) = anchor.filter(|_| self.revision != before) {
+            self.retop(p, cx);
+            if let Some(now) = self.index(k).and_then(|i| self.tops.get(i)) {
+                let by = now - was;
+                self.scroll.pos += by;
+                self.target += by;
+            }
+        }
         if let Some(m) = self.restore.take() {
             for (k, scroll) in &m.shelves {
                 if let Some(i) = self.index(*k) {
@@ -882,7 +915,7 @@ impl<K: Copy + Eq> Stack<K> {
         let hi = if matches!(self.specs[j].kind, Kind::Shelf { .. }) { top - p.reveal_margin(self.specs[j].key) } else { top };
         // a page that sets the target itself reveals from where it is headed, not where it is
         let from = if self.on_move { self.target } else { self.scroll.pos };
-        card_row::reveal(from, top + height - (SCR_H - MARGIN_Y), hi, max)
+        card_row::reveal(from, top + height - (SCR_H - self.foot), hi, max)
     }
 
     // ---- placement -------------------------------------------------------------------------

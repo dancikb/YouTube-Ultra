@@ -527,15 +527,17 @@ pub fn snap_row(current: f32, row: usize, len: usize, top: f32, edge: f32) -> f3
 }
 
 pub fn snap_row_in(g: &Geom, current: f32, row: usize, len: usize, top: f32, edge: f32) -> f32 {
-    snap_row_in_for(card_row::LEGACY_BAND_H, g, current, row, len, top, edge)
+    snap_row_in_for(card_row::LEGACY_BAND_H, g, current, row, len, top, edge, MARGIN_Y)
 }
 
 /// [`snap_row_in`] for bands of `band_h`: the focused row shows whole with its open band.
-pub fn snap_row_in_for(band_h: f32, g: &Geom, current: f32, row: usize, len: usize, top: f32, edge: f32) -> f32 {
+/// (ytnative: `foot` is kept free at the screen's foot.)
+#[allow(clippy::too_many_arguments)]
+pub fn snap_row_in_for(band_h: f32, g: &Geom, current: f32, row: usize, len: usize, top: f32, edge: f32, foot: f32) -> f32 {
     if row == 0 || len == 0 { return 0.0; }
     let bands = settled(Some(row));
     let focused_top = row_top_in_for(band_h, g, row, top, &bands);
-    let min = card_row::reveal(current, focused_top + g.h + g.under_reach(band_h) - (SCR_H - MARGIN_Y),
+    let min = card_row::reveal(current, focused_top + g.h + g.under_reach(band_h) - (SCR_H - foot),
         focused_top - edge, f32::INFINITY);
     if min <= 0.0 { return 0.0; }
     (0..=row).map(|k| row_top_in_for(band_h, g, k, top, &bands) - edge).find(|&at| at >= min - 0.5)

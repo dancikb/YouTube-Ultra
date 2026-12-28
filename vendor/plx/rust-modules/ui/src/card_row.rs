@@ -29,6 +29,8 @@ pub struct RowStyle {
     pub h: f32,
     pub gap: f32,
     pub margin_x: f32,
+    /// ytnative: the margin at the right, where it is another one (a bar down one side).
+    pub margin_right: Option<f32>,
     pub radius: f32,
     pub focus_scale: f32,
     pub k_scale: f32,
@@ -98,10 +100,15 @@ pub struct Rim {
     pub ink: [f32; 4],
 }
 impl RowStyle {
+    /// ytnative: the width a row scrolls in, between its margins.
+    pub fn viewport(&self) -> f32 {
+        SCR_W - self.margin_x - self.margin_right.unwrap_or(self.margin_x)
+    }
+
     /// The furthest a row of `n` cells scrolls: the content past the viewport, 0 for a row that
     /// fits whole.
     pub fn max_scroll(&self, n: usize) -> f32 {
-        let viewport = SCR_W - 2.0 * self.margin_x;
+        let viewport = self.viewport();
         (n as f32 * (self.w + self.gap) - self.gap - viewport).max(0.0)
     }
 
@@ -143,6 +150,7 @@ impl RowStyle {
         h: CARD_H,
         gap: GAP,
         margin_x: MARGIN_X,
+        margin_right: None,
         radius: theme::CARD_RING_RAD,
         focus_scale: 1.09,
         k_scale: K_SCALE,
@@ -175,6 +183,7 @@ impl RowStyle {
         h: 236.0,
         gap: 28.0,
         margin_x: MARGIN_X,
+        margin_right: None,
         radius: theme::CARD_RING_RAD,
         focus_scale: 1.09,
         k_scale: K_SCALE,
@@ -221,6 +230,7 @@ impl RowStyle {
         h: 190.0,
         gap: 40.0, // w+gap = 230 = detail CAST_SLOT (per-member pitch)
         margin_x: MARGIN_X,
+        margin_right: None,
         radius: 95.0, // = w/2 (circle); draw_* recomputes per-rect anyway when `circular`
         focus_scale: 1.13,
         k_scale: K_SCALE,
@@ -247,6 +257,7 @@ impl RowStyle {
         h: 220.0,
         gap: 72.0,
         margin_x: MARGIN_X,
+        margin_right: None,
         radius: 110.0,
         focus_scale: 1.18,
         k_scale: K_SCALE,
@@ -531,7 +542,7 @@ impl CardRow {
     /// The scroll offset [`scroll_into_view`] wants for `focused` — what `update` steers the
     /// spring to and `settle_lag` measures the live offset against.
     fn scroll_target(&self, focused: usize, n: usize, sty: &RowStyle) -> f32 {
-        let vw = SCR_W - 2.0 * sty.margin_x;
+        let vw = sty.viewport();
         scroll_into_view(self.scroll_x.pos, focused, n, sty.w, sty.gap, vw)
     }
     /// Cell `i`'s live focus-pop scale. Cells inside the spring array own a spring each; every cell
@@ -759,7 +770,7 @@ pub fn most_painted_at_rest(sty: &RowStyle, lead: f32) -> usize {
     if !pitch.is_finite() || pitch <= 0.0 {
         return 0;
     }
-    let vw = SCR_W - 2.0 * sty.margin_x;
+    let vw = sty.viewport();
     let focus = (SCR_W / pitch).ceil() as usize + 2;
     let n = 3 * focus;
     let into_view = |cur: f32, fc: usize| scroll_into_view(cur, fc, n, sty.w, sty.gap, vw);
@@ -4131,7 +4142,7 @@ mod rest_tests {
     /// counting what the Shelf paints at every rest. Nothing here knows the four lattices.
     fn walked(sty: &RowStyle, lead: f32, n: usize) -> usize {
         let pitch = sty.w + sty.gap;
-        let vw = SCR_W - 2.0 * sty.margin_x;
+        let vw = sty.viewport();
         let painted = |scroll: f32| {
             (0..n).filter(|&i| crate::on_axis(tile_rect(i, sty.margin_x, pitch, scroll, 0.0, (sty.w, sty.h)).x, sty.w, SCR_W, lead)).count()
         };
@@ -4182,7 +4193,7 @@ mod rest_tests {
         let at = |scroll: f32| {
             (0..40).filter(|&i| crate::on_axis(tile_rect(i, sty.margin_x, pitch, scroll, 0.0, (sty.w, sty.h)).x, sty.w, SCR_W, 0.0)).count()
         };
-        let vw = SCR_W - 2.0 * sty.margin_x;
+        let vw = sty.viewport();
         assert_eq!(at(0.0), 9, "scroll 0: nine, the ninth peeking in at the right");
         // the first scroll after 0: the focus reaches the trailing edge
         let right = scroll_into_view(0.0, 8, 40, sty.w, sty.gap, vw);

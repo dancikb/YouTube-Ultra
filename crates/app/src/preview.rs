@@ -40,6 +40,25 @@ const SCREENS: &[&str] = &["browse", "feed"];
 /// would show the video over the title.
 const CONTENT_TOP: f32 = 118.0;
 
+/// The home screen is being drawn: its bar can stand on another edge than the titles of the other
+/// pages do.
+static HOME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn on_home(on: bool) {
+    HOME.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The part of the canvas nothing of the page's own stands over: from its top to its foot.
+fn free() -> (f32, f32) {
+    use crate::layout::Edge;
+    match crate::layout::edge() {
+        _ if !HOME.load(std::sync::atomic::Ordering::Relaxed) => (CONTENT_TOP, 1080.0),
+        Edge::Top => (CONTENT_TOP, 1080.0),
+        Edge::Bottom => (0.0, 976.0),
+        Edge::Left | Edge::Right => (0.0, 1080.0),
+    }
+}
+
 /// The focused card as a frame drew it: its video, its thumbnail on the 1920x1080 canvas and
 /// where its preview starts.
 #[derive(Clone, Debug, PartialEq)]
@@ -230,10 +249,11 @@ pub fn begin_draw() {
 /// canvas, popped) inside `clip`. Only a whole thumbnail below the title band can preview.
 pub fn note_focused(card: &Card, screen: Rect, clip: Rect) {
     let Some(video_id) = eligible(card) else { return };
+    let (top, foot) = free();
     let inside = screen.x >= clip.x - 0.5
-        && screen.y >= clip.y.max(CONTENT_TOP) - 0.5
+        && screen.y >= clip.y.max(top) - 0.5
         && screen.x + screen.w <= (clip.x + clip.w).min(1920.0) + 0.5
-        && screen.y + screen.h <= (clip.y + clip.h).min(1080.0) + 0.5
+        && screen.y + screen.h <= (clip.y + clip.h).min(foot) + 0.5
         && screen.w > 0.0
         && screen.h > 0.0;
     if !inside {

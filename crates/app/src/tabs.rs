@@ -5,8 +5,6 @@
 //! playlist that was moved stands in it too, as `pin:` and its id; one that was not comes after
 //! all the others.
 
-use std::sync::Mutex;
-
 /// Before the id of a pinned page, in the order of the tabs.
 const PIN: &str = "pin:";
 
@@ -133,46 +131,6 @@ impl<T: Clone + PartialEq> Carry<T> {
     }
 }
 
-/// The orders before the last moves, for "Undo the last move".
-#[derive(Default)]
-pub struct History(Vec<(Vec<String>, Vec<String>)>);
-
-/// Moves that can be taken back.
-const KEPT: usize = 20;
-
-impl History {
-    pub const fn new() -> Self {
-        History(Vec::new())
-    }
-
-    pub fn note(&mut self, before: Vec<String>, after: Vec<String>) {
-        if before == after {
-            return;
-        }
-        if self.0.len() == KEPT {
-            self.0.remove(0);
-        }
-        self.0.push((before, after));
-    }
-
-    /// The order before the last move, while the tabs still are as that move left them (not
-    /// changed in Settings since, nor another account's).
-    pub fn last(&self, now: &[String]) -> Option<&Vec<String>> {
-        self.0.last().filter(|(_, after)| after == now).map(|(before, _)| before)
-    }
-
-    /// The last move was taken back.
-    pub fn undone(&mut self) {
-        self.0.pop();
-    }
-}
-
-static HISTORY: Mutex<History> = Mutex::new(History::new());
-
-pub fn history() -> std::sync::MutexGuard<'static, History> {
-    HISTORY.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,29 +228,5 @@ mod tests {
         c.step(1);
         assert!(c.fits(&['a', 'b', 'c', 'M']));
         assert!(!c.fits(&['a', 'b', 'M']));
-    }
-
-    #[test]
-    fn moves_are_undone_one_by_one_until_something_else_changed_the_tabs() {
-        let mut h = History::new();
-        h.note(v("a b c"), v("b a c"));
-        h.note(v("b a c"), v("b c a"));
-        assert_eq!(h.last(&v("b c a")), Some(&v("b a c")));
-        assert_eq!(h.last(&v("c b a")), None, "changed in Settings");
-        h.undone();
-        assert_eq!(h.last(&v("b a c")), Some(&v("a b c")));
-        h.undone();
-        assert_eq!(h.last(&v("a b c")), None);
-    }
-
-    #[test]
-    fn a_drop_in_the_same_place_is_nothing_to_undo_and_old_moves_go() {
-        let mut h = History::new();
-        h.note(v("a b"), v("a b"));
-        assert_eq!(h.last(&v("a b")), None);
-        for i in 0..50 {
-            h.note(vec![i.to_string()], vec![(i + 1).to_string()]);
-        }
-        assert_eq!(h.0.len(), KEPT);
     }
 }

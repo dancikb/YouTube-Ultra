@@ -402,8 +402,18 @@ pub struct Settings {
     /// Hide the controls after this many seconds (0 = never).
     pub hud_timeout_secs: u32,
     pub show_clock: bool,
-    /// A clock at the top right of the video lists.
+    /// A clock in a corner of the home screen, and which: "tl", "tr", "bl" or "br"
+    /// (`layout::corner` keeps it off the bar's edge).
     pub clock_on_pages: bool,
+    pub clock_corner: String,
+    /// The edge of the screen the bar is on: "top", "bottom", "left" or "right" (`layout.rs`).
+    pub bar_edge: String,
+    /// The order of the bar's round buttons (`layout::BUTTONS`).
+    pub bar_buttons: Vec<String>,
+    /// The account's button is off the bar (Settings > Account & about has the accounts).
+    pub hide_account: bool,
+    /// The rows of Home the viewer arranged, in their order.
+    pub home_rows: Vec<crate::layout::HomeRow>,
     /// The bar's tabs are icons alone (the one on screen keeps its name).
     pub hide_tab_labels: bool,
     /// The glass blurs what is under it (off: a plain dark glass, for a slow TV).
@@ -732,6 +742,11 @@ impl Default for Settings {
             hud_timeout_secs: 3,
             show_clock: true,
             clock_on_pages: false,
+            clock_corner: "br".into(),
+            bar_edge: "top".into(),
+            bar_buttons: crate::layout::BUTTONS.map(String::from).to_vec(),
+            hide_account: false,
+            home_rows: Vec::new(),
             hide_tab_labels: false,
             liquid_glass: true,
             motion: "lively".into(),

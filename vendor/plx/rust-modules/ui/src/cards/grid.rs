@@ -65,6 +65,8 @@ pub struct GridSpec {
     /// the snapped one are culled against. A [`resting`](Self::resting) grid snaps to no edge: its
     /// edge is the screen's top, which culls only a row wholly off it.
     pub edge: f32,
+    /// ytnative: kept free at the screen's foot (a bar standing there).
+    pub foot: f32,
     /// Whether the grid scrolls home when focus is not in it (a page with a header above the grid
     /// wants that). `false` leaves the scroll where it is for a page whose other focus zones must
     /// not scroll the grid away.
@@ -89,7 +91,7 @@ pub struct GridSpec {
 impl GridSpec {
     /// A grid that scrolls home when focus leaves it.
     pub const fn new(top: f32, edge: f32) -> Self {
-        Self { top, edge, home_when_unfocused: true, cols: COLS, style: STYLE, left: MARGIN_X, scroll: ScrollMode::Own, landings: false, rests: false, value_line: false }
+        Self { top, edge, foot: crate::consts::MARGIN_Y, home_when_unfocused: true, cols: COLS, style: STYLE, left: MARGIN_X, scroll: ScrollMode::Own, landings: false, rests: false, value_line: false }
     }
 
     /// **A grid whose rows rest where the first row does** (the Library's rule, `poster_grid::rest_scroll`):
@@ -482,7 +484,7 @@ impl Grid {
             let at = if self.spec.rests {
                 self.rest_scroll(row, f32::INFINITY)
             } else {
-                poster_grid::snap_row_in_for(self.band_h(), &self.spec.geom(), self.scroll.pos + self.shift, row, src.len(), self.spec.top, self.spec.edge)
+                poster_grid::snap_row_in_for(self.band_h(), &self.spec.geom(), self.scroll.pos + self.shift, row, src.len(), self.spec.top, self.spec.edge, self.spec.foot)
             };
             (row, at)
         });

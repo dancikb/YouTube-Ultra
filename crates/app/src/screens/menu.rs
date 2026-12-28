@@ -58,6 +58,8 @@ enum Act {
     TabCarry,
     /// The tabs as they were before the last move.
     TabsUndo,
+    /// "Edit screen", from the row of this card.
+    EditScreen(Option<u32>),
     /// The player's held button is carried.
     ButtonCarry,
     /// The player's buttons as they were before the last move.
@@ -218,6 +220,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::SectionRename(..) | Act::GroupRename(..) | Act::RenameLocal(..) => K::Pencil,
         Act::TabCarry | Act::ButtonCarry => K::Swap,
         Act::TabsUndo | Act::ButtonsUndo => K::Undo,
+        Act::EditScreen(_) => K::Grid,
         Act::SectionHide(_) | Act::ButtonHide(_) => K::Minus,
         Act::GroupDelete(..) | Act::DeleteLocal(..) => K::Trash,
         Act::MarkWatched(_, on) => if *on { K::Check } else { K::History },
@@ -560,13 +563,15 @@ impl MenuScreen {
     /// The menu of a tab held on the bar. `acts`: what it does besides moving it.
     fn of_tab(entry: EntryId, title: String, mut acts: Vec<(String, Act)>, cx: &Cx<'_, YtHost>) -> Self {
         let store = &cx.views.store;
-        if crate::tabs::history().last(&store.settings.sections).is_some() {
-            acts.insert(0, (tr("Undo the last move").to_string(), Act::TabsUndo));
+        if crate::layout::can_undo(&store.settings) {
+            acts.insert(0, (tr("Undo the last change").to_string(), Act::TabsUndo));
         }
         let moves = super::browse::tab_keys(store).len() > 1;
         if moves {
             acts.insert(0, (tr("Move").to_string(), Act::TabCarry));
         }
+        let last = acts.len() - matches!(acts.last(), Some((_, Act::Close))) as usize;
+        acts.insert(last, (tr("Edit screen").to_string(), Act::EditScreen(None)));
         let mut m = Self::make(entry, title, acts);
         m.tab = super::browse::take_held_at().filter(|_| moves);
         m.fit();
@@ -609,8 +614,8 @@ impl MenuScreen {
         self.list.rect = Self::rows_rect(self.acts.len(), self.side);
         if let Some(tab) = self.tab {
             let r = &mut self.list.rect;
-            r.x = (tab.x + (tab.w - r.w) / 2.0).clamp(84.0, 1836.0 - r.w);
-            r.y = super::browse::UNDER_BAR + HEAD;
+            let (x, y) = super::browse::sheet_at(tab, r.w + 40.0, r.h + HEAD + FOOT);
+            (r.x, r.y) = (x + 20.0, y + HEAD);
         }
         if let Some(b) = self.button {
             // Clear of the lifted button: under one at the top, over one above the seek bar.
@@ -639,6 +644,7 @@ impl MenuScreen {
                 acts.extend(cx.views.store.groups.iter().map(|(id, t)| (t.clone(), Act::OpenGroup(id.clone()))));
             }
         }
+        acts.push((tr("Edit screen").to_string(), Act::EditScreen(None)));
         Self::make(entry, tr("More").to_string(), acts)
     }
 
@@ -974,6 +980,11 @@ impl MenuScreen {
         tagged.sort_by_key(|(k, _, _)| if job && *k == "download" { (0, 0) } else { (1, rank(k)) }); // stable: items of one kind keep their order
         let _ = kind;
         acts.extend(tagged.into_iter().filter(|(k, _, _)| !s.card_menu_hidden.iter().any(|h| h == k)).map(|(_, l, a)| (l, a)));
+        // A card of Home: its row can be arranged.
+        let home = cx.views.store.feed(&FeedKey::Section(crate::store::Section::Home));
+        if home.is_some_and(|f| f.has_rows() && card.is_some_and(|c| f.cards.iter().any(|h| h.elem == c.elem))) {
+            acts.push((tr("Edit screen").to_string(), Act::EditScreen(card.map(|c| c.elem))));
+        }
         acts.push((tr("Close").to_string(), Act::Close));
         Self::make(entry, title, acts)
     }
@@ -1296,7 +1307,7 @@ impl MenuScreen {
             return Some(tr("Left or Right").to_string());
         }
         if matches!(act, Act::TabCarry) {
-            return self.tab.map(|_| tr("Left or Right").to_string());
+            return self.tab.filter(|_| !crate::layout::edge().upright()).map(|_| tr("Left or Right").to_string());
         }
         let s = &cx.views.store.settings;
         Some(match act {
@@ -1544,13 +1555,11 @@ impl MenuScreen {
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::TabsUndo => {
-                fx.push(Fx::App(YtFx::EditSettings(Box::new(|s| {
-                    let mut h = crate::tabs::history();
-                    if let Some(before) = h.last(&s.sections).cloned() {
-                        s.sections = before;
-                        h.undone();
-                    }
-                }))));
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(crate::layout::undo))));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::EditScreen(card) => {
+                super::browse::edit::ask(*card);
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::ButtonCarry => {
@@ -1569,11 +1578,7 @@ impl MenuScreen {
             }
             Act::SectionHide(key) => {
                 let key = key.clone();
-                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
-                    let before = s.sections.clone();
-                    s.sections.retain(|k| *k != key);
-                    crate::tabs::history().note(before, s.sections.clone());
-                }))));
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| crate::layout::change(s, |s| s.sections.retain(|k| *k != key))))));
                 fx.push(Fx::App(YtFx::Toast(tr("Hidden (Settings \u{203A} Tabs brings it back)").to_string())));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
@@ -2059,8 +2064,9 @@ impl Machine<YtHost> for MenuScreen {
                         return Handled::Yes;
                     }
                 }
-                // A held tab goes where the arrow points, and its menu away.
-                if self.tab.is_some() {
+                // A held tab goes where the arrow points, and its menu away. (Down a side the
+                // arrows along the bar are the menu's own: "Move" there.)
+                if self.tab.is_some() && !crate::layout::edge().upright() {
                     super::browse::carry(if *key == Key::Left { -1 } else { 1 });
                     fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
                     return Handled::Yes;

@@ -138,11 +138,16 @@ pub const LOGO_W: f32 = 250.0;
 
 /// The app's wordmark: a red play badge, "YouTube" and a lighter "Ultra".
 pub fn logo(p: Painter, x: f32, y: f32) {
+    badge(p, x, y);
+    let w = ui::text_raw(p, "YouTube", x + 66.0, y, 30, ui::WHITE, ui::ALIGN_LEFT, true);
+    ui::text_raw(p, "Ultra", x + 66.0 + w + 8.0, y, 30, ui::DIM, ui::ALIGN_LEFT, false);
+}
+
+/// The wordmark's badge alone, 54 wide.
+pub fn badge(p: Painter, x: f32, y: f32) {
     ui::fill(p, Rect::new(x, y + 1.0, 54.0, 38.0), 12.0, if crate::flavor::EXPERIMENTAL { crate::flavor::COLOUR } else { ui::accent() });
     ui::icon::draw(p, ui::icon::Kind::Play, Rect::new(x + 18.0, y + 10.0, 20.0, 20.0), ui::WHITE, true);
     crate::festive::hat(p, Rect::new(x, y + 1.0, 54.0, 38.0));
-    let w = ui::text_raw(p, "YouTube", x + 66.0, y, 30, ui::WHITE, ui::ALIGN_LEFT, true);
-    ui::text_raw(p, "Ultra", x + 66.0 + w + 8.0, y, 30, ui::DIM, ui::ALIGN_LEFT, false);
 }
 
 /// Right on the last card of a grid row: the first card of the next row (reading order), as a
@@ -218,11 +223,13 @@ pub fn toast(p: Painter, cx: &Cx<'_, YtHost>) {
     toast_at(p, cx, toast_top(cx.views.player.mini.is_some(), s.mini_corner, s.mini_size));
 }
 
-/// Where [`toast`] draws: by where the mini player's window rests, not where it is while it
+/// Where [`toast`] draws: over a bar at the foot of the screen, and by where the mini player's window rests, not where it is while it
 /// shrinks into its corner.
 fn toast_top(mini: bool, corner: u8, size: u8) -> f32 {
     if mini && corner.min(3) & 2 == 2 {
         crate::mini::rect(corner, size)[1] - 86.0
+    } else if crate::layout::edge() == crate::layout::Edge::Bottom {
+        880.0
     } else {
         960.0
     }
@@ -301,11 +308,15 @@ pub fn clock_block(p: Painter, cx: &Cx<'_, YtHost>, right: f32, top: f32) {
     ui::text(p, &date_text(), right, top + 50.0, 22, ui::DIM, ui::ALIGN_RIGHT, false);
 }
 
-/// The time alone on a small pill of glass, its right edge at `right` (the pages' corner).
-pub fn clock_line(p: Painter, cx: &Cx<'_, YtHost>, right: f32, top: f32) {
+/// Where [`clock_line`] stands in the corner `c` of the home screen.
+pub fn clock_rect(cx: &Cx<'_, YtHost>, c: crate::layout::Corner) -> Rect {
+    let w = ui::text_width(cx.measure, &clock(&cx.views), 23, true) + 32.0;
+    Rect::new(if c.right { 1920.0 - 64.0 - w } else { 64.0 }, if c.bottom { 1080.0 - 58.0 } else { 16.0 }, w, 42.0)
+}
+
+/// The time alone on a small pill of glass.
+pub fn clock_line(p: Painter, cx: &Cx<'_, YtHost>, r: Rect) {
     let t = clock(&cx.views);
-    let w = ui::text_width(cx.measure, &t, 23, true) + 32.0;
-    let r = Rect::new(right - w, top, w, 42.0);
     crate::glass::panel(p, r, 21.0);
     ui::text_raw(p, &t, r.x + 16.0, r.y + 6.0, 23, ui::WHITE, ui::ALIGN_LEFT, true);
 }

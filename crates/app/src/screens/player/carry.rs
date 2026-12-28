@@ -4,8 +4,9 @@
 
 use super::hud;
 use crate::settings::Settings;
-use crate::tabs::History;
 use std::sync::Mutex;
+
+type History = crate::layout::History<Vec<String>>;
 
 /// The cluster at the top right and the row above the seek bar, by the settings' names.
 pub(super) type Lines = [Vec<String>; 2];

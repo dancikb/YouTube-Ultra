@@ -3,49 +3,51 @@
 //! the right. Up from the first row (or BACK) goes to the bar; resting on a tab switches to it
 //! (`NAV_SETTLE_MS`), so Down goes straight into its cards; OK on it reloads it. Holding OK on a
 //! tab lifts it off the bar with its menu under it: Left and Right carry it along the bar, OK drops
-//! it and BACK takes it back (`tabs.rs`). Holding OK on a card opens its menu; the grid pages in more cards as you scroll. The sections that are
-//! not tabs are in the "More" sheet.
+//! it and BACK takes it back (`tabs.rs`). Holding OK on a card opens its menu; the grid pages in more
+//! cards as you scroll. The sections that are not tabs are in the "More" sheet.
+//!
+//! The bar can stand on any edge of the screen (`browse/bar.rs`), Home's rows in any order
+//! (`browse/rows.rs`), and all of it is arranged in place (`browse/edit.rs`).
+
+mod bar;
+pub mod edit;
+mod rows;
 
 use super::common;
 use crate::host::{YtArg, YtFx, YtHost, YtMsg};
 use crate::store::{FeedKey, Section};
 use crate::glass::{self, Look};
+use crate::layout::{self, Edge};
 use crate::motion;
 use crate::tabs::Carry;
 use crate::ui::{self, icon, CardsSrc};
 use plx_machine::machine::{Canon, Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, LogicalState, Machine, NavOp, ScreenEvent};
-use plx_ui::card_row::RowStyle;
-use plx_ui::cards::{CardEvent, Grid, GridSpec, Kind, SectionSpec, Stack, StackEvent, StackPage};
+use plx_ui::cards::{CardEvent, Grid, GridSpec, Stack, StackEvent};
 use plx_ui::screen::Part;
 use plx_ui::frame::Budget;
 use plx_ui::screen::{At, Dir, DrawFrame, Focusable, GroupSpec, Placed, RenderStrategy, Screen, Step};
 use plx_ui::Rect;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
-/// Width the cards of a row share.
-const ROW_W: f32 = 1792.0;
-/// Left edge of the content.
-const LEFT: f32 = 64.0;
-
-/// The bar: its pills, and the cells in them.
-const BAR_Y: f32 = 26.0;
-const BAR_H: f32 = 78.0;
-const CELL_PAD: f32 = 8.0;
-const CELL_H: f32 = BAR_H - 2.0 * CELL_PAD;
-const TAB_TEXT: i32 = 25;
-const TAB_ICON: f32 = 29.0;
-/// Where the first row of cards starts.
-const TOP: f32 = 158.0;
+pub use bar::{draw_lifted, sheet_at, take_held_at};
+use rows::Rows;
 
 /// The grid keeps its scroll while focus is on the bar: BACK from a list scrolled down
 /// (Notifications, Channels...) must not send the list to its top and back again.
 fn spec(shorts: bool) -> GridSpec {
-    let n = ui::card_cols();
-    let (cols, style) = if shorts { (ui::short_cols(n), ui::short_style(n, ROW_W, 40.0)) } else { (n, ui::card_style(n, ROW_W, 40.0)) };
-    GridSpec { home_when_unfocused: false, ..GridSpec::new(TOP, 96.0).columns(cols, style, LEFT) }
+    let (n, page) = (ui::card_cols(), layout::edge().page());
+    let (cols, style) = if shorts { (ui::short_cols(n), ui::short_style(n, page.width(), 40.0)) } else { (n, ui::card_style(n, page.width(), 40.0)) };
+    GridSpec { home_when_unfocused: false, foot: page.foot, ..GridSpec::new(page.grid_top, page.line).columns(cols, style, page.left) }
+}
+
+/// The rows of a page of them.
+fn stack(entry: EntryId) -> Stack<usize> {
+    Stack::new(entry).foot(layout::edge().page().foot)
 }
 const G_NAV: GroupId = GroupId(1);
 const G_GRID: GroupId = GroupId(2);
+const G_EDIT: GroupId = GroupId(3);
 const NAV_BASE: u32 = 0x4000_0000;
 const T_BACK: plx_machine::machine::TimerId = plx_machine::machine::TimerId(32);
 /// The section picked in the "More" sheet, taken by the next event this screen gets.
@@ -62,65 +64,6 @@ static CARRY: std::sync::Mutex<Option<i32>> = std::sync::Mutex::new(None);
 
 pub fn carry(dir: i32) {
     *CARRY.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
-}
-
-/// How much larger a lifted tab is, and how far it hangs from the bar.
-const LIFT_GROW: f32 = 0.12;
-const LIFT_DROP: f32 = 14.0;
-/// Where a held tab's menu, and the line that says how to carry it, begin.
-pub const UNDER_BAR: f32 = BAR_Y + BAR_H + 32.0;
-
-/// A lifted tab as it was drawn in this frame.
-#[derive(Clone)]
-struct Lifted {
-    /// Its place on the bar.
-    r: Rect,
-    kind: icon::Kind,
-    /// Empty: the icon alone.
-    label: String,
-    /// 0 on the bar, 1 lifted.
-    k: f32,
-}
-
-thread_local! {
-    static LIFTED: std::cell::RefCell<Option<Lifted>> = const { std::cell::RefCell::new(None) };
-    /// The cell of the tab whose menu is about to open.
-    static HELD_AT: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
-}
-
-impl Lifted {
-    fn draw(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure) {
-        let (r, k) = (self.r, self.k);
-        let p = p.translate(0.0, LIFT_DROP * k);
-        let s = 1.0 + LIFT_GROW * k;
-        let p = if s == 1.0 { p } else { p.zoomed(plx_gfx::gfx::Zoom::about(r, (0.5, 0.5), s)) };
-        ui::fill(p, Rect::new(r.x - 8.0, r.y + 4.0, r.w + 16.0, r.h + 14.0), r.h / 2.0 + 8.0, [0.0, 0.0, 0.0, 0.22 * k.clamp(0.0, 1.0)]);
-        glass::lens(p, r, r.h / 2.0);
-        tab_face(p, m, r, self.kind, &self.label, glass::LENS_INK, glass::LENS_INK);
-    }
-}
-
-/// The held tab's place on the bar, once: for its menu.
-pub fn take_held_at() -> Option<Rect> {
-    HELD_AT.with(std::cell::Cell::take)
-}
-
-/// The lifted tab again, over the shade its menu lays on the page.
-pub fn draw_lifted(p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure) {
-    if let Some(l) = LIFTED.with(|l| l.borrow().clone()) {
-        l.draw(p, m);
-    }
-}
-
-/// What stands on a tab: its icon, and its words unless it is an icon alone.
-fn tab_face(p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, r: Rect, kind: icon::Kind, label: &str, ink: [f32; 4], tint: [f32; 4]) {
-    let ix = if label.is_empty() { r.x + (r.w - TAB_ICON) / 2.0 } else { r.x + 20.0 };
-    icon::draw(p, kind, Rect::new(ix, r.y + (r.h - TAB_ICON) / 2.0, TAB_ICON, TAB_ICON), tint, false);
-    if !label.is_empty() {
-        let tx = ix + TAB_ICON + 11.0;
-        let ty = r.y + (r.h - TAB_TEXT as f32 * 1.3) / 2.0;
-        ui::text_cut(p, m, label, tx, ty, r.x + r.w - 18.0 - tx, TAB_TEXT, ink, ui::ALIGN_LEFT, true);
-    }
 }
 
 /// The keys of the tabs on the bar, in order, without "More".
@@ -155,79 +98,6 @@ const NAV_SETTLE_MS: u32 = 250;
 const HELD_KEY_MS: u32 = 700;
 /// A second BACK on Home's tab within this time leaves the app.
 const BACK_TWICE_MS: u32 = 3000;
-/// Shelf styles for 3, 4 and 5 cards per row (sections hold a `&'static` style).
-static SHELF_STYLES: std::sync::LazyLock<[RowStyle; 3]> = std::sync::LazyLock::new(|| {
-    [3usize, 4, 5].map(|c| RowStyle { margin_x: LEFT, ..ui::card_style(c, ROW_W, 40.0) })
-});
-
-/// The same for rows of Shorts: upright cards, as YouTube shows them.
-static SHORT_STYLES: std::sync::LazyLock<[RowStyle; 3]> = std::sync::LazyLock::new(|| {
-    [3usize, 4, 5].map(|c| RowStyle { margin_x: LEFT, ..ui::short_style(c, ROW_W, 40.0) })
-});
-
-fn shelf_style(shorts: bool) -> &'static RowStyle {
-    let styles = if shorts { &SHORT_STYLES } else { &SHELF_STYLES };
-    &styles[ui::card_cols() - 3]
-}
-
-/// A row of nothing but Shorts.
-fn all_shorts(cards: &[crate::store::Card]) -> bool {
-    !cards.is_empty() && cards.iter().all(|c| c.item.kind == yt_core::model::ItemKind::Short)
-}
-const SPACER: usize = usize::MAX;
-/// In a row's key: it is one of Shorts. The stack keeps a row's shape with its key, so a row of
-/// videos that moves to a place where Shorts were (they were filtered out) needs another one.
-const SHORTS: usize = 1 << 20;
-/// Room above the first row (the bar).
-const ROWS_TOP: f32 = 124.0;
-
-/// The section's titled rows as a plx `Stack` page.
-struct Rows {
-    key: FeedKey,
-}
-
-impl StackPage<YtHost> for Rows {
-    type Key = usize;
-    type Cards<'a> = CardsSrc<'a>;
-    fn revision(&self, cx: &Cx<'_, YtHost>) -> u64 {
-        cx.views.store.feed(&self.key).map_or(0, |f| ((f.shelves.len() as u64) << 32) | f.gen as u64)
-    }
-    fn sections(&self, cx: &Cx<'_, YtHost>, out: &mut Vec<SectionSpec<usize>>) {
-        out.push(SectionSpec::new(SPACER, Kind::Custom { height: ROWS_TOP, focusable: false }, GroupId(90)));
-        if let Some(f) = cx.views.store.feed(&self.key) {
-            for (i, row) in f.shelves.iter().enumerate() {
-                let shorts = all_shorts(&f.cards[row.range.clone()]);
-                let (style, key) = (shelf_style(shorts), if shorts { i | SHORTS } else { i });
-                out.push(SectionSpec::new(key, Kind::Shelf { style, heading: 56.0 }, GroupId(100 + i as u32)));
-            }
-        }
-    }
-    fn fallback(&self, _cx: &Cx<'_, YtHost>, out: &mut Vec<usize>) {
-        out.extend([0, SHORTS]);
-    }
-    fn cards<'a>(&'a self, cx: &'a Cx<'_, YtHost>, k: usize) -> Option<CardsSrc<'a>> {
-        let f = cx.views.store.feed(&self.key)?;
-        let r = f.shelves.get(k & !SHORTS)?;
-        // A row with a token asks for more as focus nears its end (plx's look-ahead).
-        Some(CardsSrc { cards: &f.cards[r.range.clone()], more: r.continuation.is_some() })
-    }
-    /// The first row is revealed with the page at its top: its heading stays below the title
-    /// band (plx's usual margin would let a scroll kept from before hide it there).
-    fn reveal_margin(&self, k: usize) -> f32 {
-        if k & !SHORTS == 0 { ROWS_TOP } else { plx_ui::consts::MARGIN_Y }
-    }
-    /// Room under every shelf for the caption of the shelf below (plx asserts at least this much).
-    fn shelf_foot(&self, _cx: &Cx<'_, YtHost>, _k: usize) -> f32 {
-        plx_ui::consts::UNDER_LABEL_AIR
-    }
-    fn draw_heading(&self, k: usize, f: &mut DrawFrame<'_, '_, YtHost>, r: Rect, _lift: f32) {
-        if let Some(row) = f.cx.views.store.feed(&self.key).and_then(|fd| fd.shelves.get(k & !SHORTS)) {
-            // An untitled row in a titled page reads as YouTube's own suggestions (as SmartTube).
-            let title = if row.title.is_empty() { crate::i18n::tr("Suggestions") } else { row.title.as_str() };
-            ui::text(motion::with_cards(f.painter, r), title, LEFT, r.y + 6.0, 31, ui::WHITE, ui::ALIGN_LEFT, true);
-        }
-    }
-}
 
 /// The icon of a section.
 pub fn section_icon(s: Section) -> ui::icon::Kind {
@@ -272,6 +142,9 @@ enum NavItem {
     Settings,
     /// "What's new", from an update until it is opened (or the app is closed).
     News,
+    /// While the bar is edited: what moves all of it, and the mark the hidden buttons stand after.
+    Grip,
+    HiddenMark,
 }
 
 impl NavItem {
@@ -279,26 +152,33 @@ impl NavItem {
         matches!(self, NavItem::Section(_) | NavItem::Pinned(..) | NavItem::More)
     }
 
-    /// A tab's name in the order of the tabs (`tabs.rs`).
+    /// Its name in the order of the tabs (`tabs.rs`) or of the round buttons (`layout.rs`).
     fn key(&self) -> String {
         match self {
+            // (The inbox as a section is not the bell, nor both on the bar.)
             NavItem::Section(s) => s.key().into(),
             NavItem::Pinned(_, id, _) => crate::tabs::pin_key(id),
-            _ => String::new(),
+            NavItem::More => "more".into(),
+            NavItem::Queue => "queue".into(),
+            NavItem::Search => "search".into(),
+            NavItem::Bell => layout::BELL.into(),
+            NavItem::Length => "length".into(),
+            NavItem::Account => layout::ACCOUNT.into(),
+            NavItem::Settings => layout::GEAR.into(),
+            NavItem::News => "news".into(),
+            NavItem::Grip => "grip".into(),
+            NavItem::HiddenMark => "hidden".into(),
         }
     }
-}
 
-/// Where the bar's items are drawn this frame.
-struct Bar {
-    /// One per item. A tab scrolled out of its pill keeps the place it would have.
-    cells: Vec<Rect>,
-    tabs: Rect,
-    /// The part of the pill the tabs themselves scroll in: all of it but Search.
-    strip: Rect,
-    /// The tabs are wider than their pill: it scrolls, its ends clipped.
-    scrolls: bool,
-    buttons: Rect,
+    /// One of `layout::BUTTONS`.
+    fn button(key: &str) -> NavItem {
+        match key {
+            layout::BELL => NavItem::Bell,
+            layout::ACCOUNT => NavItem::Account,
+            _ => NavItem::Settings,
+        }
+    }
 }
 
 struct State(String);
@@ -320,9 +200,9 @@ pub struct BrowseScreen {
     /// A pinned channel / playlist shown in place of the section (its tab): its feed and title.
     /// OK on the tab opens its own page.
     shown: Option<(FeedKey, String)>,
-    /// The lens on the bar, gliding to its cell (left edge, width, how white), and the clock it
+    /// The lens on the bar, gliding to its cell (left, top, width, how white), and the clock it
     /// was last stepped at.
-    lens: Option<[plx_ui::Spring; 3]>,
+    lens: Option<[plx_ui::Spring; 4]>,
     lens_ms: u32,
     /// The lens is in the right pill (bell, account, settings), not among the tabs.
     lens_right: bool,
@@ -364,13 +244,24 @@ pub struct BrowseScreen {
     lead: std::cell::Cell<usize>,
     /// The tabs and their pill on the way to their places, by their keys, while they are being put
     /// in order; where they were drawn last, for the way's beginning.
-    slots: std::collections::HashMap<String, motion::Follow<2>>,
+    slots: HashMap<String, motion::Follow<4>>,
     sliding: bool,
-    drawn: std::collections::HashMap<String, [f32; 2]>,
+    drawn: HashMap<String, Rect>,
+    /// The edge the bar was drawn on last, and its way to another one.
+    bar_edge: Edge,
+    flight: Option<bar::Flight>,
+    /// How far the strip down a side is open.
+    opening: motion::Follow<1>,
+    open_k: f32,
+    /// The screen is being edited.
+    edit: Option<edit::Edit>,
+    /// The page: the edge it was laid out for and the one it was drawn for, its scale and corner
+    /// (smaller while it is edited), and their way.
+    laid: Edge,
+    page_edge: Edge,
+    page_at: [f32; 3],
+    page_way: motion::Follow<3>,
 }
-
-/// The pill the tabs stand in, among [`BrowseScreen::slots`].
-const PILL: &str = "pill";
 
 /// The page of the tab just left.
 struct Leaving {
@@ -382,6 +273,17 @@ struct Leaving {
     clock: motion::Clock,
 }
 
+/// The tabs, without "More".
+fn tabs_of(store: &crate::store::Store) -> Vec<NavItem> {
+    tab_keys(store)
+        .iter()
+        .filter_map(|k| match crate::tabs::pinned_id(k) {
+            Some(id) => store.settings.pinned.iter().find(|p| p.1 == id).map(|(t, id, p)| NavItem::Pinned(t.clone(), id.clone(), p.clone())),
+            None => Section::from_key(k).map(NavItem::Section),
+        })
+        .collect()
+}
+
 fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
     let store = &cx.views.store;
     let s = &store.settings;
@@ -389,22 +291,19 @@ fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
     if !s.child_mode {
         v.push(NavItem::Search);
     }
-    v.extend(tab_keys(store).iter().filter_map(|k| match crate::tabs::pinned_id(k) {
-        Some(id) => s.pinned.iter().find(|p| p.1 == id).map(|(t, id, p)| NavItem::Pinned(t.clone(), id.clone(), p.clone())),
-        None => Section::from_key(k).map(NavItem::Section),
-    }));
+    v.extend(tabs_of(store));
     v.push(NavItem::More);
     if !store.play_next.is_empty() {
         v.push(NavItem::Queue);
     }
-    if Section::Notifications.allowed(store.signed_in, crate::approved::child(s), store.kids) && s.sections.iter().any(|k| k == Section::Notifications.key()) {
-        v.push(NavItem::Bell);
-    }
+    let at = v.len();
+    let bell = Section::Notifications.allowed(store.signed_in, crate::approved::child(s), store.kids);
+    v.extend(layout::buttons(s).into_iter().filter(|b| layout::button_shown(s, b) && (*b != layout::BELL || bell)).map(NavItem::button));
     if s.video_length != crate::length::ANY {
-        v.push(NavItem::Length);
+        // Beside the bell, else before the others.
+        let at = v.iter().position(|i| *i == NavItem::Bell).map_or(at, |i| i + 1);
+        v.insert(at, NavItem::Length);
     }
-    v.push(NavItem::Account);
-    v.push(NavItem::Settings);
     // Last, so the others keep their places when it goes.
     if crate::whats_new::offered() {
         v.push(NavItem::News);
@@ -433,8 +332,8 @@ impl BrowseScreen {
             entry,
             grid: Grid::new(entry, spec(section == Section::Shorts)),
             cols: ui::card_cols(),
-            stack: Stack::new(entry).clipped(Rect::new(0.0, 0.0, 1920.0, 1080.0)),
-            rows: Rows { key: key.clone() },
+            stack: stack(entry),
+            rows: Rows::new(key.clone()),
             section,
             state: State(match &shown {
                 Some(_) => format!("{key:?}"),
@@ -464,11 +363,23 @@ impl BrowseScreen {
             slots: Default::default(),
             sliding: false,
             drawn: Default::default(),
+            bar_edge: layout::edge(),
+            flight: None,
+            opening: Default::default(),
+            open_k: 0.0,
+            edit: None,
+            laid: layout::edge(),
+            page_edge: layout::edge(),
+            page_at: [1.0, 0.0, 0.0],
+            page_way: Default::default(),
         }
     }
 
     /// The bar's items as they stand now: with a tab carried, in the order it has them.
     fn items(&self, cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
+        if self.edit.is_some() {
+            return self.edit_items(cx);
+        }
         let mut v = nav_items(cx);
         if let Some(c) = &self.carry {
             let (lead, n) = tab_range(&v);
@@ -480,7 +391,7 @@ impl BrowseScreen {
     /// The tab off the bar, in `items`.
     fn off_bar(&self, items: &[NavItem]) -> Option<usize> {
         match &self.carry {
-            Some(c) => Some(tab_range(items).0 + c.at()),
+            Some(c) => self.carried_from(items).map(|from| from + c.at()),
             None => self.held.as_ref().and_then(|h| items.iter().position(|i| i == h)),
         }
     }
@@ -530,9 +441,7 @@ impl BrowseScreen {
         if c.moved() {
             let shown: Vec<String> = c.kept().iter().map(NavItem::key).collect();
             fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
-                let order = crate::tabs::dropped(&s.sections, &shown, away.as_deref());
-                let before = std::mem::replace(&mut s.sections, order);
-                crate::tabs::history().note(before, s.sections.clone());
+                layout::change(s, |s| s.sections = crate::tabs::dropped(&s.sections, &shown, away.as_deref()));
             }))));
         }
     }
@@ -548,6 +457,7 @@ impl BrowseScreen {
     /// What a tab being carried does with an event; `None`: nothing of its own.
     fn carry_step(&mut self, ev: &ScreenEvent<YtHost>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Option<Handled> {
         use plx_machine::machine::{Edge, InputEvent, InputKind, Key};
+        let (back, on) = if layout::edge().upright() { (Key::Up, Key::Down) } else { (Key::Left, Key::Right) };
         let items = nav_items(cx);
         let (lead, n) = tab_range(&items);
         self.lead.set(lead);
@@ -567,8 +477,8 @@ impl BrowseScreen {
                 // (The wheel and a pointer resting at the screen's edge send arrows without a code.)
                 let real = *sym != 0 || *wcode != 0;
                 match (key, edge) {
-                    (Key::Left | Key::Right, Edge::Down | Edge::Repeat) if real => {
-                        if self.carry.as_mut()?.step(if *key == Key::Left { -1 } else { 1 }) {
+                    (k, Edge::Down | Edge::Repeat) if real && (*k == back || *k == on) => {
+                        if self.carry.as_mut()?.step(if *k == back { -1 } else { 1 }) {
                             self.follow_carry();
                             fx.invalidate(plx_machine::present::Provenance::Input);
                         }
@@ -635,63 +545,9 @@ impl BrowseScreen {
             _ if self.shown.is_none() && self.section != Section::Notifications && !s.sections.iter().any(|k| k == self.section.key()) => {
                 crate::i18n::tr(&self.section.name(s)).to_string()
             }
+            NavItem::Grip => crate::i18n::tr("Move bar").to_string(),
             _ => crate::i18n::tr("More").to_string(),
         }
-    }
-
-    /// Lays the bar out: the round buttons at the right edge, the tabs centred on the screen when
-    /// they fit between the wordmark and the buttons, scrolled in a clipped pill when they do not.
-    fn bar(&self, items: &[NavItem], cx: &Cx<'_, YtHost>) -> Bar {
-        let n_tabs = items.iter().filter(|i| i.is_tab()).count();
-        // Search stands before the tabs, in their pill.
-        let lead = usize::from(items.first() == Some(&NavItem::Search));
-        let n_buttons = (items.len() - lead - n_tabs) as f32;
-        let bw = n_buttons * CELL_H + (n_buttons - 1.0) * 4.0 + 2.0 * CELL_PAD;
-        let buttons = Rect::new(1920.0 - LEFT - bw, BAR_Y, bw, BAR_H);
-        let shown = self.shown_index(items);
-        let labels = !cx.views.store.settings.hide_tab_labels;
-        let widths: Vec<f32> = items[lead..lead + n_tabs]
-            .iter()
-            .enumerate()
-            .map(|(i, item)| {
-                let i = i + lead;
-                // Without labels the tab on screen still says where you are.
-                if labels || i == shown {
-                    let max = 300.0;
-                    let w = ui::text_width(cx.measure, &self.tab_label(item, cx), TAB_TEXT, true).min(max);
-                    TAB_ICON + 11.0 + w + 44.0
-                } else {
-                    CELL_H + 14.0
-                }
-            })
-            .collect();
-        let lead_w = lead as f32 * CELL_H;
-        let want = lead_w + widths.iter().sum::<f32>() + 2.0 * CELL_PAD;
-        let (lo, hi) = (LEFT + common::LOGO_W + 36.0, buttons.x - 36.0);
-        let w = want.min(hi - lo);
-        let x = (960.0 - w / 2.0).min(hi - w).max(lo);
-        let tabs = Rect::new(x, BAR_Y, w, BAR_H);
-        let strip = Rect::new(x + lead_w, BAR_Y, w - lead_w, BAR_H);
-        let room = strip.w - 2.0 * CELL_PAD;
-        // Scrolled so the focused tab (else the one on screen) is in the middle.
-        let focus = || cx.focus.current.filter(|k| k.entry == self.entry).and_then(|k| nav_index(k.elem, items));
-        let at = self.off_bar(items).or_else(focus).filter(|i| items.get(*i).is_some_and(NavItem::is_tab)).unwrap_or(shown).clamp(lead, lead + n_tabs - 1) - lead;
-        let total: f32 = widths.iter().sum();
-        let mid: f32 = widths[..at].iter().sum::<f32>() + widths[at] / 2.0;
-        let scroll = (mid - room / 2.0).clamp(0.0, (total - room).max(0.0));
-        let mut cells = Vec::with_capacity(items.len());
-        if lead > 0 {
-            cells.push(Rect::new(x + CELL_PAD, BAR_Y + CELL_PAD, CELL_H, CELL_H));
-        }
-        let mut cx_ = strip.x + CELL_PAD - scroll;
-        for w in &widths {
-            cells.push(Rect::new(cx_, BAR_Y + CELL_PAD, *w, CELL_H));
-            cx_ += w;
-        }
-        for i in 0..items.len() - lead - n_tabs {
-            cells.push(Rect::new(buttons.x + CELL_PAD + i as f32 * (CELL_H + 4.0), BAR_Y + CELL_PAD, CELL_H, CELL_H));
-        }
-        Bar { cells, tabs, strip, scrolls: total > room + 0.5, buttons }
     }
 
     fn nav_key(&self, i: usize) -> FocusKey<u32> {
@@ -705,16 +561,33 @@ impl BrowseScreen {
 
     /// The card Down from the bar goes to: the one focus left, else the first.
     fn way_down(&self, cx: &Cx<'_, YtHost>) -> Option<u32> {
-        let cards = self.src(cx).cards;
         let last = self.content_last.get();
-        cards.iter().find(|c| c.elem == last).or(cards.first()).map(|c| c.elem)
+        self.src(cx).cards.iter().any(|c| c.elem == last).then_some(last).or_else(|| self.first_card(cx))
     }
 
-    /// Card `e` is in the first row on screen's list: Up from it goes to the bar.
-    fn in_first_row(&self, e: u32, cx: &Cx<'_, YtHost>) -> bool {
-        let Some(f) = cx.views.store.feed(&self.key()) else { return true };
-        let Some(i) = f.cards.iter().position(|c| c.elem == e) else { return true };
-        if f.has_rows() { f.shelves.first().is_none_or(|r| r.range.contains(&i)) } else { i < spec(self.shorts_page()).cols }
+    /// The first card of the page, as its rows stand.
+    fn first_card(&self, cx: &Cx<'_, YtHost>) -> Option<u32> {
+        if self.rows_mode(cx) { self.rows.first_card(cx) } else { self.src(cx).cards.first().map(|c| c.elem) }
+    }
+
+    /// Whether card `e` is in the first row of the page, and in the last one there will be.
+    fn at_ends(&self, e: u32, cx: &Cx<'_, YtHost>) -> (bool, bool) {
+        let Some(f) = cx.views.store.feed(&self.key()) else { return (true, true) };
+        let (row, n) = if f.has_rows() {
+            let Some(at) = self.rows.place_of(e, cx) else { return (true, false) };
+            at
+        } else {
+            let cols = spec(self.shorts_page()).cols;
+            let Some(i) = f.cards.iter().position(|c| c.elem == e) else { return (true, false) };
+            (i / cols, f.cards.len().div_ceil(cols))
+        };
+        (row == 0, row + 1 >= n && f.continuation.is_none())
+    }
+
+    /// Whether the row of card `e` has more cards to come.
+    fn row_goes_on(&self, e: u32, cx: &Cx<'_, YtHost>) -> bool {
+        let Some(f) = cx.views.store.feed(&self.key()) else { return false };
+        f.shelves.iter().any(|r| r.continuation.is_some() && f.cards[r.range.clone()].iter().any(|c| c.elem == e))
     }
 
     /// A pinned item as its tab shows it in place: its feed and title.
@@ -729,10 +602,25 @@ impl BrowseScreen {
     fn relayout(&mut self) {
         self.grid = Grid::new(self.entry, spec(self.shorts_page()));
         self.cols = ui::card_cols();
-        self.stack = Stack::new(self.entry).clipped(Rect::new(0.0, 0.0, 1920.0, 1080.0));
-        self.rows = Rows { key: self.key() };
+        self.stack = stack(self.entry);
+        self.laid = layout::edge();
+        self.stack.anchor(self.edit.is_none());
+        self.rows = Rows::new(self.key());
+        self.rows.edit = self.edit.is_some();
         // The card focus was on belongs to the page left behind.
         self.content_last.set(0);
+    }
+
+    /// The bar went to another edge: the page is laid out for it, where it was scrolled to.
+    fn follow_edge(&mut self) {
+        if self.laid == layout::edge() {
+            return;
+        }
+        self.laid = layout::edge();
+        let at = self.grid.scroll();
+        self.grid = Grid::new(self.entry, spec(self.shorts_page()));
+        self.grid.restore_scroll(at);
+        self.stack = std::mem::replace(&mut self.stack, Stack::new(self.entry)).foot(self.laid.page().foot);
     }
 
     /// [`Self::relayout`] for another tab: the page moves the way the viewer went along the bar,
@@ -743,7 +631,7 @@ impl BrowseScreen {
         let (key, shorts) = (self.key(), self.shorts_page());
         let grid = std::mem::replace(&mut self.grid, Grid::new(self.entry, spec(shorts)));
         let stack = std::mem::replace(&mut self.stack, Stack::new(self.entry));
-        let rows = std::mem::replace(&mut self.rows, Rows { key });
+        let rows = std::mem::replace(&mut self.rows, Rows::new(key));
         self.relayout();
         self.leaving = right.filter(|_| motion::level() != motion::Level::Still).map(|right| Leaving { grid, stack, rows, right, clock: Default::default() });
         self.arrival.switched(right);
@@ -865,6 +753,7 @@ impl BrowseScreen {
                     _ => NavOp::Present(YtArg::AccountsSwitch),
                 }))
             }
+            NavItem::Grip | NavItem::HiddenMark => {}
         }
     }
 
@@ -936,223 +825,11 @@ impl BrowseScreen {
 
 }
 
-impl BrowseScreen {
-    /// The small popup under the "What's new" button (at `cell`).
-    fn draw_news(&self, f: &mut DrawFrame<'_, '_, YtHost>, cell: Rect, a: f32, key: FocusKey<u32>, focused: bool) {
-        let p = f.painter.alpha(a);
-        let title = crate::i18n::tr("Updated to version {}").replace("{}", crate::update::current_version());
-        let more = crate::i18n::tr("See what's new");
-        let w = ui::text_width(f.measure, &title, 25, true).max(ui::text_width(f.measure, more, 23, false)) + 56.0;
-        let r = Rect::new((cell.x + cell.w / 2.0 - w / 2.0).min(1920.0 - LEFT - w), BAR_Y + BAR_H + 12.0, w, 96.0);
-        glass::panel(p, r, 28.0);
-        if focused {
-            ui::fill(p, Rect::new(r.x + 6.0, r.y + 6.0, r.w - 12.0, r.h - 12.0), 22.0, [1.0, 1.0, 1.0, 0.10]);
-        }
-        ui::text_raw(p, &title, r.x + 28.0, r.y + 14.0, 25, ui::WHITE, ui::ALIGN_LEFT, true);
-        ui::text_raw(p, more, r.x + 28.0, r.y + 50.0, 23, [1.0, 1.0, 1.0, 0.8], ui::ALIGN_LEFT, false);
-        ui::stop(f, key, r, r);
-    }
-
-    /// While the tabs are being put in order, they and their pill are drawn on the way to their
-    /// places instead of in them.
-    fn slide_tabs(&mut self, items: &[NavItem], bar: &mut Bar) {
-        let (lead, n) = tab_range(items);
-        if self.sliding {
-            let (slots, drawn) = (&mut self.slots, &self.drawn);
-            let mut there = true;
-            let mut on = |key: String, to: [f32; 2]| {
-                let from = drawn.get(&key).copied().unwrap_or(to);
-                let now = slots.entry(key).or_insert_with(|| motion::Follow::from(from)).step(to, 0.5, true);
-                there &= now == to;
-                now
-            };
-            let [x, w] = on(PILL.into(), [bar.tabs.x, bar.tabs.w]);
-            let (dx, dw) = (x - bar.tabs.x, w - bar.tabs.w);
-            bar.tabs = Rect::new(x, bar.tabs.y, w, bar.tabs.h);
-            bar.strip = Rect::new(bar.strip.x + dx, bar.strip.y, bar.strip.w + dw, bar.strip.h);
-            for c in &mut bar.cells[..lead] {
-                c.x += dx;
-            }
-            for (item, c) in items[lead..].iter().zip(&mut bar.cells[lead..lead + n]) {
-                let [x, w] = on(item.key(), [c.x, c.w]);
-                *c = Rect::new(x, c.y, w, c.h);
-            }
-            if there && self.carry.is_none() {
-                self.sliding = false;
-                self.slots.clear();
-            }
-        }
-        self.drawn.clear();
-        self.drawn.insert(PILL.into(), [bar.tabs.x, bar.tabs.w]);
-        self.drawn.extend(items[lead..].iter().zip(&bar.cells[lead..lead + n]).map(|(i, c)| (i.key(), [c.x, c.w])));
-    }
-
-    fn draw_bar(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
-        let (p, cx) = (f.painter, f.cx);
-        let items = self.items(cx);
-        let mut bar = self.bar(&items, cx);
-        self.slide_tabs(&items, &mut bar);
-        let off = self.off_bar(&items);
-        glass::panel(p, bar.tabs, BAR_H / 2.0);
-        glass::panel(p, bar.buttons, BAR_H / 2.0);
-        let shown = self.shown_index(&items);
-        let focus = cx.focus.current.filter(|_| self.on_nav(cx)).and_then(|k| nav_index(k.elem, &items));
-        // One lens for the whole bar: white where the focus is, else resting on the tab on screen.
-        // It glides from cell to cell inside a pill, and is at once in the other one.
-        // With a tab carried it lies, pale, where the tab would land.
-        let focus = focus.filter(|_| self.carry.is_none());
-        let at = off.filter(|_| self.carry.is_some()).or(focus).unwrap_or(shown);
-        let (to, white) = (bar.cells[at], if focus.is_some() { 1.0 } else { 0.0 });
-        let now = cx.views.now_ms;
-        let dt = now.wrapping_sub(self.lens_ms).min(50) as f32;
-        self.lens_ms = now;
-        let goal = [to.x, to.w, white];
-        let right_pill = to.x >= bar.buttons.x;
-        let crossed = std::mem::replace(&mut self.lens_right, right_pill) != right_pill;
-        let mut lens = self.lens.filter(|_| !crossed).unwrap_or(goal.map(plx_ui::Spring::at));
-        for (sp, to) in lens.iter_mut().zip(goal) {
-            crate::motion::glide(sp, to, dt / 1000.0);
-        }
-        // Half a pixel off and slow: there.
-        if lens.iter().zip(goal).zip([0.5, 0.5, 0.01]).all(|((sp, to), near)| (sp.pos - to).abs() < near && sp.vel.abs() < near * 60.0) {
-            lens = goal.map(plx_ui::Spring::at);
-        } else {
-            ui::animating();
-        }
-        if self.sliding {
-            // Its cell is on its own way.
-            lens[0] = plx_ui::Spring::at(goal[0]);
-            lens[1] = plx_ui::Spring::at(goal[1]);
-        }
-        self.lens = Some(lens);
-        let up = self.lifted.is_some() && off.is_some();
-        let lift = self.lift.step([if up { 1.0 } else { 0.0 }], 0.01, true)[0];
-        if !up && lift == 0.0 {
-            self.lifted = None;
-        }
-        let mut lifted = None;
-        let (x, w, a) = (lens[0].pos, lens[1].pos.max(0.0), lens[2].pos.clamp(0.0, 1.0));
-        {
-            let clip = Rect::new(bar.strip.x + 4.0, 0.0, bar.strip.w - 8.0, 200.0);
-            // Only the tabs themselves are clipped, not the search icon or the right pill.
-            let lens = Rect::new(x, to.y, w, to.h);
-            let draw_lens = || {
-                if a < 1.0 {
-                    ui::fill(p, lens, lens.h / 2.0, [1.0, 1.0, 1.0, glass::REST_LENS[3] * (1.0 - a)]);
-                }
-                if a > 0.0 {
-                    glass::lens(p.alpha(a), lens, lens.h / 2.0);
-                }
-            };
-            // Under a lifted tab its place is empty.
-            let empty = up && off == Some(at);
-            if !empty && (!bar.scrolls || !items[at].is_tab()) {
-                draw_lens();
-            }
-            let _clip = bar.scrolls.then(|| plx_ui::screen::ClipScope::open_in(p, clip));
-            if !empty && bar.scrolls && items[at].is_tab() {
-                draw_lens();
-            }
-            for (i, item) in items.iter().enumerate().filter(|(_, i)| i.is_tab()) {
-                let r = bar.cells[i];
-                let kind = match item {
-                    NavItem::Section(s) => section_icon(*s),
-                    NavItem::Pinned(..) => icon::Kind::Pin,
-                    _ if i == shown && self.shown.is_none() => section_icon(self.section),
-                    _ => icon::Kind::Grid,
-                };
-                // Ink turns dark as the lens arrives under it.
-                let inked = focus == Some(i) && a > 0.5;
-                let label = if !cx.views.store.settings.hide_tab_labels || i == shown { self.tab_label(item, cx) } else { String::new() };
-                if self.lifted.as_ref() == Some(item) {
-                    lifted = Some(Lifted { r, kind, label, k: lift });
-                    continue;
-                }
-                let ink = if inked { glass::LENS_INK } else { ui::WHITE };
-                let tint = if inked { ink } else if i == shown { ui::accent() } else { ink };
-                tab_face(p, f.measure, r, kind, &label, ink, tint);
-            }
-        }
-        for (i, item) in items.iter().enumerate().filter(|(_, i)| !i.is_tab()) {
-            let r = bar.cells[i];
-            let look = Look { focused: focus == Some(i) && a > 0.5, on: i == shown || *item == NavItem::Length, ..Default::default() };
-            let kind = match item {
-                NavItem::Queue => icon::Kind::ListPlus,
-                NavItem::Search => icon::Kind::Search,
-                NavItem::Bell => icon::Kind::Bell,
-                NavItem::Length => icon::Kind::Filter,
-                NavItem::Settings => icon::Kind::Gear,
-                NavItem::News => icon::Kind::Sparkles,
-                _ => icon::Kind::User,
-            };
-            // The account's own picture.
-            let face = cx.views.store.account_avatar.as_deref().filter(|u| *item == NavItem::Account && cx.views.store.signed_in && !u.is_empty());
-            let tex = face.map_or(0, |url| plx_ui::tex::resolve_wh_on(0, url, 0, 0, false).0);
-            if tex != 0 {
-                let d = CELL_H - 18.0;
-                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], Rect::new(r.x + 9.0, r.y + 9.0, d, d), d / 2.0, ui::dimmed(ui::WHITE));
-            } else {
-                let s = TAB_ICON;
-                icon::draw(p, kind, Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s), look.ink(), false);
-            }
-            // After an update, for a while: what the new button is about. A click on it opens it.
-            if *item == NavItem::News {
-                if let Some(left) = crate::whats_new::popup_left(cx.views.now_ms) {
-                    self.draw_news(f, r, (left as f32 / 300.0).min(1.0), self.nav_key(i), focus == Some(i));
-                    ui::animating();
-                    continue;
-                }
-            }
-            // A round button says its name under the bar while it has the focus.
-            if focus == Some(i) {
-                let name = match item {
-                    NavItem::Queue => format!("{} ({})", crate::i18n::tr("Play next"), cx.views.store.play_next.len()),
-                    NavItem::Search => crate::i18n::tr("Search").to_string(),
-                    NavItem::Bell => crate::i18n::tr("Notifications").to_string(),
-                    NavItem::Length => crate::i18n::tr(crate::length::label(&cx.views.store.settings.video_length)).to_string(),
-                    NavItem::Settings => crate::i18n::tr("Settings").to_string(),
-                    NavItem::News => crate::i18n::tr("What's new").to_string(),
-                    _ => match (&cx.views.store.account, cx.views.store.signed_in) {
-                        (Some(a), true) if !a.trim().is_empty() => a.clone(),
-                        (_, true) => crate::i18n::tr("Account").to_string(),
-                        _ if cx.views.store.guest => crate::i18n::tr("Guest").to_string(),
-                        _ => crate::i18n::tr("Sign in").to_string(),
-                    },
-                };
-                let w = ui::text_width(f.measure, &name, 21, true) + 36.0;
-                let x = (r.x + r.w / 2.0 - w / 2.0).min(1920.0 - LEFT - w);
-                let tip = Rect::new(x, BAR_Y + BAR_H + 10.0, w, 40.0);
-                glass::panel(p, tip, 20.0);
-                ui::text_raw(p, &name, tip.x + 18.0, tip.y + 6.0, 21, ui::WHITE, ui::ALIGN_LEFT, true);
-            }
-        }
-        // Off the bar, so over all that stands on it.
-        if let Some(l) = &lifted {
-            l.draw(p, f.measure);
-        }
-        LIFTED.with(|l| l.replace(lifted));
-        if let Some(c) = &self.carry {
-            let hint = if c.away() { "OK puts it away under More. Left brings it back." } else { "Left and Right move the tab. OK drops it, Back puts it back." };
-            let hint = crate::i18n::tr(hint);
-            let w = ui::text_width(f.measure, hint, 25, true) + 64.0;
-            let r = Rect::new(960.0 - w / 2.0, UNDER_BAR, w, 60.0);
-            let p = p.alpha(lift.clamp(0.0, 1.0));
-            glass::panel(p, r, 30.0);
-            ui::text_raw(p, hint, r.x + 32.0, r.y + 14.0, 25, ui::WHITE, ui::ALIGN_LEFT, true);
-        }
-        for (i, item) in items.iter().enumerate() {
-            let clip = if item.is_tab() { bar.strip } else if *item == NavItem::Search { bar.tabs } else { bar.buttons };
-            ui::stop(f, self.nav_key(i), bar.cells[i], clip);
-        }
-        if cx.views.store.settings.clock_on_pages {
-            common::clock_line(p, cx, 1920.0 - LEFT, 1080.0 - 58.0);
-        }
-    }
-}
-
 impl Machine<YtHost> for BrowseScreen {
     type Ev = ScreenEvent<YtHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Handled {
+        self.follow_edge();
+        self.take_asked(cx, fx);
         let asked = CARRY.lock().unwrap_or_else(|e| e.into_inner()).take();
         match asked {
             Some(dir) => self.take_up(dir, cx, fx),
@@ -1160,7 +837,11 @@ impl Machine<YtHost> for BrowseScreen {
             None if matches!(ev, ScreenEvent::Uncover) => self.held = None,
             None => {}
         }
-        if self.carry.is_some() {
+        if self.edit.is_some() {
+            if let Some(h) = self.edit_step(ev, cx, fx) {
+                return h;
+            }
+        } else if self.carry.is_some() {
             if let Some(h) = self.carry_step(ev, cx, fx) {
                 return h;
             }
@@ -1185,12 +866,16 @@ impl Machine<YtHost> for BrowseScreen {
             self.focus_req.set(self.way_down(cx));
         }
         if let ScreenEvent::Input(plx_machine::machine::InputEvent {
-            kind: plx_machine::machine::InputKind::Key { key: plx_machine::machine::Key::Left | plx_machine::machine::Key::Right, edge, .. }, ..
+            kind: plx_machine::machine::InputKind::Key { key, edge, .. }, ..
         }) = ev {
-            self.nav_key_ms = match edge {
-                plx_machine::machine::Edge::Up => 0,
-                _ => cx.views.now_ms.max(1),
-            };
+            use plx_machine::machine::Key;
+            // The arrows along the bar.
+            if if layout::edge().upright() { matches!(key, Key::Up | Key::Down) } else { matches!(key, Key::Left | Key::Right) } {
+                self.nav_key_ms = match edge {
+                    plx_machine::machine::Edge::Up => 0,
+                    _ => cx.views.now_ms.max(1),
+                };
+            }
         }
         if let ScreenEvent::FocusMoved { to, by, .. } = ev {
             if to.elem >= NAV_BASE {
@@ -1225,7 +910,7 @@ impl Machine<YtHost> for BrowseScreen {
             if *edge != plx_machine::machine::Edge::Down {
                 return if self.exit_armed { Handled::No } else { Handled::Yes };
             }
-            let home = items.iter().position(|i| i.is_tab()).unwrap_or(0);
+            let home = tab_range(&items).0;
             let at = cx.focus.current.filter(|_| self.on_nav(cx)).and_then(|k| nav_index(k.elem, &items));
             match at {
                 None => {
@@ -1292,7 +977,8 @@ impl Machine<YtHost> for BrowseScreen {
                 if self.cols != ui::card_cols() {
                     self.cols = ui::card_cols();
                     self.grid = Grid::new(self.entry, spec(self.shorts_page()));
-                    self.stack = Stack::new(self.entry).clipped(Rect::new(0.0, 0.0, 1920.0, 1080.0));
+                    self.stack = stack(self.entry);
+                    self.stack.anchor(true);
                 }
                 // Back from sign-in or settings: feeds may have been cleared. Signed out, an empty
                 // Home loads again too: once something was watched, YouTube recommends from it
@@ -1351,7 +1037,7 @@ impl Machine<YtHost> for BrowseScreen {
                 if let Some(tab @ (NavItem::Section(_) | NavItem::Pinned(..))) = &item {
                     self.held = Some(tab.clone());
                     self.lifted = self.held.clone();
-                    HELD_AT.with(|h| h.set(self.drawn.get(&tab.key()).map(|[x, w]| Rect::new(*x, BAR_Y + CELL_PAD, *w, CELL_H))));
+                    bar::HELD_AT.with(|h| h.set(self.drawn.get(&tab.key()).copied()));
                 }
                 match item {
                     Some(NavItem::Section(s)) => fx.push(Fx::Nav(NavOp::Present(YtArg::SectionMenu(s.key().to_string())))),
@@ -1379,14 +1065,15 @@ impl Machine<YtHost> for BrowseScreen {
             // Near the last rows: ask for the next page of shelves.
             if let ScreenEvent::FocusMoved { to, .. } = ev {
                 if let Some(f) = cx.views.store.feed(&self.key()) {
-                    let idx = f.cards.iter().position(|c| c.elem == to.elem);
-                    let row = idx.and_then(|i| f.shelves.iter().position(|r| r.range.contains(&i)));
-                    if row.is_some_and(|r| r + 3 >= f.shelves.len()) && f.continuation.is_some() {
+                    if self.rows.place_of(to.elem, cx).is_some_and(|(row, n)| row + 3 >= n) && f.continuation.is_some() {
                         fx.push(Fx::App(YtFx::More(self.key())));
                     }
                 }
             }
             let ev_out = self.stack.on(&self.rows, ev, cx, fx);
+            if self.edit.is_some() && matches!(ev, ScreenEvent::Tick(..)) {
+                self.edit_settle(cx);
+            }
             if self.reveal_ticks > 0 && matches!(ev, ScreenEvent::Tick(..)) {
                 self.reveal_ticks -= 1;
                 self.stack.reveal(&self.rows, cx);
@@ -1401,8 +1088,8 @@ impl Machine<YtHost> for BrowseScreen {
                     fx.push(Fx::Nav(NavOp::Present(YtArg::Menu(e))));
                     return Handled::Yes;
                 }
-                Some(StackEvent::Card(k, CardEvent::Want(_))) if k != SPACER => {
-                    fx.push(Fx::App(YtFx::MoreShelf { key: self.key(), row: k & !SHORTS }));
+                Some(StackEvent::Card(k, CardEvent::Want(_))) if k != rows::SPACER => {
+                    fx.push(Fx::App(YtFx::MoreShelf { key: self.key(), row: rows::row_of(k) }));
                     return Handled::Yes;
                 }
                 _ => {}
@@ -1437,23 +1124,38 @@ impl Machine<YtHost> for BrowseScreen {
     }
 }
 
+/// The arrow that leads from the bar into the page.
+fn from_bar(edge: Edge) -> Dir {
+    match edge {
+        Edge::Top => Dir::Down,
+        Edge::Bottom => Dir::Up,
+        Edge::Left => Dir::Right,
+        Edge::Right => Dir::Left,
+    }
+}
+
 impl Focusable<YtHost> for BrowseScreen {
     fn groups(&self, cx: &Cx<'_, YtHost>, out: &mut Vec<GroupSpec>) {
         // The bar is entered by `neighbour` and BACK only: it lies over the page, and the geometric
         // search for Up from a row scrolled under it would find it before the row above.
         let items = self.items(cx);
         let bar = self.bar(&items, cx);
+        let editing = self.edit.is_some();
         out.push(GroupSpec {
-            id: G_NAV,
-            kind: plx_ui::screen::GroupKind::Row { wrap: false },
+            id: if editing { G_EDIT } else { G_NAV },
+            kind: if bar.upright() { plx_ui::screen::GroupKind::Column } else { plx_ui::screen::GroupKind::Row { wrap: false } },
             seat: plx_ui::screen::Seat::Remembered,
             reachable: plx_ui::screen::AxisMask(0),
             edge: [plx_ui::screen::EdgeRule::Stop; 4],
-            extent: Rect::new(bar.tabs.x, BAR_Y, bar.buttons.x + bar.buttons.w - bar.tabs.x, BAR_H),
+            extent: if editing { Rect::FULL } else { bar.extent() },
             len: items.len(),
             // Holdable, as cards are: holding OK on a tab opens its menu.
             elem: plx_ui::screen::ElemKind::Card,
         });
+        // Nothing else has the focus while the screen is edited.
+        if editing {
+            return;
+        }
         if self.rows_mode(cx) {
             self.stack.view(&self.rows).groups(cx, out);
         } else {
@@ -1462,7 +1164,7 @@ impl Focusable<YtHost> for BrowseScreen {
     }
     fn group_of(&self, key: &u32, cx: &Cx<'_, YtHost>) -> Option<GroupId> {
         if *key >= NAV_BASE {
-            return Some(G_NAV);
+            return Some(if self.edit.is_some() { G_EDIT } else { G_NAV });
         }
         if self.rows_mode(cx) {
             return self.stack.view(&self.rows).group_of(key, cx);
@@ -1470,6 +1172,11 @@ impl Focusable<YtHost> for BrowseScreen {
         Some(G_GRID)
     }
     fn neighbour(&self, key: FocusKey<u32>, dir: Dir, cx: &Cx<'_, YtHost>) -> Step<u32> {
+        // (Its arrows are the screen's own: `edit_step`.)
+        if self.edit.is_some() {
+            return Step::Edge;
+        }
+        let edge = layout::edge();
         let items = self.items(cx);
         let to_bar = || {
             self.nav_open.set(true);
@@ -1482,30 +1189,39 @@ impl Focusable<YtHost> for BrowseScreen {
                 return to_bar();
             }
             let Some(i) = nav_index(key.elem, &items) else { return to_bar() };
+            let (back, on) = if edge.upright() { (Dir::Up, Dir::Down) } else { (Dir::Left, Dir::Right) };
             return match dir {
-                Dir::Left if i > 0 => Step::Move(self.nav_key(i - 1)),
-                Dir::Right if i + 1 < items.len() => Step::Move(self.nav_key(i + 1)),
-                Dir::Down => self.way_down(cx).map_or(Step::Edge, |elem| Step::Move(FocusKey { entry: self.entry, elem })),
+                d if d == back && i > 0 => Step::Move(self.nav_key(i - 1)),
+                d if d == on && i + 1 < items.len() => Step::Move(self.nav_key(i + 1)),
+                d if d == from_bar(edge) => self.way_down(cx).map_or(Step::Edge, |elem| Step::Move(FocusKey { entry: self.entry, elem })),
                 _ => Step::Edge,
             };
         }
-        if dir == Dir::Up && self.in_first_row(key.elem, cx) {
+        // Up from the first row goes to a bar at the foot too: it is the shorter way.
+        let (first, last) = self.at_ends(key.elem, cx);
+        if !edge.upright() && dir == Dir::Up && first || edge == Edge::Bottom && dir == Dir::Down && last {
             return to_bar();
         }
         if self.rows_mode(cx) {
             return match self.stack.view(&self.rows).neighbour(key, dir, cx) {
+                Step::Edge if edge == Edge::Left && dir == Dir::Left => to_bar(),
+                Step::Edge if edge == Edge::Right && dir == Dir::Right && !self.row_goes_on(key.elem, cx) => to_bar(),
                 Step::Edge if dir == Dir::Left => Step::Move(key),
                 s => s,
             };
         }
         let src = self.src(cx);
         match self.grid.neighbour(&src, key, dir) {
+            Step::Edge if edge == Edge::Left && dir == Dir::Left || edge == Edge::Right && dir == Dir::Right => to_bar(),
             // A grid of videos (no sideways scrolling): Right at a row's end goes on to the next row.
             Step::Edge if dir == Dir::Right => super::common::next_row_start(src.cards, key).map_or(Step::Edge, Step::Move),
             s => s,
         }
     }
     fn place(&self, key: &u32, cx: &Cx<'_, YtHost>, at: At) -> Option<Placed> {
+        if self.edit.is_some() {
+            return Some(Placed { rect: Rect::FULL, rest_rect: Rect::FULL, clip: Rect::FULL, index: Some(0) });
+        }
         if *key >= NAV_BASE {
             let items = self.items(cx);
             let i = nav_index(*key, &items)?;
@@ -1526,11 +1242,14 @@ impl Focusable<YtHost> for BrowseScreen {
             Some(e) => FocusKey { entry: self.entry, elem: e },
             None => want,
         };
+        if self.edit.is_some() {
+            return self.edit_reconcile(want);
+        }
         // Focus on the bar without it being asked for (start-up, before the content loaded):
         // move to the content once it is there.
         if want.elem >= NAV_BASE && !self.nav_open.get() {
-            if let Some(c) = self.src(cx).cards.first() {
-                return FocusKey { entry: self.entry, elem: c.elem };
+            if let Some(elem) = self.first_card(cx) {
+                return FocusKey { entry: self.entry, elem };
             }
         }
         if self.rows_mode(cx) && want.elem < NAV_BASE {
@@ -1547,6 +1266,9 @@ impl Focusable<YtHost> for BrowseScreen {
         }
     }
     fn seat(&self, g: GroupId, from: Placed, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
+        if self.edit.is_some() {
+            return self.edit_reconcile(self.nav_key(0));
+        }
         if self.rows_mode(cx) && g != G_NAV {
             return self.stack.view(&self.rows).seat(g, from, cx);
         }
@@ -1575,21 +1297,28 @@ impl Screen<YtHost> for BrowseScreen {
     }
     fn prepare(&mut self, _b: &mut Budget, _cx: &Cx<'_, YtHost>) {}
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
-        let p = f.painter;
+        let screen = f.painter;
         let cx = f.cx;
+        let page = layout::edge().page();
+        // The page, all of it smaller while it is edited.
+        let p = self.page_painter(screen);
+        f.painter = p;
+        crate::preview::on_home(true);
         self.draw_leaving(f);
         // Content
         let coming = self.arrival.draw(!self.src(cx).cards.is_empty(), cx.views.now_ms);
         let feed = cx.views.store.feed(&self.key());
         let src = self.src(cx);
         ui::PAGE_SCROLLS.store(self.rows_mode(cx) && !self.on_nav(cx), std::sync::atomic::Ordering::Relaxed);
-        if self.rows_mode(cx) {
+        if self.rows_mode(cx) && self.edit.is_some() {
+            self.draw_edit_rows(f, p);
+        } else if self.rows_mode(cx) {
             let mut view = self.stack.view(&self.rows);
             ui::reset_focused_caption();
             Part::draw(&mut view, f, Rect::new(0.0, 0.0, 1920.0, 1080.0));
             ui::draw_focused_caption(p, f.measure, 20.0);
             if coming.is_none() {
-                ui::draw_row_arrows(p, LEFT, 1920.0 - LEFT);
+                ui::draw_row_arrows(p, page.left, 1920.0 - page.right);
             }
             view.record_stops(f);
         } else if src.cards.is_empty() {
@@ -1600,18 +1329,28 @@ impl Screen<YtHost> for BrowseScreen {
             } else {
                 common::empty_text(&self.key())
             };
-            common::empty_state(p, f.measure, feed, empty, Rect::new(LEFT, 150.0, 1920.0 - 2.0 * LEFT, 800.0), cx.views.now_ms);
+            common::empty_state(p, f.measure, feed, empty, Rect::new(page.left, 150.0, page.width(), 800.0), cx.views.now_ms);
         } else {
             ui::reset_focused_caption();
-            self.grid.draw(f, p, &src);
-            ui::draw_focused_caption(p, f.measure, 20.0);
-            self.grid.record_stops(f, p, &src);
+            if self.edit.is_some() {
+                self.grid.draw(&mut DrawFrame::new(cx, p), p, &src);
+            } else {
+                self.grid.draw(f, p, &src);
+                ui::draw_focused_caption(p, f.measure, 20.0);
+                self.grid.record_stops(f, p, &src);
+            }
         }
         drop(coming);
+        crate::preview::on_home(false);
+        f.painter = screen;
         // The bar, over whatever scrolls under it.
-        glass::top_shade(p, BAR_Y + BAR_H + 44.0);
-        common::logo(p, LEFT, BAR_Y + (BAR_H - 40.0) / 2.0);
+        self.draw_ground(screen);
         self.draw_bar(f);
+        if self.edit.is_some() {
+            self.draw_edit(f);
+        } else if cx.views.store.settings.clock_on_pages {
+            common::clock_line(screen, cx, common::clock_rect(cx, layout::corner(layout::edge(), &cx.views.store.settings.clock_corner)));
+        }
         common::toast(f.painter, cx);
     }
     fn redraw_focused(&self, f: &mut DrawFrame<'_, '_, YtHost>, focus: Option<FocusKey<u32>>) {

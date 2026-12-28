@@ -246,6 +246,11 @@ pub fn begin_frame(now: u32) {
     });
 }
 
+/// How long this frame came after the one before it.
+pub fn frame_ms() -> f32 {
+    FRAME.with(Cell::get).dt * 1000.0
+}
+
 /// `N` numbers on their way to others. Not drawn in the frame before, they are there at once:
 /// what was off the screen does not come flying from where it was last seen.
 #[derive(Clone, Copy, Debug)]

@@ -28,6 +28,7 @@ mod input;
 mod i18n;
 #[cfg_attr(feature = "sim", allow(dead_code))] // the simulator has no jail; built for the tests
 mod jail;
+mod layout;
 mod length;
 mod live_chat;
 #[cfg(not(feature = "sim"))]
@@ -1081,9 +1082,11 @@ fn main() {
                     inputs.extend(input::wheel(dir as i32, tick));
                 }
                 let h_side = pointer_at.filter(|&(_, y)| !mouse_down && !on_mini && top == Some("browse") && (120.0..1056.0).contains(&y)).and_then(|(x, _)| {
-                    if x >= 1920.0 - R_BAND {
+                    // (Not over the bar.)
+                    let bar = layout::edge();
+                    if x >= 1920.0 - R_BAND && bar != layout::Edge::Right {
                         Some((1i8, 1920.0 - x, R_BAND))
-                    } else if x < L_BAND {
+                    } else if x < L_BAND && bar != layout::Edge::Left {
                         Some((-1i8, x, L_BAND))
                     } else {
                         None

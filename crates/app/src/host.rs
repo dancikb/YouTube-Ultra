@@ -1866,6 +1866,7 @@ impl AppRig {
         crate::ui::set_card_cols(self.store.settings.card_columns);
         crate::ui::set_background(self.store.settings.background_name(), now_ms);
         crate::motion::set(&self.store.settings.motion);
+        crate::layout::set(&self.store.settings);
         {
             let account = self.store.account_id();
             let s = &self.store.settings;

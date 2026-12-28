@@ -79,6 +79,11 @@ pub fn panel(p: Painter, r: Rect, rad: f32) {
     smoked(p, r, rad, 0.94);
 }
 
+/// The shape of a panel without its blur: for one that flies too fast for it.
+pub fn plain(p: Painter, r: Rect, rad: f32) {
+    smoked(p, r, rad, 0.94);
+}
+
 /// Glass where nothing can be blurred: over the video.
 pub fn over_video(p: Painter, r: Rect, rad: f32) {
     smoked(p, r, rad, 0.58);
@@ -182,6 +187,12 @@ pub fn scrim(p: Painter, a: f32) {
 pub fn top_shade(p: Painter, h: f32) {
     ui::bg_veil(p, Rect::new(0.0, 0.0, 1920.0, h * 0.55), 0.96, 0.80);
     ui::bg_veil(p, Rect::new(0.0, h * 0.55, 1920.0, h * 0.45), 0.80, 0.0);
+}
+
+/// The same under a bar at the foot of the screen.
+pub fn bottom_shade(p: Painter, h: f32) {
+    ui::bg_veil(p, Rect::new(0.0, 1080.0 - h, 1920.0, h * 0.45), 0.0, 0.80);
+    ui::bg_veil(p, Rect::new(0.0, 1080.0 - h * 0.55, 1920.0, h * 0.55), 0.80, 0.96);
 }
 
 /// The floating sheet of a side panel (comments, chapters, the live chat) that takes the screen

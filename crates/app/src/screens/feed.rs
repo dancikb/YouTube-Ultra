@@ -811,7 +811,7 @@ impl Screen<YtHost> for FeedScreen {
         }
         self.draw_head(f);
         if cx.views.store.settings.clock_on_pages {
-            common::clock_line(p, cx, 1920.0 - LEFT, 1080.0 - 58.0);
+            common::clock_line(p, cx, common::clock_rect(cx, crate::layout::Corner { right: true, bottom: true }));
         }
         common::toast(p, cx);
     }
