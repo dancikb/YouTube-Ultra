@@ -295,9 +295,12 @@ impl PlayerScreen {
             for c in cells.iter().filter(|c| c.id != OSD_CHANNEL) {
                 glass::over_video(p, c.r, c.r.h / 2.0);
             }
-            // One lens for all the buttons, gliding from one to the next.
-            let to = cells.iter().find(|c| self.is_hot(**c)).map(|c| if c.id == OSD_CHANNEL { glass::pill_lens(c.r) } else { c.r });
-            let lens = if p.is_recording() { to } else { self.lens.step(to) };
+            // One lens, gliding from button to button inside a row (the channel and "live" stand
+            // on their own at the far end of theirs).
+            let hot = cells.iter().find(|c| self.is_hot(**c));
+            let row = hot.map_or(0, |c| (c.r.y + c.r.h / 2.0) as u32 * 4 + (c.id == OSD_CHANNEL) as u32 + 2 * (c.id == OSD_LIVE) as u32);
+            let to = hot.map(|c| if c.id == OSD_CHANNEL { glass::pill_lens(c.r) } else { c.r });
+            let lens = if p.is_recording() { to } else { self.lens.step_in(row, to) };
             if let Some(l) = lens {
                 glass::lens(p, l, l.h / 2.0);
             }

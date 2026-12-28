@@ -937,7 +937,7 @@ pub struct SettingsScreen {
     start: usize,
     /// The card-menu item picked up to move (Right on it): Up / Down move it, OK puts it down.
     moving: Option<String>,
-    /// The one lens of both panes.
+    /// The lens, in the pane with the focus.
     lens: crate::motion::Lens,
     /// The right pane's rows, coming in, and the slot they were last those of.
     coming: crate::motion::Cascade,
@@ -1552,7 +1552,7 @@ impl Screen<YtHost> for SettingsScreen {
             }
             self.coming.step();
         }
-        // The panes, then the lens that goes from one to the other, then what stands on them.
+        // The panes, then the lens in the one with the focus, then what stands on them.
         self.draw_left_glass(p);
         self.draw_right_glass(p, f.measure, cx, cat, &rows, lit);
         if f.page_alpha >= 1.0 {
@@ -1561,7 +1561,8 @@ impl Screen<YtHost> for SettingsScreen {
         let to = lf.map(|i| self.left_lens(i)).or(lit.filter(|i| *i < rows.len()).map(|i| (self.list.row_rect(i, top), 22.0)));
         let lens = match to {
             Some((r, _)) if p.is_recording() => Some(r),
-            to => self.lens.step(to.map(|t| t.0)),
+            // The search field, the categories and the options: three panels.
+            to => self.lens.step_in(lf.map_or(2, |i| (slot_of_row(i) != SEARCH) as u32), to.map(|t| t.0)),
         };
         let picked = self.moving.is_some();
         if let (Some(l), Some((_, rad))) = (lens, to) {

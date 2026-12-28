@@ -229,6 +229,8 @@ pub struct BrowseScreen {
     /// was last stepped at.
     lens: Option<[plx_ui::Spring; 3]>,
     lens_ms: u32,
+    /// The lens is in the right pill (bell, account, settings), not among the tabs.
+    lens_right: bool,
     /// Last BACK on Home's tab (a second one soon after exits).
     back_at: u32,
     exit_armed: bool,
@@ -337,6 +339,7 @@ impl BrowseScreen {
             shown,
             lens: None,
             lens_ms: 0,
+            lens_right: false,
             back_at: 0,
             exit_armed: false,
             nav_key_ms: 0,
@@ -716,14 +719,16 @@ impl BrowseScreen {
         let shown = self.shown_index(&items);
         let focus = cx.focus.current.filter(|_| self.on_nav(cx)).and_then(|k| nav_index(k.elem, &items));
         // One lens for the whole bar: white where the focus is, else resting on the tab on screen.
-        // It glides from cell to cell (and between the pills) instead of jumping.
+        // It glides from cell to cell inside a pill, and is at once in the other one.
         let at = focus.unwrap_or(shown);
         let (to, white) = (bar.cells[at], if focus.is_some() { 1.0 } else { 0.0 });
         let now = cx.views.now_ms;
         let dt = now.wrapping_sub(self.lens_ms).min(50) as f32;
         self.lens_ms = now;
         let goal = [to.x, to.w, white];
-        let mut lens = self.lens.unwrap_or(goal.map(plx_ui::Spring::at));
+        let right_pill = to.x >= bar.buttons.x;
+        let crossed = std::mem::replace(&mut self.lens_right, right_pill) != right_pill;
+        let mut lens = self.lens.filter(|_| !crossed).unwrap_or(goal.map(plx_ui::Spring::at));
         for (sp, to) in lens.iter_mut().zip(goal) {
             crate::motion::glide(sp, to, dt / 1000.0);
         }
@@ -737,7 +742,7 @@ impl BrowseScreen {
         let (x, w, a) = (lens[0].pos, lens[1].pos.max(0.0), lens[2].pos.clamp(0.0, 1.0));
         {
             let clip = Rect::new(bar.strip.x + 4.0, 0.0, bar.strip.w - 8.0, 200.0);
-            // The lens may be on its way between the pills: only the tabs themselves are clipped.
+            // Only the tabs themselves are clipped, not the search icon or the right pill.
             let lens = Rect::new(x, to.y, w, to.h);
             let draw_lens = || {
                 if a < 1.0 {

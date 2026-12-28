@@ -33,6 +33,9 @@ code as the TV build.
   otherwise) and play without a connection.
 - **SponsorBlock** with a colour of your own for each kind, and OK right after a skip to go back.
 - **Play next** and **Play last** for the queue.
+- **Motion**: videos open out of their card, pages slide, menus grow out of what you pressed. Still,
+  calm, lively or bouncy, in Settings > Appearance.
+- **Aura**: a slowly moving background in the colours of the focused video.
 - **Settings** in eleven plain pages, with search.
 - **Updates** that install themselves after you leave the app.
 

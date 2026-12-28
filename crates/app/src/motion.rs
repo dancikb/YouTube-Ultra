@@ -298,17 +298,30 @@ impl<const N: usize> Follow<N> {
 
 /// The white lens of a list or a group of buttons, on its way to where the focus is.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Lens(Follow<4>);
+pub struct Lens {
+    at: Follow<4>,
+    /// The panel or row of buttons it is in.
+    group: u32,
+}
 
 impl Lens {
     /// Where it is drawn now. `to`: the focused element, `None` while the focus is elsewhere.
     pub fn step(&mut self, to: Option<Rect>) -> Option<Rect> {
         let Some(r) = to else {
-            self.0 = Follow::default();
+            self.at = Follow::default();
             return None;
         };
-        let [x, y, w, h] = self.0.step([r.x, r.y, r.w, r.h], 0.5, true);
+        let [x, y, w, h] = self.at.step([r.x, r.y, r.w, r.h], 0.5, true);
         Some(Rect::new(x, y, w.max(1.0), h.max(1.0)))
+    }
+
+    /// The same where the focus goes between panels or rows of buttons: the lens glides inside
+    /// one of them (`group`) and is at once in another, never across what lies between.
+    pub fn step_in(&mut self, group: u32, to: Option<Rect>) -> Option<Rect> {
+        if std::mem::replace(&mut self.group, group) != group {
+            self.at = Follow::default();
+        }
+        self.step(to)
     }
 }
 
@@ -668,6 +681,22 @@ mod tests {
         begin_frame(5032);
         assert_eq!(l.step(Some(row(2.0))).unwrap().y, 220.0);
         set("lively");
+    }
+
+    #[test]
+    fn the_lens_does_not_cross_from_one_panel_to_another() {
+        set("lively");
+        let (left, right) = (Rect::new(80.0, 300.0, 500.0, 70.0), Rect::new(660.0, 160.0, 1170.0, 60.0));
+        let mut l = Lens::default();
+        begin_frame(1000);
+        l.step_in(0, Some(left));
+        begin_frame(1016);
+        assert_eq!(l.step_in(1, Some(right)).unwrap().x, 660.0, "there at once");
+        begin_frame(1032);
+        let y = l.step_in(1, Some(Rect::new(660.0, 220.0, 1170.0, 60.0))).unwrap().y;
+        assert!(y > 160.0 && y < 220.0, "inside a panel it glides: {y}");
+        begin_frame(1048);
+        assert_eq!(l.step_in(0, Some(left)).unwrap().x, 80.0, "and back");
     }
 
     #[test]

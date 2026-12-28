@@ -401,10 +401,12 @@ impl FeedScreen {
                 glass::pill_ground(p, b.rect, b.look, b.prominent);
             }
         }
-        // One lens for all of them, gliding from button to button.
-        let to = buttons.iter().find(|b| b.look.focused).map(|b| if b.tab { b.rect } else { glass::pill_lens(b.rect) });
+        // One lens, gliding from button to button inside a group: the actions, the tabs, the order.
+        let hot = buttons.iter().find(|b| b.look.focused);
+        let group = hot.map_or(0, |b| if b.tab { 1 } else if is_action(b.elem) { 2 } else { 3 });
+        let to = hot.map(|b| if b.tab { b.rect } else { glass::pill_lens(b.rect) });
         let mut l = self.lens.get();
-        let lens = if p.is_recording() { to } else { l.step(to) };
+        let lens = if p.is_recording() { to } else { l.step_in(group, to) };
         self.lens.set(l);
         if let Some(l) = lens {
             glass::lens(p, l, l.h / 2.0);
