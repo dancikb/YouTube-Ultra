@@ -291,7 +291,6 @@ pub enum UserAction {
     /// One of the bell's choices (`SUBSCRIPTION_NOTIFICATION_STATE_*`, as `options` name them)
     /// for a subscribed channel; "all" also keeps it on the Notifications list here.
     BellChoice { channel_id: String, name: String, state: String, label: String, options: Vec<yt_core::actions::NotificationOption> },
-    WatchLater(String),
     WatchLaterRemove(String),
     /// Every watched video out of Watch later.
     WatchLaterTidy,
@@ -3632,6 +3631,8 @@ impl AppRig {
         self.sb_ask = yt_core::ext::sponsorblock::SkipTracker::new(!s.sb_skip_once);
         self.sb_ask.min_duration_ms = s.sb_min_segment_ms as u64;
         self.sb_offer = None;
+        // Going back after a skip is for the video it was skipped in.
+        self.sb_unskip = None;
         self.highlight_for.clear();
         let memory = yt_core::memory::PlayerMemory::load();
         let channel = self.store.card_channel(&video_id);
@@ -3831,13 +3832,19 @@ fn run_action(session: &Mutex<Option<yt_core::session::Session>>, a: &UserAction
         }),
         // Sent apart (`Work::WatchLater`).
         UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy | UserAction::MoreTime(_) => Ok(String::new()),
-        UserAction::WatchLater(v) => with_session(session, |s| s.watch_later_add(v)).map(|_| "Saved to Watch later".to_string()),
         UserAction::Playlist { playlist_id, video_id, add } => with_session(session, |s| {
             if *add {
-                s.add_to_playlist(playlist_id, video_id).map(|_| "Added to playlist".to_string())
+                s.add_to_playlist(playlist_id, video_id)?;
             } else {
-                s.remove_from_playlist(playlist_id, video_id).map(|_| "Removed from playlist".to_string())
+                s.remove_from_playlist(playlist_id, video_id)?;
             }
+            Ok(match (playlist_id == yt_core::actions::WATCH_LATER, *add) {
+                (true, true) => "Saved to Watch later",
+                (true, false) => "Removed from Watch later",
+                (false, true) => "Added to playlist",
+                (false, false) => "Removed from playlist",
+            }
+            .to_string())
         }),
         UserAction::NewPlaylist { title, video_id } => with_session(session, |s| {
             s.create_playlist(title, yt_core::actions::Privacy::Private, &[video_id.as_str()])
@@ -4800,6 +4807,10 @@ impl Rig<YtHost> for AppRig {
                                 undo = Some(Undo::Playlist { playlist_id: playlist_id.clone(), video_id: video_id.clone(), set: *add });
                             }
                             o.contains = *add;
+                        }
+                        // Taken out: its card leaves the playlist's page at once, as with the card's own menu.
+                        if !*add {
+                            self.store.remove_playlist_cards(playlist_id, video_id);
                         }
                     }
                     _ => {}

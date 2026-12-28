@@ -14,6 +14,7 @@ use plx_ui::frame::Budget;
 use plx_ui::screen::{At, Dir, DrawFrame, Focusable, GroupSpec, Placed, RenderStrategy, Screen, Step};
 use plx_ui::Rect;
 use std::borrow::Cow;
+use yt_core::actions::WATCH_LATER;
 use yt_core::local_playlists::{Move, Video};
 use yt_core::model::Endpoint;
 
@@ -104,6 +105,9 @@ enum Act {
     SecondSubtitles,
     /// The length Home and Subscriptions are narrowed to.
     Length,
+    /// Save to Watch later, or take the video out (`saved`: it is there). `sure`: the page it is
+    /// on says so, whatever YouTube's list of playlists said before.
+    WatchLater { video: String, saved: bool, sure: bool },
     Comments(String),
     /// A time written in a comment: the video beside the comments jumps there.
     JumpTo(u64),
@@ -221,7 +225,7 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::User(UserAction::Rate(..)) => K::ThumbUp,
         Act::User(UserAction::WatchLaterRemove(_) | UserAction::WatchLaterTidy) => K::Trash,
         Act::MoreTime(_) | Act::Length => K::Clock,
-        Act::User(UserAction::WatchLater(_)) => K::Clock,
+        Act::WatchLater { saved, .. } => if *saved { K::Trash } else { K::Clock },
         Act::User(UserAction::Subscribe { .. }) => K::Subs,
         Act::User(_) => K::Info,
         Act::Comments(_) | Act::Replies(..) | Act::LiveChat => K::Chat,
@@ -273,6 +277,11 @@ pub struct MenuScreen {
     /// Opened over the player (a suggestion's menu): playing replaces the video that plays.
     over_player: bool,
     state: State,
+}
+
+fn watch_later_row(video: &str, saved: bool, sure: bool) -> (String, Act) {
+    let label = if saved { "Remove from Watch later" } else { "Save to Watch later" };
+    (tr(label).to_string(), Act::WatchLater { video: video.to_string(), saved, sure })
 }
 
 /// The playing video's quality choices: "Automatic" (the setting's maximum), then each quality
@@ -811,8 +820,13 @@ impl MenuScreen {
                 }
             }
             if let Some(v) = card.video_id() {
-                if !cx.views.store.kids {
-                    tagged.push(("watch_later", tr("Save to Watch later").to_string(), Act::User(UserAction::WatchLater(v.to_string()))));
+                let store = cx.views.store;
+                if !store.kids {
+                    let on_page = store.playlist_of_card(elem).is_some_and(|(pl, _)| pl == WATCH_LATER);
+                    let said = || card.item.menu.iter().any(|m| m.kind == yt_core::actions::MenuKind::RemoveFromWatchLater);
+                    let saved = on_page || store.in_watch_later(v).unwrap_or_else(said);
+                    let (l, a) = watch_later_row(v, saved, on_page);
+                    tagged.push(("watch_later", l, a));
                 }
                 // The card's own download on the Downloads tab, else the video's.
                 let dl = &cx.views.store.downloads;
@@ -833,8 +847,13 @@ impl MenuScreen {
             }
             // The card's own YouTube menu (Not interested, Don't recommend channel, Remove from
             // history, ...). Lazy "More" panels and plain navigation entries are left out.
+            let toggles = !cx.views.store.settings.card_menu_hidden.iter().any(|h| h == "watch_later") && tagged.iter().any(|t| t.0 == "watch_later");
             for m in &card.item.menu {
                 use yt_core::actions::{MenuCommand, MenuKind};
+                // The row above does it already (#92).
+                if m.kind == MenuKind::RemoveFromWatchLater && toggles {
+                    continue;
+                }
                 let useful = matches!(
                     m.kind,
                     MenuKind::NotInterested
@@ -845,6 +864,15 @@ impl MenuScreen {
                 ) || matches!(m.command, MenuCommand::Feedback { .. });
                 if useful && !m.label.is_empty() {
                     tagged.push(("youtube", tr(&m.label).to_string(), Act::User(UserAction::Menu(m.clone()))));
+                }
+            }
+            // A long playlist's later cards come without YouTube's "Remove from": the app's own (#92).
+            if let (Some(v), Some((pl, true))) = (card.video_id(), cx.views.store.playlist_of_card(elem)) {
+                use yt_core::actions::MenuKind;
+                let has = card.item.menu.iter().any(|m| matches!(m.kind, MenuKind::RemoveFromPlaylist | MenuKind::RemoveFromWatchLater));
+                if !has && !(pl == WATCH_LATER && toggles) {
+                    let a = UserAction::Playlist { playlist_id: pl.to_string(), video_id: v.to_string(), add: false };
+                    tagged.push(("youtube", tr("Remove from this playlist").to_string(), Act::User(a)));
                 }
             }
             if let Some(url) = super::share::link_of(&card.item, card.video_id()).filter(|_| !cx.views.store.settings.child_mode && !cx.views.store.kids) {
@@ -1144,7 +1172,7 @@ impl MenuScreen {
                     Act::User(UserAction::Subscribe { channel_id: st.channel_id.clone(), subscribe: !subscribed }),
                 ));
             }
-            acts.push((tr("Save to Watch later").to_string(), Act::User(UserAction::WatchLater(st.video_id.clone()))));
+            acts.push(watch_later_row(&st.video_id, cx.views.store.in_watch_later(&st.video_id).unwrap_or(false), false));
         }
         if !st.video_id.is_empty() {
             acts.push((tr("Save to playlist\u{2026}").to_string(), Act::PickPlaylist(super::player::playing_video(st))));
@@ -1462,7 +1490,7 @@ impl MenuScreen {
             Act::SectionHide(key) => {
                 let key = key.clone();
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.sections.retain(|k| *k != key)))));
-                fx.push(Fx::App(YtFx::Toast(tr("Hidden (Settings \u{203A} Interface brings it back)").to_string())));
+                fx.push(Fx::App(YtFx::Toast(tr("Hidden (Settings \u{203A} Tabs brings it back)").to_string())));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::MarkWatched(ids, watched) => {
@@ -1604,6 +1632,10 @@ impl MenuScreen {
             Act::User(a) => {
                 fx.push(Fx::App(YtFx::Act(a.clone())));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::WatchLater { video, saved, .. } => {
+                let a = UserAction::Playlist { playlist_id: WATCH_LATER.to_string(), video_id: video.clone(), add: !saved };
+                self.run(&Act::User(a), dir, cx, fx);
             }
             Act::PickPlaylist(v) => {
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
@@ -1839,6 +1871,18 @@ impl MenuScreen {
             None => self.refocus.set(fresh.refocus.take()),
         }
     }
+
+    /// The Watch later row once YouTube has said whether the video is there: same place, so the
+    /// focus stays.
+    fn refresh_watch_later(&mut self, store: &crate::store::Store) {
+        for row in self.acts.iter_mut() {
+            if let Act::WatchLater { video, saved, sure: false } = &row.1 {
+                if let Some(now) = store.in_watch_later(video).filter(|now| now != saved) {
+                    *row = watch_later_row(video, now, false);
+                }
+            }
+        }
+    }
 }
 
 impl Machine<YtHost> for MenuScreen {
@@ -1851,6 +1895,16 @@ impl Machine<YtHost> for MenuScreen {
                 // screen that asked, and only the picker rebuilds its rows with it.
                 if let Some(v) = self.picker_for.as_ref().filter(|_| cx.views.store.full_account()) {
                     fx.push(Fx::App(YtFx::LoadPlaylists(v.video_id.clone())));
+                }
+                // Whether the video is in Watch later already, asked once per video: the row
+                // changes when the answer comes (`refresh_watch_later`).
+                let store = cx.views.store;
+                let ask = self.acts.iter().find_map(|(_, a)| match a {
+                    Act::WatchLater { video, sure: false, .. } => Some(video),
+                    _ => None,
+                });
+                if let Some(v) = ask.filter(|v| store.full_account() && store.in_watch_later(v).is_none()) {
+                    fx.push(Fx::App(YtFx::LoadPlaylists(v.clone())));
                 }
             }
             ScreenEvent::Unmount => {
@@ -1992,6 +2046,7 @@ impl Screen<YtHost> for MenuScreen {
     }
     fn prepare(&mut self, _b: &mut Budget, cx: &Cx<'_, YtHost>) {
         self.refresh_picker(cx);
+        self.refresh_watch_later(cx.views.store);
     }
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
@@ -2039,6 +2094,27 @@ mod tests {
         assert!(!repeats(&Act::VideoDetails));
         assert!(!repeats(&Act::Bell));
         assert!(repeats(&Act::SubSize));
+    }
+
+    #[test]
+    fn the_watch_later_row_follows_youtubes_answer() {
+        let mut st = crate::store::Store::new(Settings::default());
+        let mut m = MenuScreen::make(EntryId(1), String::new(), vec![(String::new(), Act::Close), watch_later_row("v", false, false)]);
+        let saved = |m: &MenuScreen| matches!(m.acts[1].1, Act::WatchLater { saved: true, .. });
+        let answer = |contains| vec![yt_core::actions::PlaylistOption { playlist_id: WATCH_LATER.into(), title: String::new(), contains, privacy: None }];
+        m.refresh_watch_later(&st);
+        assert!(!saved(&m), "not known yet");
+        st.playlist_options.insert("v".into(), answer(true));
+        m.refresh_watch_later(&st);
+        assert!(saved(&m));
+        // On Watch later's own page the page is right, not an older answer.
+        st.playlist_options.insert("v".into(), answer(false));
+        m.acts[1] = watch_later_row("v", true, true);
+        m.refresh_watch_later(&st);
+        assert!(saved(&m));
+        // A failed answer says nothing.
+        st.playlist_options.insert("v".into(), Vec::new());
+        assert_eq!(st.in_watch_later("v"), None);
     }
 
     const VALUED: [Act; 7] = [Act::Length, Act::MaxQuality, Act::SubSize, Act::SubColor, Act::SubFont, Act::SubStyle, Act::RepeatMode];

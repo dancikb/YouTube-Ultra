@@ -144,7 +144,7 @@ impl Section {
     /// the viewer took out of it is not opened on its own.
     pub fn boot(key: &str, s: &crate::settings::Settings, signed_in: bool, kids: bool) -> Section {
         match Section::from_key(key) {
-            Some(sec) if sec.allowed(signed_in, crate::approved::child(s), kids) && (!sec.needs_account() || s.sections.iter().any(|k| k == sec.key())) => sec,
+            Some(sec) if sec.allowed(signed_in, crate::approved::child(s), kids) && (sec != Section::Notifications || s.sections.iter().any(|k| k == sec.key())) => sec,
             _ => Section::Home,
         }
     }
@@ -772,6 +772,27 @@ impl Store {
         at..at + n
     }
 
+    /// The YouTube playlist whose page card `elem` is on ("VL" taken off), and whether it is the
+    /// user's own: YouTube gives the page's first cards a "Remove from" item then, the later ones not.
+    pub fn playlist_of_card(&self, elem: u32) -> Option<(&str, bool)> {
+        use yt_core::actions::MenuKind;
+        self.feeds.iter().find_map(|(k, f)| {
+            let FeedKey::Browse { id, .. } = k else { return None };
+            let pl = id.strip_prefix("VL")?;
+            f.cards.iter().any(|c| c.elem == elem).then(|| {
+                let own = |m: &yt_core::actions::MenuAction| matches!(m.kind, MenuKind::RemoveFromPlaylist | MenuKind::RemoveFromWatchLater);
+                (pl, pl == yt_core::actions::WATCH_LATER || f.cards.iter().any(|c| c.item.menu.iter().any(own)))
+            })
+        })
+    }
+
+    /// The video is in Watch later, as YouTube last said and the app has changed since; None: not
+    /// known (never asked, or the answer failed).
+    pub fn in_watch_later(&self, video_id: &str) -> Option<bool> {
+        let l = self.playlist_options.get(video_id).filter(|l| !l.is_empty())?;
+        Some(l.iter().any(|o| o.playlist_id == yt_core::actions::WATCH_LATER && o.contains))
+    }
+
     /// The card is in Home's "Continue watching" row.
     pub fn in_continue_row(&self, elem: u32) -> bool {
         let Some(f) = self.feeds.get(&FeedKey::Section(Section::Home)).filter(|f| f.continue_row) else { return false };
@@ -812,8 +833,23 @@ impl Store {
 
     /// These videos are out of Watch later: their cards leave its page.
     pub fn out_of_watch_later(&mut self, ids: &[String]) {
-        for (_, f) in self.feeds.iter_mut().filter(|(k, _)| crate::watch_later::is_page(k)) {
-            while let Some(i) = f.cards.iter().position(|c| ids.contains(&c.item.id)) {
+        for id in ids {
+            self.remove_playlist_cards(yt_core::actions::WATCH_LATER, id);
+            // The menus' "Remove from Watch later" goes back to "Save to" (`in_watch_later`).
+            for o in self.playlist_options.get_mut(id).into_iter().flatten().filter(|o| o.playlist_id == yt_core::actions::WATCH_LATER) {
+                o.contains = false;
+            }
+        }
+    }
+
+    /// Takes a video's cards out of the pages of the playlist it was removed from (#93).
+    pub fn remove_playlist_cards(&mut self, playlist_id: &str, video_id: &str) {
+        for (k, f) in self.feeds.iter_mut() {
+            let FeedKey::Browse { id, .. } = k else { continue };
+            if id.strip_prefix("VL").unwrap_or(id) != playlist_id {
+                continue;
+            }
+            while let Some(i) = f.cards.iter().position(|c| c.video_id() == Some(video_id)) {
                 f.remove_card(i);
                 f.gen += 1;
             }
@@ -1383,6 +1419,42 @@ mod tests {
     }
 
     #[test]
+    fn a_video_taken_out_of_a_playlist_leaves_only_that_playlists_page() {
+        let mut st = Store::new(Settings::default());
+        let (wl, other, home) = (FeedKey::browse("VLWL", None), FeedKey::browse("VLPL1", None), FeedKey::Section(Section::Home));
+        for k in [&wl, &other, &home] {
+            st.apply(k, home_page(), false);
+        }
+        let gen = st.feed(&wl).unwrap().gen;
+        st.remove_playlist_cards("WL", "b");
+        let shown = |k: &FeedKey| st.cards(k).iter().map(|c| c.item.id.clone()).collect::<Vec<_>>();
+        assert_eq!(shown(&wl), ["a", "c", "d", "e"]);
+        assert_eq!(st.feed(&wl).unwrap().shelves[1].range, 2..4, "the rows stay in step");
+        assert_ne!(st.feed(&wl).unwrap().gen, gen);
+        assert_eq!(shown(&other).len(), 5);
+        assert_eq!(shown(&home).len(), 5);
+    }
+
+    #[test]
+    fn a_card_knows_the_playlist_page_it_is_on() {
+        use yt_core::actions::{MenuAction, MenuCommand, MenuKind};
+        let mut st = Store::new(Settings::default());
+        let (wl, mine, other, home) = (FeedKey::browse("VLWL", None), FeedKey::browse("VLPL1", None), FeedKey::browse("VLPL2", None), FeedKey::Section(Section::Home));
+        for k in [&wl, &other, &home] {
+            st.apply(k, home_page(), false);
+        }
+        // Only the first card has YouTube's "Remove from": the playlist is the user's all the same.
+        let mut p = home_page();
+        p.shelves[0].items[0].menu = vec![MenuAction { kind: MenuKind::RemoveFromPlaylist, label: "Remove from Mine".into(), command: MenuCommand::None }];
+        st.apply(&mine, p, false);
+        let last = |k: &FeedKey| st.playlist_of_card(st.cards(k).last().unwrap().elem);
+        assert_eq!(last(&wl), Some(("WL", true)));
+        assert_eq!(last(&mine), Some(("PL1", true)));
+        assert_eq!(last(&other), Some(("PL2", false)));
+        assert_eq!(last(&home), None);
+    }
+
+    #[test]
     fn members_only_videos_go_when_the_filter_is_on() {
         let page = || {
             let mut p = home_page();
@@ -1784,6 +1856,10 @@ mod tests {
         assert_eq!(Section::boot("notifications", &s, true, false), Section::Home, "turned off");
         // Other sections open as before, in the sidebar or not.
         assert_eq!(Section::boot("music", &s, false, false), Section::Music);
+        // "My videos" is opened from the "More" sheet too, without a tab of its own.
+        assert!(!s.sections.iter().any(|k| k == "my_videos"));
+        assert_eq!(Section::boot("my_videos", &s, true, false), Section::MyVideos);
+        assert_eq!(Section::boot("my_videos", &s, false, false), Section::Home, "signed out");
         assert_eq!(Section::boot("nonsense", &s, true, false), Section::Home);
         assert_eq!(Section::boot("music", &s, true, true), Section::Home, "a kids profile");
     }

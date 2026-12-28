@@ -301,11 +301,13 @@ impl PlayerScreen {
             self.cells = cells;
         }
         self.draw_time(p, m, cx, free, compact);
-        self.draw_bar(p, cx);
+        let seek_top = self.draw_bar(p, m, cx);
         if !compact {
             self.draw_peek(p, m, cx);
         }
-        common::toast_at(p, cx, if compact { 760.0 } else { 664.0 });
+        // Over the chapter's name and the frame while seeking.
+        let toast_y = if compact { 760.0 } else { 664.0 };
+        common::toast_at(p, cx, seek_top.map_or(toast_y, |top| toast_y.min(top - 90.0)));
     }
 
     /// The channel's picture, the title and the line under it: channel, views, age; under that
@@ -482,8 +484,9 @@ impl PlayerScreen {
 
     /// The seek bar: red, one piece per chapter, SponsorBlock's segments in their colours, the
     /// most replayed curve on it; thicker with a knob while it has the focus. Over it the
-    /// storyboard's frame while seeking.
-    fn draw_bar(&self, p: plx_ui::Painter, cx: &Cx<'_, YtHost>) {
+    /// storyboard's frame while seeking, with the chapter's name on top. Returns the top edge of
+    /// that name.
+    fn draw_bar(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) -> Option<f32> {
         let st = cx.views.player;
         let s = &cx.views.store.settings;
         let ex = &st.extras;
@@ -528,8 +531,12 @@ impl PlayerScreen {
             ui::fill(p, Rect::new(head - 8.0, BAR_Y - 8.0, 16.0, 16.0), 8.0, ui::accent());
         }
         if st.duration_ms > 0 && cx.views.now_ms < self.preview_until {
-            storyboard_preview(p, st, self.seek_target.unwrap_or(st.position_ms), Rect::new(bar.x, ROW_Y + 20.0, bar.w, h), frac);
+            let at = self.seek_target.unwrap_or(st.position_ms);
+            let over = Rect::new(bar.x, ROW_Y + 20.0, bar.w, h);
+            // Without a frame the name beside the time says it alone.
+            return storyboard_preview(p, st, at, over, frac).and_then(|top| seek_chapter(p, m, st, at, over, frac, top));
         }
+        None
     }
 
     /// What is below the seek bar peeks in at the foot of the screen: the queue, the playlist

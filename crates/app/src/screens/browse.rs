@@ -558,8 +558,7 @@ impl BrowseScreen {
             }
             NavItem::Account => {
                 let store = &cx.views.store;
-                if store.settings.account_one_press && !store.accounts.is_empty() {
-                    super::accounts::switch_to_next(cx, fx);
+                if store.settings.account_one_press && !store.accounts.is_empty() && super::accounts::switch_to_next(cx, fx) {
                     return;
                 }
                 // A drop-down of the accounts and Guest (back to one of them, #79); a held OK opens
@@ -803,6 +802,8 @@ impl Machine<YtHost> for BrowseScreen {
         // Picked in the "More" sheet: shown, with the focus in its cards.
         if let Some(s) = PICKED.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.switch(s, cx, fx);
+            // Loaded again, as OK on a tab does (a load already under way is not repeated).
+            fx.push(Fx::App(YtFx::Load(self.key())));
             self.nav_open.set(false);
             self.focus_req.set(self.way_down(cx));
         }
