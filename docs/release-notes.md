@@ -1,29 +1,6 @@
-- Changed: YouTube Ultra has a new ID, so 1.1 and older cannot update to this version by themselves. Install it once by hand (the Homebrew Channel repository stays the same), sign in, then remove the old app. To keep your settings, back them up to a USB drive in the old app first and restore them in the new one. Videos downloaded to the TV have to be downloaded again
-- Fixed: the TV's "Screen off" option in the quick settings works while YouTube Ultra is open
-- New: search inside a channel, from the channel's page
-- New: blocked words hide videos with a word or phrase in their title (Settings > Content filters)
-- New: only short, medium or long videos on Home and Subscriptions, if you like
-- New: a daily watch limit, for each account its own; in child mode and on YouTube Kids profiles no time can be added
-- New: "Approved channels only", for child mode: nothing but the channels you approved
-- New: Watch later can clean itself up when a video ends, and "Remove all watched videos" empties out the rest
-- New: "Go live" jumps back to the live edge of a stream
-- New: the chat replay of finished live streams
-- New: subtitles in two languages at once
-- New: the newest videos of chosen channels download by themselves while the app is open
-- Fixed: video previews on the focused card now play. They are on by default (Settings > Home & feed switches them off)
-- Changed: a preview starts at most 10 seconds into the video
-- Changed: the problem report now says why a preview did not play
-- New: while seeking, the title of the chapter you are seeking to is shown above the preview picture
-- Fixed: a video removed from the open playlist with "Save to playlist…" now disappears from the page right away
-- New: "Save to Watch later" in the menus turns into "Remove from Watch later" when the video is already there
-- New: every video on the page of one of your own playlists can be removed from that playlist, also far down a long one
-- New: a setting to "Hide the guest in the account switcher", off by default
-- New: Left closes the player's chapter list too, as Back does
-- Changed: the setting for switching accounts with one press now says that holding OK opens the list
-- New: every account has its own settings, the guest too. All start with the settings you have now, and a backup keeps them all. Options that belong to the TV (picture quality, downloads, network, the settings PIN) are marked "All accounts"
-- New: with a settings PIN, switching away from an account with child mode or a watch limit asks for the PIN
-- Fixed: after picking another account in the drop-down, the page could keep showing the loading circle
-- Changed: channel pages have a new look, with the banner, the round profile picture, the name, handle, subscribers, number of videos and description, and tabs for Home, Videos, Shorts, Live and Playlists
-- Fixed: a playlist opened from a channel shows its name
-- Fixed: "My videos" opened from the More list no longer jumps to Home, and a page picked there loads again
-- Fixed: OK after a SponsorBlock skip at the end of a video no longer seeks in the next video
+- New: a video opens out of its card. The card's picture grows to the whole screen and stays until playback starts, and Back takes it back into the card
+- New: pages slide when you switch tabs, and their cards come in one after the other
+- New: menus grow out of the button or card you pressed
+- New: "Motion" (Settings > Appearance) sets how much moves: still, calm, lively or bouncy
+- New: the background colour "aura" follows the picture of the focused video
+- New: "Frame meter" (Settings > Appearance) shows how smooth the last movement was
