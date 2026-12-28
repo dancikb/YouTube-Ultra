@@ -5,6 +5,7 @@
 
 mod ai_channels;
 mod audio_only;
+mod aura;
 mod ambient;
 mod approved;
 mod auto_download;
@@ -18,6 +19,7 @@ mod flavor; // the normal or the experimental app
 mod feed;
 #[cfg_attr(feature = "sim", allow(dead_code))] // used by the TV-only feed engine
 mod feed_rules;
+mod frame_meter;
 mod glass;
 mod host;
 mod images;
@@ -33,11 +35,13 @@ mod saver;
 #[cfg(not(feature = "sim"))]
 mod voice;
 mod lounge;
+mod motion;
 mod net;
 #[cfg_attr(feature = "sim", allow(dead_code))] // applied by the TV player only
 mod loudness;
 mod mini;
 mod next_up;
+mod opening;
 mod play_queue;
 mod playback_rules;
 mod problem_report;
@@ -366,6 +370,7 @@ fn main() {
         let mut input_echo = 0u8;
         let mut clock_minute = 0u64;
         let mut perf = Perf::default();
+        let mut frames = frame_meter::Overlay::default();
         let mut splash = festive::Splash::default();
         // A key pressed over the hat is not released yet.
         let mut pointer_at: Option<(f32, f32)> = None;
@@ -1125,6 +1130,12 @@ fn main() {
                 rig.mini.focus(now);
                 ui::animating();
             }
+            // What a menu opened now would grow out of (the player notes its own button).
+            if d.surfaces_up().is_empty() && d.top_screen().map(|s| s.name()) != Some("player") {
+                let at = d.focus();
+                motion::note_opener(at.and_then(|k| d.input.hit.front().iter().find(|s| s.key == k).map(|s| s.rect)));
+            }
+            opening::frame(&rig.player_view, d.top_screen().map(|s| s.name()), now);
             // Video previews (Settings > Home & feed): after this pass's navigation, before the draw.
             preview::frame(
                 &preview::Scene {
@@ -1138,6 +1149,9 @@ fn main() {
             );
             plx_ui::tex::note_queued(&mut d.budget);
 
+            if rig.store.settings.frame_meter && frames.due(now_us()) {
+                ui::animating();
+            }
             let present = foreground && !blanked && (r.presented || had_input || input_echo > 0 || ui::take_animating() || plx_machine::idle::should_present(now) || plx_ui::tex::has_pending());
             // Simulator: a requested screenshot forces a full draw of the current state.
             #[cfg(feature = "sim")]
@@ -1181,6 +1195,7 @@ fn main() {
                 });
                 preview::punch();
                 mini_draw(&rig);
+                opening::draw_over(now);
                 // (On the whole screen, as the TV's launch picture was: not in "Screen size".)
                 let (mut fw, mut fh) = (0, 0);
                 sdl::SDL_GL_GetDrawableSize(win, &mut fw, &mut fh);
@@ -1188,6 +1203,9 @@ fn main() {
                 splash.draw(&rig.store, pressed || !matches!(top, None | Some("browse")) || !d.surfaces_up().is_empty(), now);
                 sdl::glViewport(x, y, w, h);
                 tvhealth::draw();
+                if rig.store.settings.frame_meter {
+                    frames.draw(now_us());
+                }
                 #[cfg(feature = "sim")]
                 if let Some(r) = remote.as_mut() {
                     let (mut dw, mut dh) = (0, 0);
@@ -1204,6 +1222,7 @@ fn main() {
                     wl::clear_opaque_region();
                 }
                 sdl::SDL_GL_SwapWindow(win);
+                frames.frame(now_us());
                 plx_gfx::gfx::blur_frame_end();
                 plx_gfx::gfx::region_frame_end();
                 plx_gfx::gfx::snapshot_frame_end();

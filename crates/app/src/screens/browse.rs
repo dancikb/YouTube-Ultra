@@ -9,6 +9,7 @@ use super::common;
 use crate::host::{YtArg, YtFx, YtHost, YtMsg};
 use crate::store::{FeedKey, Section};
 use crate::glass::{self, Look};
+use crate::motion;
 use crate::ui::{self, icon, CardsSrc};
 use plx_machine::machine::{Canon, Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, LogicalState, Machine, NavOp, ScreenEvent};
 use plx_ui::card_row::RowStyle;
@@ -137,7 +138,7 @@ impl StackPage<YtHost> for Rows {
         if let Some(row) = f.cx.views.store.feed(&self.key).and_then(|fd| fd.shelves.get(k & !SHORTS)) {
             // An untitled row in a titled page reads as YouTube's own suggestions (as SmartTube).
             let title = if row.title.is_empty() { crate::i18n::tr("Suggestions") } else { row.title.as_str() };
-            ui::text(f.painter, title, LEFT, r.y + 6.0, 31, ui::WHITE, ui::ALIGN_LEFT, true);
+            ui::text(motion::with_cards(f.painter, r), title, LEFT, r.y + 6.0, 31, ui::WHITE, ui::ALIGN_LEFT, true);
         }
     }
 }
@@ -252,6 +253,19 @@ pub struct BrowseScreen {
     subs_seek_seen: u32,
     /// `Store::groups_rev` this screen last saw.
     groups_rev_seen: u32,
+    /// The cards coming in, and the tab they take the place of on its way out.
+    arrival: motion::Arrival,
+    leaving: Option<Leaving>,
+}
+
+/// The page of the tab just left.
+struct Leaving {
+    grid: Grid,
+    stack: Stack<usize>,
+    rows: Rows,
+    /// The new tab is to its right.
+    right: bool,
+    clock: motion::Clock,
 }
 
 fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
@@ -333,6 +347,8 @@ impl BrowseScreen {
             reveal_ticks: 0,
             subs_seek_seen: store.subs_seek.0,
             groups_rev_seen: store.groups_rev,
+            arrival: Default::default(),
+            leaving: None,
         }
     }
 
@@ -473,14 +489,47 @@ impl BrowseScreen {
         self.content_last.set(0);
     }
 
+    /// [`Self::relayout`] for another tab: the page moves the way the viewer went along the bar,
+    /// from the tab at `from`.
+    fn slide(&mut self, from: usize, cx: &Cx<'_, YtHost>) {
+        let to = self.shown_index(&nav_items(cx));
+        let right = (to != from).then_some(to > from);
+        let (key, shorts) = (self.key(), self.shorts_page());
+        let grid = std::mem::replace(&mut self.grid, Grid::new(self.entry, spec(shorts)));
+        let stack = std::mem::replace(&mut self.stack, Stack::new(self.entry));
+        let rows = std::mem::replace(&mut self.rows, Rows { key });
+        self.relayout();
+        self.leaving = right.filter(|_| motion::level() != motion::Level::Still).map(|right| Leaving { grid, stack, rows, right, clock: Default::default() });
+        self.arrival.switched(right);
+    }
+
+    /// The tab just left, on its way out under the one coming in.
+    fn draw_leaving(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
+        let (cx, Some(l)) = (f.cx, &mut self.leaving) else { return };
+        let Some(p) = motion::going_out(f.painter, l.right, &mut l.clock, cx.views.now_ms) else {
+            self.leaving = None;
+            return;
+        };
+        let Some(feed) = cx.views.store.feed(&l.rows.key) else { return };
+        // A frame of its own: nothing on it can be pressed.
+        let mut gone = DrawFrame::new(cx, p);
+        ui::reset_focused_caption();
+        if feed.has_rows() {
+            Part::draw(&mut l.stack.view(&l.rows), &mut gone, Rect::new(0.0, 0.0, 1920.0, 1080.0));
+        } else if !feed.cards.is_empty() {
+            l.grid.draw(&mut gone, p, &CardsSrc { cards: &feed.cards, more: false });
+        }
+    }
+
     /// Shows a pinned item in place of the section.
     fn show_feed(&mut self, shown: (FeedKey, String), cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         if self.shown.as_ref().is_some_and(|(k, _)| *k == shown.0) {
             return;
         }
+        let from = self.shown_index(&nav_items(cx));
         self.state = State(format!("{:?}", shown.0));
         self.shown = Some(shown);
-        self.relayout();
+        self.slide(from, cx);
         if cx.views.store.feed(&self.key()).is_none_or(|f| f.error.is_some()) {
             fx.push(Fx::App(YtFx::Load(self.key())));
         }
@@ -496,10 +545,11 @@ impl BrowseScreen {
         if section == self.section && self.shown.is_none() {
             return;
         }
+        let from = self.shown_index(&nav_items(cx));
         self.section = section;
         self.shown = None;
         self.state = State(section.key().into());
-        self.relayout();
+        self.slide(from, cx);
         // Not loaded yet, or it failed (the network was down): load it now.
         if cx.views.store.feed(&self.key()).is_none_or(|f| f.error.is_some()) {
             fx.push(Fx::App(YtFx::Load(self.key())));
@@ -1190,7 +1240,9 @@ impl Screen<YtHost> for BrowseScreen {
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
         let cx = f.cx;
+        self.draw_leaving(f);
         // Content
+        let coming = self.arrival.draw(!self.src(cx).cards.is_empty(), cx.views.now_ms);
         let feed = cx.views.store.feed(&self.key());
         let src = self.src(cx);
         ui::PAGE_SCROLLS.store(self.rows_mode(cx) && !self.on_nav(cx), std::sync::atomic::Ordering::Relaxed);
@@ -1199,7 +1251,9 @@ impl Screen<YtHost> for BrowseScreen {
             ui::reset_focused_caption();
             Part::draw(&mut view, f, Rect::new(0.0, 0.0, 1920.0, 1080.0));
             ui::draw_focused_caption(p, f.measure, 20.0);
-            ui::draw_row_arrows(p, LEFT, 1920.0 - LEFT);
+            if coming.is_none() {
+                ui::draw_row_arrows(p, LEFT, 1920.0 - LEFT);
+            }
             view.record_stops(f);
         } else if src.cards.is_empty() {
             let empty = if self.key() == FeedKey::Section(Section::Channels) && !cx.views.store.signed_in {
@@ -1216,6 +1270,7 @@ impl Screen<YtHost> for BrowseScreen {
             ui::draw_focused_caption(p, f.measure, 20.0);
             self.grid.record_stops(f, p, &src);
         }
+        drop(coming);
         // The bar, over whatever scrolls under it.
         glass::top_shade(p, BAR_Y + BAR_H + 44.0);
         common::logo(p, LEFT, BAR_Y + (BAR_H - 40.0) / 2.0);

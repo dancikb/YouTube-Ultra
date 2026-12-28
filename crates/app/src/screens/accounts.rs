@@ -125,6 +125,7 @@ pub struct AccountsScreen {
     /// The full page (switch, add, remove) or the drop-down under the bar's account button (the
     /// accounts only; switching at once).
     manage: bool,
+    grow: crate::motion::Sheet,
 }
 
 impl AccountsScreen {
@@ -170,6 +171,7 @@ impl AccountsScreen {
             list: VList { entry, group: G, base: BASE, rect: Rect::new(460.0, 220.0, 1000.0, 792.0), row_h: 66.0, text_size: 28, top: Default::default() },
             confirm_remove: None,
             manage,
+            grow: Default::default(),
         }
     }
 }
@@ -276,10 +278,11 @@ impl Screen<YtHost> for AccountsScreen {
         let p = f.painter;
         let cx = f.cx;
         if !self.manage {
-            crate::glass::scrim(p, 0.25);
-            crate::glass::panel(p, self.sheet(), 36.0);
+            let crate::motion::Drawn { glass: (gp, gr, gs), inside, dim } = self.grow.draw(p, self.sheet(), f.page_alpha, cx.views.now_ms);
+            crate::glass::scrim(p, 0.25 * dim);
+            crate::glass::panel(gp, gr, 36.0 * gs);
             let rows: Vec<Row> = rows_of(cx, false).into_iter().map(|r| r.0).collect();
-            self.list.draw(p, f.measure, &rows, self.list.focused(cx, rows.len()));
+            self.list.draw(inside, f.measure, &rows, self.list.focused(cx, rows.len()));
             self.list.stops(f, rows.len());
             super::common::toast(p, cx);
             return;

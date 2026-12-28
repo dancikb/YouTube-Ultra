@@ -2346,6 +2346,26 @@ fn shadow_bands(quad: [f32; 4], inner: Option<[f32; 4]>, scale: f32) -> ([[f32; 
     }
 }
 
+/// ytnative: "Motion: Still". Every spring is at its target after one step: nothing glides.
+thread_local! {
+    static STILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn set_still(on: bool) {
+    STILL.set(on);
+}
+
+fn still(pos: *mut f32, vel: *mut f32, target: f32) -> bool {
+    if !STILL.get() { return false; }
+    unsafe {
+        // The frame that shows the change is owed; the ones after it are not.
+        if *pos != target || *vel != 0.0 { plx_machine::idle::note_motion(); }
+        *pos = target;
+        *vel = 0.0;
+    }
+    true
+}
+
 /// Critically-damped spring step — the **exact analytic** solution of `x'' + 2ω·x' + ω²·x = 0`
 /// (ω = √k, offset `x = pos − target`) integrated over `dt`.
 ///
@@ -2359,6 +2379,7 @@ fn shadow_bands(quad: [f32; 4], inner: Option<[f32; 4]>, scale: f32) -> ([[f32; 
 ///
 /// `x(t) = (x₀ + (v₀ + ω·x₀)·t)·e^(−ω·t)`, and its derivative for the velocity.
 pub fn spring(pos: *mut f32, vel: *mut f32, target: f32, k: f32, dt: f32) {
+    if still(pos, vel, target) { return; }
     unsafe {
         let w = k.sqrt(); // natural frequency; critical damping is c = 2ω
         let e = plx_machine::motion::exp(-w * dt); // this crate's exp: what a recording can replay
@@ -2382,6 +2403,7 @@ pub fn spring(pos: *mut f32, vel: *mut f32, target: f32, k: f32, dt: f32) {
 ///
 /// `x(t) = e^(−ζω·t)·(A·cos(ω_d·t) + B·sin(ω_d·t))`, ω_d = ω·√(1−ζ²), A = x₀, B = (v₀ + ζω·x₀)/ω_d.
 pub fn spring_zeta(pos: *mut f32, vel: *mut f32, target: f32, k: f32, zeta: f32, dt: f32) {
+    if still(pos, vel, target) { return; }
     unsafe {
         let w = k.sqrt();
         let z = zeta.clamp(0.0, 0.999); // guard the ω_d = 0 singularity at critical/over-damping

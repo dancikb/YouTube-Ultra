@@ -105,6 +105,7 @@ pub struct FeedScreen {
     key: FeedKey,
     grid: Grid,
     state: State,
+    arrival: crate::motion::Arrival,
 }
 
 /// One pill on the line under the title.
@@ -122,7 +123,7 @@ struct Button {
 impl FeedScreen {
     pub fn new(entry: EntryId, key: FeedKey) -> Self {
         let top = grid_top(&key);
-        FeedScreen { entry, state: State(format!("{key:?}")), key, grid: Grid::new(entry, spec(top)) }
+        FeedScreen { entry, state: State(format!("{key:?}")), key, grid: Grid::new(entry, spec(top)), arrival: Default::default() }
     }
     /// OK (or the Play key) on card `e`: a "Play next" video plays from the queue, a playlist's
     /// video with the playlist after it, any other video with the list after it; the rest opens.
@@ -605,11 +606,14 @@ impl Screen<YtHost> for FeedScreen {
             }
         }
         if src.cards.is_empty() {
+            self.arrival.draw(false, cx.views.now_ms);
             common::empty_state(p, f.measure, cx.views.store.feed(&self.key), common::empty_text(&self.key), Rect::new(LEFT, 170.0, 1920.0 - 2.0 * LEFT, 800.0), cx.views.now_ms);
         } else {
             ui::reset_focused_caption();
+            let coming = self.arrival.draw(true, cx.views.now_ms);
             self.grid.draw(f, p, &src);
             ui::draw_focused_caption(p, f.measure, 20.0);
+            drop(coming);
             self.grid.record_stops(f, p, &src);
         }
         self.draw_head(f);

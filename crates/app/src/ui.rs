@@ -90,8 +90,8 @@ pub fn set_titles_under(on: bool) {
 
 thread_local! {
     /// The focused card's caption, deferred to the end of the page draw: (card rect on screen,
-    /// title, detail).
-    static FOCUSED_CAPTION: std::cell::RefCell<Option<(Rect, f32, String, String)>> = const { std::cell::RefCell::new(None) };
+    /// width at rest, title, detail, the card's opacity).
+    static FOCUSED_CAPTION: std::cell::RefCell<Option<(Rect, f32, String, String, f32)>> = const { std::cell::RefCell::new(None) };
     /// Marquee clocks, one per line (card title, card detail, player title, player chapter):
     /// (text it runs for, its clock).
     static MARQUEE: std::cell::RefCell<[(String, Option<GlideClock>); 6]> = const {
@@ -162,10 +162,11 @@ pub fn reset_focused_caption() {
 /// pop. The text keeps exactly the line breaks the card had before it was focused (they are made at the card's resting width), so focusing never re-wraps a title; only a title too long for its
 /// two lines glides its second line, and a single word too long for the card glides its first.
 pub fn draw_focused_caption(p: Painter, m: &dyn plx_machine::machine::Measure, _min_x: f32) {
-    let Some((r, w0, title, detail)) = FOCUSED_CAPTION.with(|f| f.borrow_mut().take()) else { return };
+    let Some((r, w0, title, detail, a)) = FOCUSED_CAPTION.with(|f| f.borrow_mut().take()) else { return };
     if !titles_under() {
         return;
     }
+    let p = p.alpha(a);
     let r = whole(p, r);
     const SIZE: i32 = 24;
     let (ix, iy, w) = (r.x, r.y + r.h + CAPTION_GAP, r.w);
@@ -533,7 +534,7 @@ pub fn wheel_scrolls_page(screen: Option<&str>) -> bool {
 
 /// The page backgrounds by the names settings keep; the first is the default, pure
 /// black as YTKACE's pages are (an OLED's pixels rest, and the glass has something to float on). All dark: the text is white.
-pub const BACKGROUNDS: [(&str, (f32, f32, f32)); 8] = [
+pub const BACKGROUNDS: [(&str, (f32, f32, f32)); 9] = [
     ("black", (0.0, 0.0, 0.0)),
     ("dark gray", (0.063, 0.066, 0.078)),
     ("blue", (0.035, 0.070, 0.165)),
@@ -542,14 +543,20 @@ pub const BACKGROUNDS: [(&str, (f32, f32, f32)); 8] = [
     ("purple", (0.105, 0.050, 0.165)),
     ("red", (0.150, 0.035, 0.050)),
     ("brown", (0.125, 0.080, 0.045)),
+    // Follows the focused video's picture (`aura.rs`).
+    (AURA, (crate::aura::START[0], crate::aura::START[1], crate::aura::START[2])),
 ];
+const AURA: &str = "aura";
 
-static BACKGROUND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    static BACKGROUND: std::cell::Cell<(f32, f32, f32)> = const { std::cell::Cell::new((0.0, 0.0, 0.0)) };
+}
 
-pub fn set_background(name: &str) {
+/// The background by its name, for this frame.
+pub fn set_background(name: &str, now_ms: u32) {
     let i = BACKGROUNDS.iter().position(|b| b.0 == name).unwrap_or(0);
-    BACKGROUND.store(i as u8, std::sync::atomic::Ordering::Relaxed);
-    let c = BACKGROUNDS[i].1;
+    let c = if BACKGROUNDS[i].0 == AURA { crate::aura::step(now_ms) } else { BACKGROUNDS[i].1 };
+    BACKGROUND.set(c);
     plx_gfx::gfx::tokens::set_clear_black(c == (0.0, 0.0, 0.0));
     plx_gfx::gfx::tokens::set_clear_app(c);
 }
@@ -566,7 +573,7 @@ pub fn ground_black(dark: bool) {
 
 /// The page background ("Background colour").
 pub fn bg_rgb() -> (f32, f32, f32) {
-    BACKGROUNDS[BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) as usize % BACKGROUNDS.len()].1
+    BACKGROUND.get()
 }
 
 /// The accent colours by the names settings keep (`red` is the default).
@@ -950,6 +957,8 @@ impl CardSource<YtHost> for CardsSrc<'_> {
         if tile.focused {
             let (screen, _, clip) = p.to_screen(tile.rect);
             crate::preview::note_focused(&self.cards[i], screen, clip);
+            crate::opening::note_focused(&self.cards[i], screen);
+            crate::aura::focus(&self.cards[i].thumb);
         }
         if self.cards[i].thumb.is_empty() {
             let r = tile.rect;
@@ -967,7 +976,7 @@ impl CardSource<YtHost> for CardsSrc<'_> {
             if tile.focused {
                 // Drawn last, over the neighbours' captions (`draw_focused_caption`).
                 let screen = p.to_screen(r).0;
-                FOCUSED_CAPTION.with(|f| *f.borrow_mut() = Some((screen, w0, c.title.clone(), c.detail.clone())));
+                FOCUSED_CAPTION.with(|f| *f.borrow_mut() = Some((screen, w0, c.title.clone(), c.detail.clone(), p.opacity())));
                 return self.badge(p, i, tile);
             }
             let s = whole(p, r);
@@ -1344,6 +1353,7 @@ pub struct ChoiceBox {
     pub raw: bool,
     /// The colour a value stands for, shown before it.
     pub swatch: fn(&str) -> Option<[f32; 4]>,
+    grow: std::cell::Cell<crate::motion::Sheet>,
 }
 
 pub const CHOICE_BASE: u32 = 0x7f00_0000;
@@ -1373,6 +1383,7 @@ impl ChoiceBox {
             list: VList { entry, group: CHOICE_GROUP, base: CHOICE_BASE, rect: Rect::new(x + 8.0, y + 8.0, w - 16.0, h - 16.0), row_h: ROW_H, text_size: 26, top: Default::default() },
             raw: false,
             swatch: |_| None,
+            grow: std::cell::Cell::new(crate::motion::Sheet::from(anchor)),
         }
     }
     /// The values are names of colours.
@@ -1391,7 +1402,10 @@ impl ChoiceBox {
     pub fn draw(&self, f: &mut plx_ui::screen::DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
         let r = self.list.rect;
-        crate::glass::panel(p, Rect::new(r.x - 8.0, r.y - 8.0, r.w + 16.0, r.h + 16.0), 28.0);
+        let mut grow = self.grow.get();
+        let crate::motion::Drawn { glass: (gp, gr, gs), inside, .. } = grow.draw(p, Rect::new(r.x - 8.0, r.y - 8.0, r.w + 16.0, r.h + 16.0), 1.0, f.cx.views.now_ms);
+        self.grow.set(grow);
+        crate::glass::panel(gp, gr, 28.0 * gs);
         let rows: Vec<Row> = self
             .options
             .iter()
@@ -1401,7 +1415,7 @@ impl ChoiceBox {
                 Row::new(label).value(if i == self.current { "\u{2713}" } else { "" }).active(i == self.current).swatch(if self.raw { None } else { (self.swatch)(o) }).raw()
             })
             .collect();
-        self.list.draw(p, f.measure, &rows, self.list.focused(f.cx, rows.len()));
+        self.list.draw(inside, f.measure, &rows, self.list.focused(f.cx, rows.len()));
         self.list.stops(f, rows.len());
     }
 }

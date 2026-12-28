@@ -354,6 +354,10 @@ impl PlayerScreen {
         let st = cx.views.player;
         let r = c.r;
         let hot = self.is_hot(c);
+        if hot && !ui::menu_open() {
+            // A menu it opens grows out of it.
+            crate::motion::note_opener(Some(r));
+        }
         if c.id == OSD_CHANNEL {
             if hot {
                 let g = 5.0;

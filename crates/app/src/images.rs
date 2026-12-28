@@ -170,6 +170,9 @@ fn fetch(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, PosterE
 fn fetch_one(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, PosterError> {
     #[cfg(feature = "sim")]
     if let Some((w, h, rgba)) = crate::sim::demo::picture(url) {
+        if !url.contains("/sb/") {
+            crate::aura::note_picture(url, w as u32, h as u32, &rgba);
+        }
         return Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() });
     }
     // The picture of a download, on this TV.
@@ -177,6 +180,7 @@ fn fetch_one(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, Pos
         let bytes = std::fs::read(path).map_err(|_| PosterError::Fetch)?;
         let (w, h, rgba) = plx_gfx::img::img_decode_owned(&bytes).ok_or(PosterError::Decode)?;
         let (w, h, rgba) = downscale(w, h, rgba);
+        crate::aura::note_picture(url, w, h, &rgba);
         return Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() });
     }
     let bytes = yt_core::net::get_with_frontend_fallback(http, url, FETCH_TIMEOUT, crate::log).and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).map_err(|_| PosterError::Fetch)?;
@@ -187,6 +191,9 @@ fn fetch_one(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, Pos
     }
     // Storyboard sheets are frame grids: keep full resolution so each frame stays sharp.
     let (w, h, rgba) = if url.contains("/sb/") { (w, h, rgba) } else { downscale(w, h, rgba) };
+    if !url.contains("/sb/") {
+        crate::aura::note_picture(url, w, h, &rgba);
+    }
     Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() })
 }
 

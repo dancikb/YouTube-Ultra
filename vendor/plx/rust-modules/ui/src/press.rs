@@ -347,7 +347,9 @@ impl Press {
             }
             Phase::Up => {
                 s.sp.step_zeta(REST, K_UP, ZETA_UP, dt); // underdamped overshoot back to rest
-                if (s.sp.pos - REST).abs() < 0.002 && s.sp.vel.abs() < 0.01 {
+                // ytnative: not before the activation is due, however soon the spring rests
+                // ("Motion: Still"); an idle press is not ticked any more.
+                if (s.sp.pos - REST).abs() < 0.002 && s.sp.vel.abs() < 0.01 && (!s.want_commit || reached(now, s.commit_at)) {
                     // The closing jump is damage (`idle::note_jump`); with the lift owning the
                     // card there is no copy in the snapshot to re-take for, so land it silently.
                     if crate::popover::lift_owns() {
@@ -565,6 +567,27 @@ mod tests {
             "the release must overshoot — a critically damped one would not ring"
         );
         rest(&mut p, &mut now);
+    }
+
+    /// ytnative ("Motion: Still"): the spring is at rest at once, before the activation is due. The
+    /// press waits for it all the same.
+    #[test]
+    fn a_press_without_motion_still_activates() {
+        plx_gfx::gfx::set_still(true);
+        let mut p = Press::new();
+        let mut now = 1000;
+        p.begin(now);
+        run(&mut p, &mut now, 100);
+        p.release(now);
+        let mut committed = false;
+        // As the dispatcher does: only an active press is ticked.
+        for _ in 0..40 {
+            if p.is_active() {
+                committed |= run(&mut p, &mut now, 16);
+            }
+        }
+        plx_gfx::gfx::set_still(false);
+        assert!(committed && !p.is_active());
     }
 
     /// A control face has no hold gesture, so a firmly-held OK still activates on the release. The

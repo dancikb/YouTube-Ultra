@@ -349,7 +349,11 @@ impl GridPop {
             self.pop.card = focused;
         }
         let target = if self.pop.card.is_some() { style.focus_scale } else { 1.0 };
-        self.pop.spring.step(target, style.k_scale, dt);
+        if self.pop.card.is_some() && crate::card_row::pop_bounces() {
+            self.pop.spring.step_zeta(target, style.k_scale, crate::card_row::POP_BOUNCE, dt);
+        } else {
+            self.pop.spring.step(target, style.k_scale, dt);
+        }
         // ytnative: put a pop the idle gate already counts as finished exactly on its target in
         // that same frame. Left a hair short, the next present for anything else (the preview
         // starting) drew the card a fraction of a pixel wider, and its caption, placed from the

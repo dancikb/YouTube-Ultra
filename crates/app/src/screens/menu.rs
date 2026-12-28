@@ -265,6 +265,7 @@ pub struct MenuScreen {
     list: VList,
     /// An option's drop-down list, while open.
     choice: Option<ui::ChoiceBox>,
+    grow: crate::motion::Sheet,
     closed_row: std::cell::Cell<usize>,
     /// Row to put focus on at the next reconcile (the playlist picker after its list changed).
     refocus: std::cell::Cell<Option<usize>>,
@@ -537,6 +538,7 @@ impl MenuScreen {
             over_player: false,
             state: State(title.clone()),
             title,
+            grow: Default::default(),
             list: VList { entry, group: G, base: BASE, rect: Self::rows_rect(acts.len(), false), row_h: ROW_H, text_size: 27, top: Default::default() },
             acts,
         }
@@ -2044,11 +2046,12 @@ impl Screen<YtHost> for MenuScreen {
         let cx = f.cx;
         let _dim = ui::HdrDim::begin(ui::hdr_playing(cx.views.player));
         let sheet = self.sheet();
+        let crate::motion::Drawn { glass: (gp, gr, gs), inside, dim } = self.grow.draw(p, sheet, f.page_alpha, cx.views.now_ms);
         if !self.side {
-            glass::scrim(p, 0.42);
+            glass::scrim(p, 0.42 * dim);
         }
-        glass::panel(p, sheet, 44.0);
-        ui::text_cut(p, f.measure, &self.title, sheet.x + sheet.w / 2.0, sheet.y + 32.0, sheet.w - 96.0, 29, ui::WHITE, ui::ALIGN_CENTER, true);
+        glass::panel(gp, gr, 44.0 * gs);
+        ui::text_cut(inside, f.measure, &self.title, sheet.x + sheet.w / 2.0, sheet.y + 32.0, sheet.w - 96.0, 29, ui::WHITE, ui::ALIGN_CENTER, true);
         let rows: Vec<Row> = self
             .acts
             .iter()
@@ -2061,7 +2064,7 @@ impl Screen<YtHost> for MenuScreen {
                 }
             })
             .collect();
-        self.list.draw(p, f.measure, &rows, self.list.focused(cx, rows.len()));
+        self.list.draw(inside, f.measure, &rows, self.list.focused(cx, rows.len()));
         if let Some(c) = &self.choice {
             c.draw(f);
         } else {

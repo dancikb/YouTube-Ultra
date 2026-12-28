@@ -335,6 +335,30 @@ pub trait CardSource<H: Host> {
     }
 }
 
+/// ytnative: where a card is drawn while its page comes in, from the rect it rests at on the
+/// screen: (dx, dy, alpha).
+pub type Arrive = fn(Rect) -> (f32, f32, f32);
+
+thread_local! {
+    static ARRIVE: std::cell::Cell<Option<Arrive>> = const { std::cell::Cell::new(None) };
+}
+
+/// For the cards drawn from now on. Only the drawing moves: focus, scroll and the pointer's stops
+/// stay with the card's place.
+pub fn set_arrival(f: Option<Arrive>) {
+    ARRIVE.with(|a| a.set(f));
+}
+
+fn arriving(p: Painter, r: Rect) -> Painter {
+    match ARRIVE.with(|a| a.get()) {
+        Some(f) => {
+            let (dx, dy, a) = f(p.to_screen(r).0);
+            p.translate(dx, dy).alpha(a)
+        }
+        None => p,
+    }
+}
+
 /// Where one card was drawn, handed to [`CardSource::overlay`].
 #[derive(Clone, Copy, Debug)]
 pub struct Tile {

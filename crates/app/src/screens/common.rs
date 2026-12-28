@@ -67,6 +67,7 @@ pub fn open_card_in_playlist(card: &Card, list: &[Card], playlist_id: Option<&st
 /// Plays `video_id` of "Play next" now; the rest of the queue follows it in its order. The list
 /// a video was opened from before is dropped: the queue itself is what plays on.
 pub fn play_from_queue(video_id: &str, fx: &mut Effects<'_, YtHost>) {
+    crate::opening::begin(video_id);
     fx.push(Fx::App(YtFx::SetQueue(PlayQueue::list(Vec::new(), false))));
     fx.push(Fx::Nav(NavOp::Push(YtArg::Player { video_id: video_id.to_string(), playlist: None })));
 }
@@ -112,12 +113,14 @@ pub fn open_card(card: &Card, fx: &mut Effects<'_, YtHost>) {
     crate::downloads::opened(&card.item.id);
     let arg = match (&card.item.endpoint, card.item.kind) {
         (Some(Endpoint::Watch { video_id, playlist_id, .. }), _) if !video_id.is_empty() => {
+            crate::opening::begin(video_id);
             YtArg::Player { video_id: video_id.clone(), playlist: playlist_id.clone() }
         }
         (Some(Endpoint::Watch { playlist_id: Some(pl), .. }), _) => YtArg::Feed(FeedKey::Browse { id: format!("VL{pl}"), params: None }),
         (Some(Endpoint::Browse { browse_id, params }), _) => YtArg::Feed(FeedKey::browse(browse_id, params.clone())),
         (Some(Endpoint::Search { query, params }), _) => YtArg::Feed(FeedKey::Search { query: query.clone(), params: params.clone() }),
         (None, ItemKind::Video | ItemKind::Short | ItemKind::Live | ItemKind::Upcoming) => {
+            crate::opening::begin(&card.item.id);
             YtArg::Player { video_id: card.item.id.clone(), playlist: None }
         }
         (None, ItemKind::Channel) => YtArg::Feed(FeedKey::Browse { id: card.item.id.clone(), params: None }),

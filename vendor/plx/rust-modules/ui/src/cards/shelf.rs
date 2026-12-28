@@ -1012,6 +1012,7 @@ impl Shelf {
             a if a < 1.0 => pr.alpha(a),
             _ => pr,
         };
+        let pr = super::arriving(pr, rect);
         let label = focused.then(|| self.focused_label(src, i, at));
         if focused {
             #[cfg(feature = "devtriggers")]

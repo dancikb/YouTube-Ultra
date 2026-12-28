@@ -1809,7 +1809,8 @@ impl AppRig {
         crate::glass::set_on(self.store.settings.liquid_glass);
         crate::festive::refresh(self.store.settings.festive_logos, now_ms);
         crate::ui::set_card_cols(self.store.settings.card_columns);
-        crate::ui::set_background(self.store.settings.background_name());
+        crate::ui::set_background(self.store.settings.background_name(), now_ms);
+        crate::motion::set(&self.store.settings.motion);
         {
             let account = self.store.account_id();
             // Another account in use, however it came (a switch, a sign-in, the current one

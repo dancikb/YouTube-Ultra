@@ -1072,6 +1072,7 @@ impl Grid {
             a if a < 1.0 => p.alpha(a),
             _ => p,
         };
+        let p = super::arriving(p, rect);
         Some(CardPaint { rect, p, label })
     }
 

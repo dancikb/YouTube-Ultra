@@ -62,11 +62,12 @@ pub struct WhatsNewScreen {
     first: usize,
     /// The versions the notes cover (newest first), for the title.
     versions: Vec<String>,
+    grow: crate::motion::Sheet,
 }
 
 impl WhatsNewScreen {
     pub fn new(entry: EntryId) -> Self {
-        WhatsNewScreen { entry, lines: None, first: 0, versions: Vec::new() }
+        WhatsNewScreen { entry, lines: None, first: 0, versions: Vec::new(), grow: Default::default() }
     }
 
     /// The first line from which the rest fits in the body (the most it scrolls).
@@ -249,8 +250,10 @@ impl Screen<YtHost> for WhatsNewScreen {
         let room = total.min(MAX_BODY);
         let panel = Rect::new(PANEL_X, ((1080.0 - (HEAD_H + room + FOOT_H)) / 2.0).round(), PANEL_W, HEAD_H + room + FOOT_H);
         let body_top = panel.y + HEAD_H;
-        crate::glass::scrim(p, 0.45);
-        crate::glass::panel(p, panel, 44.0);
+        let crate::motion::Drawn { glass: (gp, gr, gs), inside, dim } = self.grow.draw(p, panel, f.page_alpha, f.cx.views.now_ms);
+        crate::glass::scrim(p, 0.45 * dim);
+        crate::glass::panel(gp, gr, 44.0 * gs);
+        let p = inside;
         ui::text(p, "What's new", TEXT_X, panel.y + 48.0, 44, ui::WHITE, ui::ALIGN_LEFT, true);
         // The versions it covers: "0.2.97" or "0.2.95 – 0.2.97".
         let span = match (self.versions.last(), self.versions.first()) {

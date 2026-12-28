@@ -408,6 +408,10 @@ pub struct Settings {
     pub hide_tab_labels: bool,
     /// The glass blurs what is under it (off: a plain dark glass, for a slow TV).
     pub liquid_glass: bool,
+    /// How much things move (`motion::LEVELS`).
+    pub motion: String,
+    /// The numbers of the last movement in a corner (`frame_meter.rs`).
+    pub frame_meter: bool,
     /// The logo wears a hat at Halloween, Christmas and New Year (`festive.rs`).
     pub festive_logos: bool,
     /// Signed out, the sign-in screen opens at start (off: the app is used without an account,
@@ -724,6 +728,8 @@ impl Default for Settings {
             clock_on_pages: false,
             hide_tab_labels: false,
             liquid_glass: true,
+            motion: "lively".into(),
+            frame_meter: false,
             festive_logos: true,
             ask_sign_in: true,
             ask_who_at_start: false,

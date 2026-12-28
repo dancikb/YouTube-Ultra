@@ -404,7 +404,11 @@ impl CardRow {
                 1.0
             };
             // A pop edge moves `w * scale / 2`: at least `TAIL_SPEED` px/s at the end of its travel.
-            step_brisk(sp, target, sty.k_scale, dt, 2.0 * TAIL_SPEED / sty.w, 2.0 * TAIL_PX / sty.w);
+            if focused == Some(i) && pop_bounces() {
+                sp.step_zeta(target, sty.k_scale, POP_BOUNCE, dt);
+            } else {
+                step_brisk(sp, target, sty.k_scale, dt, 2.0 * TAIL_SPEED / sty.w, 2.0 * TAIL_PX / sty.w);
+            }
             // A cell the focus has left comes to EXACT rest. `step` stalls it one ulp above 1.0 and
             // `park` never runs while the row holds focus on another cell, so a row walked by a held
             // key left every visited card at an `f` of 1e-6: the focus program, never the resting split.
@@ -1859,6 +1863,19 @@ pub(crate) fn step_page_scroll(sp: &mut Spring, target: f32, dt: f32) {
     if sp.pos != target && plx_machine::idle::settled(sp.pos, target, sp.vel) {
         sp.jump(target);
     }
+}
+
+/// ytnative: "Motion: Bouncy". The card the focus comes to swings a little past its size.
+static BOUNCES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The damping of that pop (1: no swing).
+pub(crate) const POP_BOUNCE: f32 = 0.5;
+
+pub fn set_pop_bounce(on: bool) {
+    BOUNCES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn pop_bounces() -> bool {
+    BOUNCES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// [`Spring::step`], but in its last `tail` units toward `target` never slower than `min_speed`

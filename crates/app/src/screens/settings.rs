@@ -722,6 +722,7 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
         SettingsPage::Interface => {
             let mut v = vec![
             Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
+            Opt("Motion", |s| s.motion.clone(), |s, d| cycle_str(crate::motion::LEVELS, &mut s.motion, d)),
             Opt("Festive logos", |s| on_off(s.festive_logos), |s, _| s.festive_logos = !s.festive_logos),
             Opt(ACCENT, |s| s.accent.clone(), |s, d| {
                 const C: &[&str] = &["red", "blue", "green", "purple", "orange"];
@@ -749,6 +750,7 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                     n if n < 60 => format!("{n} {}", crate::i18n::tr("seconds")),
                     n => format!("{} {}", n / 60, crate::i18n::tr("minutes")),
                 }, |s, d| s.idle_blank_secs = cycle(&[0u32, 30, 120, 300, 600, 1800], s.idle_blank_secs, d)),
+            Opt("Frame meter", |s| on_off(s.frame_meter), |s, _| s.frame_meter = !s.frame_meter),
             Opt("TV temperature and CPU warnings", |s| on_off(s.tv_warnings), |s, _| s.tv_warnings = !s.tv_warnings),
             ];
             if s.tv_warnings {
@@ -1831,6 +1833,8 @@ fn hint(it: &Item) -> Option<&'static str> {
         Item::Placed(Order::Buttons, _) => "OK moves the button to the other line or hides it. To change its order, press Right, then Up or Down, then OK.",
         Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) => match *l {
             "Liquid Glass" => "Bars and menus blur what is behind them. Switch it off if moving around feels slow on this TV.",
+            "Motion" => "How pages, menus and videos come and go. Still: nothing moves.",
+            "Frame meter" => "Shows in a corner how smooth the last movement was: frames a second, the slowest frame and how many came late.",
             "Festive logos" => "The logo wears a hat at Halloween, Christmas and New Year.",
             "Update automatically" => "A new version installs itself after you leave the app. Off: the app asks first.",
             "Mini player" => "BACK keeps the video playing in a small window while you look around.",

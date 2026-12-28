@@ -523,7 +523,7 @@ impl PlayerScreen {
         match next_action(cx.views.store, cx.views.player, &self.video_id, cx.views.now_ms) {
             crate::next_up::EndAction::Stay if in_a_list(cx.views.store, &self.video_id) => fx.push(Fx::App(YtFx::Toast("This is the last video".into()))),
             crate::next_up::EndAction::Stay => self.step_queue(1, cx, fx),
-            a => self.carry_out(a, fx),
+            a => self.carry_out(a, cx, fx),
         }
     }
 
@@ -540,7 +540,7 @@ impl PlayerScreen {
     }
 
     /// Carries out a decision of [`next_action`] or [`end_of_video`] other than staying.
-    fn carry_out(&mut self, a: crate::next_up::EndAction, fx: &mut Effects<'_, YtHost>) {
+    fn carry_out(&mut self, a: crate::next_up::EndAction, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         use crate::next_up::EndAction;
         match a {
             EndAction::Replay => fx.push(Fx::App(YtFx::Replay { video_id: self.video_id.clone(), playlist: self.playlist.clone() })),
@@ -554,7 +554,10 @@ impl PlayerScreen {
                 fx.push(Fx::App(YtFx::SetQueueOrder(order)));
                 go_to(v, pl, fx);
             }
-            EndAction::Close => fx.push(Fx::Nav(NavOp::Pop)),
+            EndAction::Close => {
+                crate::opening::leave(cx.views.player);
+                fx.push(Fx::Nav(NavOp::Pop))
+            }
             EndAction::Stay => {}
         }
     }
@@ -563,7 +566,7 @@ impl PlayerScreen {
     fn on_ended(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         match end_of_video(cx.views.store, cx.views.player, &self.video_id, cx.views.now_ms) {
             crate::next_up::EndAction::Stay => self.show_hud(cx, fx),
-            a => self.carry_out(a, fx),
+            a => self.carry_out(a, cx, fx),
         }
     }
 
@@ -576,7 +579,7 @@ impl PlayerScreen {
             (_, Some(Tile::Shuffle(on))) => fx.push(Fx::App(YtFx::ShuffleQueue(!on))),
             // A queued video plays now, as if the playing one had ended: a playlist goes on from
             // the playing video once the queue is done.
-            (Some(RowKind::Queue), Some(Tile::Video(it))) => self.carry_out(crate::next_up::EndAction::Queued(it.id), fx),
+            (Some(RowKind::Queue), Some(Tile::Video(it))) => self.carry_out(crate::next_up::EndAction::Queued(it.id), cx, fx),
             (Some(RowKind::Playlist), Some(Tile::Video(it))) => {
                 let pl = playing_list(cx, &self.video_id).and_then(|q| q.playlist_id.clone());
                 if it.id != self.video_id {
@@ -1275,6 +1278,9 @@ impl Machine<YtHost> for PlayerScreen {
                             // nowhere and must leave no mark.
                             if *edge == Edge::Down {
                                 self.minimize_at = mini.then_some(cx.views.now_ms);
+                                if !mini {
+                                    crate::opening::leave(cx.views.player);
+                                }
                             }
                             Handled::No
                         }
@@ -1282,6 +1288,7 @@ impl Machine<YtHost> for PlayerScreen {
                     (_, w) if WCODE_STOP.contains(&w) => {
                         // STOP stops: the page goes without a mini player.
                         self.minimize_at = None;
+                        crate::opening::leave(cx.views.player);
                         fx.push(Fx::Nav(NavOp::Pop));
                         Handled::Yes
                     }
@@ -1481,6 +1488,8 @@ impl Screen<YtHost> for PlayerScreen {
             ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 1.0]);
             if msg.is_empty() && self.hud {
                 // The play button shows it.
+            } else if msg.is_empty() && crate::opening::on() {
+                // The picture it opened with.
             } else if msg.is_empty() {
                 // Loading / starting: a spinner, no words.
                 ui::spinner(p, cx.views.now_ms, 960.0, 540.0);
@@ -1525,6 +1534,8 @@ impl Screen<YtHost> for PlayerScreen {
             // storyboard sheets.
             crate::ambient::draw(p, st, cx.views.store.settings.ambient_mode && !st.audio_only, cx.views.now_ms);
         }
+        // The picture the video opened with, until it plays.
+        crate::opening::draw_held(p, !self.hud, cx.views.now_ms);
         let ex = st.extras.clone();
         // (Not under the rows, which take the screen.)
         if cx.views.store.settings.subtitles && self.sugg_sel.is_none() {
@@ -1573,7 +1584,7 @@ impl Screen<YtHost> for PlayerScreen {
             common::toast(p, cx);
             return;
         }
-        self.draw_hud(p, f.measure, cx);
+        self.draw_hud(p.alpha(crate::opening::controls_alpha()), f.measure, cx);
     }
     fn render(&self) -> RenderStrategy {
         RenderStrategy::VideoPlane
