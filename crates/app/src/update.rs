@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const MANIFEST: &str = "https://github.com/dancikb/YouTube-Ultra/releases/latest/download/io.github.dancikb.youtubeultra.manifest.json";
+const MANIFEST: &str = "https://github.com/dancikb/YouTube-Ultra/releases/latest/download/io.github.dancikb.ultra.manifest.json";
 /// The automatic check runs at a start at most this often.
 const AUTO_EVERY_SECS: u64 = 20 * 3600;
 /// The automatic install waits until the app has been in the background this long: a viewer who only
@@ -330,6 +330,17 @@ fn send_install(luna: &'static crate::ls2::Luna, payload: String, retry: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// webOS turns its Screen off option away while an app with "youtube" in its id is in front;
+    /// and the update check reads the manifest named after the id.
+    #[test]
+    fn the_app_ids() {
+        let id = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).unwrap()["id"].as_str().unwrap().to_string();
+        let (normal, experimental) = (id(include_str!("../pkg/appinfo.json")), id(include_str!("../pkg-experimental/appinfo.json")));
+        assert_ne!(normal, experimental);
+        assert!(![&normal, &experimental].iter().any(|i| i.contains("youtube")));
+        assert!(MANIFEST.ends_with(&format!("/{normal}.manifest.json")));
+    }
 
     #[test]
     fn versions() {

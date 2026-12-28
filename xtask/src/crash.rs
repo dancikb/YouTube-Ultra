@@ -1,7 +1,7 @@
 //! `cargo xtask crash`: fetch the crash tracer's log (crates/app/src/crashtrace.rs) from the TV and
 //! symbolize it against the kept unstripped binary, `target/<T>/release/dist/ytnative.debug`.
 //!
-//!   cargo xtask crash               fetch /tmp/ytnative/crash.log, symbolize the last record
+//!   cargo xtask crash               fetch /tmp/youtube-ultra/crash.log, symbolize the last record
 //!   cargo xtask crash <file> [--all] symbolize a local copy (every record with --all)
 //!   cargo xtask crash --selftest    build a synthetic record from known functions and check that
 //!                                   symbolization lands on them (no TV needed)

@@ -1,5 +1,5 @@
 //! Fatal-signal tracer: on SIGSEGV/SIGBUS/SIGILL/SIGABRT/SIGFPE append a record to
-//! `/tmp/ytnative/crash.log` and let the signal take its normal course.
+//! `/tmp/youtube-ultra/crash.log` and let the signal take its normal course.
 //!
 //! The idea (and the record shape) follows plx-native's `src/crashtrace.c` (GPL-3.0-or-later): the
 //! TV has no core dumps for Developer Mode apps, so this record is the only evidence of a crash.

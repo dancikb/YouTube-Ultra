@@ -1,3 +1,5 @@
+- Changed: YouTube Ultra has a new ID, so 1.1 and older cannot update to this version by themselves. Install it once by hand (the Homebrew Channel repository stays the same), sign in, then remove the old app. To keep your settings, back them up to a USB drive in the old app first and restore them in the new one
+- Fixed: the TV's "Screen off" option in the quick settings works while YouTube Ultra is open
 - New: search inside a channel, from the channel's page
 - New: blocked words hide videos with a word or phrase in their title (Settings > Content filters)
 - New: only short, medium or long videos on Home and Subscriptions, if you like

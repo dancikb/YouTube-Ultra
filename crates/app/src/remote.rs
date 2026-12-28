@@ -1,4 +1,4 @@
-//! Dev remote: a FIFO at `/tmp/ytnative/remote` drained once per frame. Writing key tokens to it
+//! Dev remote: a FIFO at `/tmp/youtube-ultra/remote` drained once per frame. Writing key tokens to it
 //! over SSH (`cargo xtask key down down ok`) drives the UI exactly like the physical remote.
 //! In-app because webOS's compositor does not deliver injected system input to app surfaces
 //! (same finding and design as plx-native's `src/remote.rs`).
