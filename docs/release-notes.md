@@ -1,21 +1,24 @@
-- New: a video you come back to shows at once where it will go on: the knob already stands there on the seek bar with its time, and a light runs along the bar to it while the video loads. "Motion" sets how much of it moves
 - New: five looks for the whole app: Glass, Ink, Daylight, Arcade and Aura. Settings > Appearance > Look: move over one to try it on, OK keeps it. Glass is the design you have now
 - New: Edit screen. Arrange the home screen where it stands: the arrows go from piece to piece, OK picks one up and drops it, Back puts it back. Hold OK on a tab or on a video of Home, or open More or Settings > Appearance, and choose "Edit screen"
+- New: several layouts to switch between. Evening is dark and calm, Simple has few tabs and large cards, and you can save your own. Pick one in Edit screen or in Settings > Appearance > Layouts; each account has its own
+- New: a layout can come and go by itself at a set time, for example Evening from 20:00 to 6:00 (Settings > Appearance > Layouts)
+- New: drag with the Magic Remote. Press a tab and pull it along the bar; in Edit screen the rows, the clock, the round buttons and the whole bar can be dragged too. The arrows and OK do all of it as well
 - New: put the bar at the top, the bottom, the left or the right of the screen. At a side it is a slim strip of icons that opens when you go to it
 - New: move the rows of Home, make them bigger or smaller, or hide them
 - New: move or hide the clock, the bell and the account button. Settings always stays on the bar
 - New: Look and Motion can be tried on in Edit screen, Undo takes back up to 20 changes, and Start over puts everything back as the app comes
-- New: Settings are tidied up. Twelve categories in place of eleven, each option with its icon; long runs of options are in groups that open in place, and an option that needs another one stands under it and shows only while that one is on. Search settings still finds all of them
-- Changed in Settings: Picture & sound and Accounts & child mode are categories of their own, the tabs are in Home & tabs, and the screen, network, backups and updates are in TV & app. What you had set stays as it was
-- Changed in Settings: lists of values always read in the same order, Up on the first row goes to the last, and signing out, restoring a backup, clearing the search history and the resets ask first
 - New: move a tab right in the bar. Hold OK on it, carry it with Left and Right, and press OK to drop it; Back puts it back where it was
 - New: carry a tab past More to put it away, and "Undo the last change" in the menu of any tab takes it back
 - New: pinned channels and playlists can stand anywhere among the tabs
 - New: rearrange the player's buttons right in the player. Hold OK on one, carry it with Left and Right, take it to the top or the lower row with Up and Down, and press OK to drop it; Back puts it back. Its menu also hides it and undoes the last move
 - Changed: the player's movable buttons act when OK is let go, so that holding OK can pick them up
 - New: search results come up under the search field, on the same page. Go back up (or press Back) and the field is there with what you typed; OK opens the keyboard again
-- New: "Up next" when a video ends: the next one's picture and title count down, with "Play now" and "Cancel". Settings > Playback > "Up next countdown" sets how long, or turns it off. A playlist and "Play next" go on at once, as before
 - New: search a channel right on its own page. The field comes in at the top, the channel's videos wait under it, and Back brings the channel back as it was
-- Changed: channels are round pictures wherever they are listed
+- New: "Up next" when a video ends: the next one's picture and title count down, with "Play now" and "Cancel". Settings > Playback > "Up next countdown" sets how long, or turns it off. A playlist and "Play next" go on at once, as before
+- New: a video you come back to shows at once where it will go on: the knob already stands there on the seek bar with its time, and a light runs along the bar to it while the video loads. "Motion" sets how much of it moves
 - Changed: from the video down to the suggestions in one movement: they rise out of the controls and grow. A suggestion you pick grows until it fills the screen, and the next video shows its picture until it plays
 - Changed: a comment's replies open inside the comments' panel, the chapters slide out as they slid in, and a channel's tabs, long descriptions, subtitles and the download note glide instead of jumping
+- Changed: channels are round pictures wherever they are listed
+- New: Settings are tidied up. Twelve categories in place of eleven, each option with its icon; long runs of options are in groups that open in place, and an option that needs another one stands under it and shows only while that one is on. Search settings still finds all of them
+- Changed in Settings: Picture & sound and Accounts & child mode are categories of their own, the tabs are in Home & tabs, and the screen, network, backups and updates are in TV & app. What you had set stays as it was
+- Changed in Settings: lists of values always read in the same order, Up on the first row goes to the last, and signing out, restoring a backup, clearing the search history and the resets ask first

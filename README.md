@@ -24,6 +24,11 @@ code as the TV build.
 
 ## What is new here
 
+- **Edit screen**: arrange the home screen where it stands, with the arrows and OK or by dragging
+  with the Magic Remote. The bar goes to any edge; tabs, rows, clock and buttons move or hide.
+- **Layouts**: keep several arrangements (Everyday, Evening, Simple and your own) and switch by hand
+  or at a set time (Settings > Appearance > Layouts). Each account has its own.
+- **Five looks**: Glass, Ink, Daylight, Arcade and Aura (Settings > Appearance > Look).
 - **Glass tab bar** instead of a sidebar. Hold OK on a tab to move, rename or hide it, or arrange
   them all in Settings > Home & tabs > Tabs. Pinned playlists and channels can be tabs too.
 - **Player** with centre controls, a red seek bar and Up next below it. Choose which buttons it

@@ -440,7 +440,7 @@ impl BrowseScreen {
             // Under "More": nothing of it lands on the bar.
             self.lifted = None;
             self.lift = Default::default();
-            fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Hidden (Settings \u{203A} Tabs brings it back)").to_string())));
+            fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Hidden (Settings \u{203A} Home & tabs \u{203A} Tabs brings it back)").to_string())));
         }
         if c.moved() {
             let shown: Vec<String> = c.kept().iter().map(NavItem::key).collect();

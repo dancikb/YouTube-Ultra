@@ -1579,7 +1579,7 @@ impl MenuScreen {
             Act::SectionHide(key) => {
                 let key = key.clone();
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| crate::layout::change(s, |s| s.sections.retain(|k| *k != key))))));
-                fx.push(Fx::App(YtFx::Toast(tr("Hidden (Settings \u{203A} Tabs brings it back)").to_string())));
+                fx.push(Fx::App(YtFx::Toast(tr("Hidden (Settings \u{203A} Home & tabs \u{203A} Tabs brings it back)").to_string())));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::MarkWatched(ids, watched) => {

@@ -1,8 +1,9 @@
 //! "Edit screen": the home screen a little smaller, with everything on it to be picked up and put
 //! elsewhere by the remote's arrows, OK and BACK. The arrows go from piece to piece, OK picks one
 //! up and drops it, BACK puts it back, and a strip holds what is not a piece: the layouts, Look,
-//! Motion, Undo, Start over, Done. The pointer drags a piece to its place (`drag.rs`). A change is in force while it is tried on (the settings hold it), so BACK and Undo
-//! put the layout of before in force again (`layout.rs`).
+//! Motion, Undo, Start over, Done. The pointer drags a piece to its place (`drag.rs`). A change is
+//! in force while it is tried on (the settings hold it), so BACK and Undo put the layout of before
+//! in force again (`layout.rs`).
 
 use super::*;
 use crate::layout::Moment;
@@ -139,6 +140,13 @@ static ASKED: std::sync::Mutex<Option<Option<u32>>> = std::sync::Mutex::new(None
 
 static OPEN: AtomicBool = AtomicBool::new(false);
 
+/// However it ends: the page can also go with the editing still on.
+impl Drop for Edit {
+    fn drop(&mut self) {
+        OPEN.store(false, Ordering::Relaxed);
+    }
+}
+
 /// The screen is being edited.
 pub fn open() -> bool {
     OPEN.load(Ordering::Relaxed)
@@ -266,7 +274,6 @@ impl BrowseScreen {
     fn edit_end(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         self.edit_put_back(cx, fx);
         let Some(e) = self.edit.take() else { return };
-        OPEN.store(false, Ordering::Relaxed);
         self.rows.edit = false;
         self.sliding = true;
         self.stack.anchor(true);
