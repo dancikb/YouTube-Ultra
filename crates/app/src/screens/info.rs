@@ -90,7 +90,7 @@ impl InfoScreen {
     }
     /// Where the playing video is (its chapter is marked and selected first); none for a card.
     fn position(&self, cx: &Cx<'_, YtHost>) -> Option<u64> {
-        self.video.is_none().then_some(cx.views.player.position_ms)
+        self.video.is_none().then_some(cx.views.player.shown_ms())
     }
     fn desc_key(&self) -> FocusKey<u32> {
         FocusKey { entry: self.list.entry, elem: DESC }

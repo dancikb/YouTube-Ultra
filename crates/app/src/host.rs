@@ -3715,6 +3715,11 @@ impl AppRig {
             self.player.same_volume = s.same_volume;
         }
         self.player.start(video_id, self.session.clone(), prefs, extras, start);
+        if let Some(ms) = start.filter(|ms| *ms > 2000) {
+            // The seek bar shows at once where the video will go on.
+            let secs = card_secs.or(stored.map(|(_, d, _)| d)).filter(|d| *d > 0);
+            self.player.status.lock().unwrap().starts_at(ms, secs.map(|d| d * 1000));
+        }
         // The new session's window is full screen: a rect in force (comments beside the video) is
         // placed again on the next frame.
         self.video_applied = [0, 0, 1920, 1080];
@@ -3729,7 +3734,7 @@ impl AppRig {
         // (The app may be closed before it plays again.)
         self.save_position();
         let v = &self.player_view;
-        self.pending_start = Some((video_id.to_string(), v.position_ms));
+        self.pending_start = Some((video_id.to_string(), v.shown_ms()));
         let rate = self.pending_rate.unwrap_or(v.rate);
         self.restart_rate = (rate > 0.0).then(|| (video_id.to_string(), rate));
         self.restart_zoom = (v.zoom != Default::default()).then(|| (video_id.to_string(), v.zoom));

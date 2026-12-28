@@ -457,9 +457,12 @@ impl PlayerScreen {
             }
         } else {
             // Where a seek waiting for OK goes, else the playhead.
-            let shown = self.seek_target.unwrap_or(st.position_ms);
+            let shown = self.seek_target.unwrap_or(st.shown_ms());
             let mut x = LEFT + ui::text_tabular(p, m, &ui::fmt_time(shown), LEFT, y, 28, ui::WHITE, ui::ALIGN_LEFT, true);
-            x += 9.0 + ui::text_tabular(p, m, &format!("/ {}", ui::fmt_time(st.duration_ms)), x + 9.0, y, 28, ui::DIM, ui::ALIGN_LEFT, false);
+            // (The length may not be known yet while the video is looked up.)
+            if st.duration_ms > 0 {
+                x += 9.0 + ui::text_tabular(p, m, &format!("/ {}", ui::fmt_time(st.duration_ms)), x + 9.0, y, 28, ui::DIM, ui::ALIGN_LEFT, false);
+            }
             let chapters = st.extras.watch.as_ref().map_or(&[][..], |w| &w.chapters[..]);
             if let Some(i) = yt_core::watch::chapter_at(chapters, shown) {
                 let room = free - x - 24.0;
@@ -490,7 +493,7 @@ impl PlayerScreen {
     /// most replayed curve on it; thicker with a knob while it has the focus. Over it the
     /// storyboard's frame while seeking, with the chapter's name on top. Returns the top edge of
     /// that name.
-    fn draw_bar(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) -> Option<f32> {
+    fn draw_bar(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) -> Option<f32> {
         let st = cx.views.player;
         let s = &cx.views.store.settings;
         let ex = &st.extras;
@@ -499,23 +502,19 @@ impl PlayerScreen {
         let bar = Rect::new(BAR.x, BAR_Y - h / 2.0, BAR.w, h);
         let of = |ms: u64| if st.duration_ms > 0 { (ms as f32 / st.duration_ms as f32).clamp(0.0, 1.0) } else { 0.0 };
         // A live video plays at its edge: the bar is full there.
-        let frac = if st.live && st.live_edge_ms > 0 { (st.position_ms as f32 / st.live_edge_ms as f32).clamp(0.0, 1.0) } else { of(self.seek_target.unwrap_or(st.position_ms)) };
+        let frac = if st.live && st.live_edge_ms > 0 { (st.position_ms as f32 / st.live_edge_ms as f32).clamp(0.0, 1.0) } else { of(self.seek_target.unwrap_or(st.shown_ms())) };
         let mut cuts = vec![0.0];
         cuts.extend(ex.watch.iter().flat_map(|w| w.chapters.iter().skip(1)).map(|c| of(c.start_ms)));
         cuts.push(1.0);
         let head = bar.x + bar.w * frac;
-        for w in cuts.windows(2) {
-            let gap = if w[1] < 1.0 { 4.0 } else { 0.0 };
-            let (x0, x1) = (bar.x + bar.w * w[0], bar.x + bar.w * w[1] - gap);
-            if x1 <= x0 {
-                continue;
-            }
-            ui::fill(p, Rect::new(x0, bar.y, x1 - x0, h), h / 2.0, [1.0, 1.0, 1.0, 0.30]);
-            let played = x1.min(head);
-            if played > x0 {
-                ui::fill(p, Rect::new(x0, bar.y, played - x0, h), h / 2.0, ui::accent());
-            }
-        }
+        let look = self.seek_line.step(seek_line::Scene {
+            now: cx.views.now_ms,
+            level: crate::motion::level(),
+            heading: self.seek_target.is_none() && st.heading_there(),
+            starting: st.phase == Phase::Resolving || st.start_seek_pending(),
+            seen: crate::opening::controls_alpha() > 0.0,
+        });
+        seek_line::draw(p, bar, &cuts, head, look);
         if st.duration_ms > 0 {
             if let Some(w) = ex.watch.as_ref().filter(|_| s.most_replayed && !st.live && focus) {
                 // Only while seeking: the time and the buttons stand where it rises.
@@ -530,12 +529,19 @@ impl PlayerScreen {
             }
         }
         let k = if focus { 14.0 } else { 7.0 };
+        let glow = seek_line::knob_glow(look);
+        if glow > 0.0 {
+            // The light has run into it.
+            let g = k + 9.0 * glow;
+            let c = ui::accent();
+            ui::fill(p, Rect::new(head - g, BAR_Y - g, 2.0 * g, 2.0 * g), g, [c[0], c[1], c[2], 0.45 * glow]);
+        }
         ui::fill(p, Rect::new(head - k, BAR_Y - k, 2.0 * k, 2.0 * k), k, if focus { ui::WHITE } else { ui::accent() });
         if focus {
             ui::fill(p, Rect::new(head - 8.0, BAR_Y - 8.0, 16.0, 16.0), 8.0, ui::accent());
         }
         if st.duration_ms > 0 && cx.views.now_ms < self.preview_until {
-            let at = self.seek_target.unwrap_or(st.position_ms);
+            let at = self.seek_target.unwrap_or(st.shown_ms());
             let over = Rect::new(bar.x, ROW_Y + 20.0, bar.w, h);
             // Without a frame the name beside the time says it alone.
             return storyboard_preview(p, st, at, over, frac).and_then(|top| seek_chapter(p, m, st, at, over, frac, top));
