@@ -3,7 +3,7 @@
 //! TV address: env `YTNATIVE_TV`, else the first line of `.tv-host` in the repo root.
 //! SSH key: env `YTNATIVE_TV_KEY`, else `~/.ssh/id_lgtv_ytnative`.
 //!
-//! Commands that touch the TV only write to `/tmp/ytnative` and to our own installed app directory
+//! Commands that touch the TV only write to `/tmp/youtube-ultra` and to our own installed app directory
 //! (`/media/developer/apps/usr/palm/applications/<id>`), and only use the TV's normal app
 //! installer / application manager. Nothing here touches system partitions.
 
@@ -24,7 +24,7 @@ const TARGET: &str = "armv7-unknown-linux-gnueabi";
 struct TvTmp;
 impl std::fmt::Display for TvTmp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if experimental() { "/tmp/ytnative-experimental" } else { "/tmp/ytnative" })
+        f.write_str(if experimental() { "/tmp/ytnative-experimental" } else { "/tmp/youtube-ultra" })
     }
 }
 const TV_TMP: TvTmp = TvTmp;
@@ -54,7 +54,7 @@ cargo xtask <command>
                         snapshot under <dir>/<name>/lib (see docs/debugging.md)
   stub-symbols          regenerate ci/symbols/*.txt from sysroot/lib (link stub lists)
   stubs                 generate the link-only stub libraries into target/stubs/
-  crash [log-file]      fetch /tmp/ytnative/crash.log from the TV (or read a local file) and
+  crash [log-file]      fetch /tmp/youtube-ultra/crash.log from the TV (or read a local file) and
                         symbolize it against target/.../ytnative.debug
   release-manifest [ipk-url] [out]
                         write the Homebrew Channel manifest for target/ipk/*.ipk

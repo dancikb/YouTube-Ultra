@@ -1,6 +1,6 @@
 //! Accounts: switch between signed-in accounts, add one, or remove one.
 
-use crate::host::{UserAction, YtArg, YtFx, YtHost, YtMsg};
+use crate::host::{Leave, PinPurpose, UserAction, YtArg, YtFx, YtHost, YtMsg};
 use crate::ui::{self, Row, VList};
 use plx_machine::machine::{Canon, Cx, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputEvent, InputKind, Key, LogicalState, Machine, NavOp, ScreenEvent};
 use plx_ui::frame::Budget;
@@ -65,11 +65,27 @@ fn rows_of(cx: &Cx<'_, YtHost>, manage: bool) -> Vec<(Row, RowAct)> {
     v
 }
 
-/// Switches to an account, asking for its password first if it has one.
-fn switch_to(id: String, fx: &mut Effects<'_, YtHost>) {
+/// Asks for the settings PIN before the account in use, which has limits, is left.
+fn ask_pin(how: Leave, fx: &mut Effects<'_, YtHost>) {
+    fx.push(Fx::Nav(NavOp::Push(YtArg::Pin(PinPurpose::LeaveAccount(how)))));
+}
+
+/// Switches to an account, asking for its password first if it has one, or else for the settings
+/// PIN where the switch would get around the limits of the one in use.
+fn switch_to(id: String, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
     match yt_core::accounts::list().ok().and_then(|l| l.into_iter().find(|a| a.id == id)).and_then(|a| a.password) {
-        Some(hash) if !hash.is_empty() => fx.push(Fx::Nav(NavOp::Push(YtArg::Pin(crate::host::PinPurpose::SwitchAccount(id, hash))))),
+        Some(hash) if !hash.is_empty() => fx.push(Fx::Nav(NavOp::Push(YtArg::Pin(PinPurpose::SwitchAccount(id, hash))))),
+        _ if cx.views.store.settings.switch_locked(&id) => ask_pin(Leave::To(id), fx),
         _ => fx.push(Fx::App(YtFx::Act(UserAction::SwitchAccount(id)))),
+    }
+}
+
+/// On as a guest, with the settings PIN where that would get around the limits of the account.
+fn guest(cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+    if cx.views.store.settings.switch_locked(crate::account_settings::GUEST) {
+        ask_pin(Leave::ToGuest, fx);
+    } else {
+        fx.push(Fx::App(YtFx::Act(UserAction::UseAsGuest)));
     }
 }
 
@@ -92,8 +108,8 @@ fn next_of(accounts: &[crate::store::AccountRow], guest: bool) -> Option<&crate:
 pub fn switch_to_next(cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> bool {
     match next_of(&cx.views.store.accounts, guest_shown(cx)) {
         Some(a) if a.current => return false,
-        Some(a) => switch_to(a.id.clone(), fx),
-        None => fx.push(Fx::App(YtFx::Act(UserAction::UseAsGuest))),
+        Some(a) => switch_to(a.id.clone(), cx, fx),
+        None => guest(cx, fx),
     }
     true
 }
@@ -196,13 +212,13 @@ impl Machine<YtHost> for AccountsScreen {
                             self.close(fx);
                             // The one in use, picked again in the drop-down: only closes it.
                             if self.manage || !cx.views.store.accounts.iter().any(|a| a.current && a.id == id) {
-                                switch_to(id, fx);
+                                switch_to(id, cx, fx);
                             }
                         }
                         RowAct::Guest => {
                             self.close(fx);
                             if !cx.views.store.guest {
-                                fx.push(Fx::App(YtFx::Act(UserAction::UseAsGuest)));
+                                guest(cx, fx);
                             }
                         }
                         RowAct::Add => {
@@ -216,7 +232,13 @@ impl Machine<YtHost> for AccountsScreen {
                         RowAct::Remove(id, name) => {
                             // Press twice to confirm.
                             if self.confirm_remove.take().is_some_and(|(a, at)| a == id && cx.views.now_ms.wrapping_sub(at) < CONFIRM_MS) {
-                                fx.push(Fx::App(YtFx::Act(UserAction::RemoveAccount(id))));
+                                // The one in use goes: another takes its place, without its limits.
+                                let st = &cx.views.store;
+                                if st.settings.limits_locked() && st.accounts.iter().any(|a| a.current && a.id == id) {
+                                    ask_pin(Leave::Remove(id), fx);
+                                } else {
+                                    fx.push(Fx::App(YtFx::Act(UserAction::RemoveAccount(id))));
+                                }
                             } else {
                                 self.confirm_remove = Some((id, cx.views.now_ms));
                                 fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Press OK again to remove {}").replace("{}", &name))));
@@ -376,7 +398,7 @@ impl Machine<YtHost> for WhoScreen {
             ScreenEvent::Activate(e) if self.index(*e, tiles(cx)) == Some(accounts.len()) => {
                 fx.push(Fx::Nav(NavOp::Pop));
                 if !cx.views.store.guest {
-                    fx.push(Fx::App(YtFx::Act(UserAction::UseAsGuest)));
+                    guest(cx, fx);
                 }
                 Handled::Yes
             }
@@ -384,7 +406,7 @@ impl Machine<YtHost> for WhoScreen {
                 if let Some(a) = self.index(*e, accounts.len()).map(|i| &accounts[i]) {
                     fx.push(Fx::Nav(NavOp::Pop));
                     if !a.current {
-                        switch_to(a.id.clone(), fx);
+                        switch_to(a.id.clone(), cx, fx);
                     }
                 }
                 Handled::Yes

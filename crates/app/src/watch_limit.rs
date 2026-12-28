@@ -1,17 +1,21 @@
 //! "Daily watch limit" (Settings > Content filters): how many minutes the TV plays videos in a
 //! day. Five minutes before the end it says so; then the video closes, and no other starts until
-//! midnight or until someone adds time (with the settings PIN, when there is one).
+//! midnight or until someone adds time (with the settings PIN, when there is one). In child mode and
+//! on a YouTube Kids profile no time can be added.
 //!
-//! What was watched is counted for the whole TV, not per account, and kept in a file so that
-//! turning the TV off and on does not start the day again.
+//! The limit is an account's own setting, and what was watched is counted per account (one
+//! person's evening does not use up another's), in a file so that turning the TV off and on does
+//! not start the day again. With a settings PIN, a limited account is not left without it
+//! (`Settings::switch_locked`).
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The setting's choices, in minutes (0: no limit).
 pub const CHOICES: &[u32] = &[0, 15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360];
-/// What can be added once the time is up, in minutes.
-pub const EXTRA: [u32; 3] = [15, 30, 60];
+/// What can be added once the time is up, in minutes (0: no limit for the rest of today).
+const EXTRA: &[u32] = &[15, 30, 60, 0];
 /// The notice comes this long before the end.
 const NOTICE_SECS: u64 = 5 * 60;
 /// Written after this much more was watched (and whenever playing stops).
@@ -33,6 +37,17 @@ struct Day {
     lifted: bool,
 }
 
+/// The file: the day of the account in use, and the other accounts' ones.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+struct Days {
+    #[serde(flatten)]
+    today: Day,
+    /// Whose `today` is (empty: a guest); `None`: a file from when the TV had one count.
+    viewer: Option<String>,
+    others: BTreeMap<String, Day>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// The time ends in a few minutes.
@@ -44,6 +59,8 @@ pub enum Event {
 #[derive(Debug, Default)]
 pub struct WatchLimit {
     today: Day,
+    viewer: Option<String>,
+    others: BTreeMap<String, Day>,
     /// Less than a second of playing, and when it was last looked at.
     ms: u32,
     seen: Option<u32>,
@@ -69,25 +86,47 @@ pub fn label(mins: u32) -> String {
     }
 }
 
+/// The time on offer once it is up; `child`: child mode or a YouTube Kids profile.
+pub fn extra(child: bool) -> &'static [u32] {
+    if child { &[] } else { EXTRA }
+}
+
 impl WatchLimit {
     pub fn load() -> WatchLimit {
         let path = yt_core::paths::data_file(FILE_NAME);
-        let today: Day = yt_core::fsutil::load_json_or_default(&path);
-        WatchLimit { saved_secs: today.watched_secs, today, path: Some(path), ..Default::default() }
+        let Days { today, viewer, others } = yt_core::fsutil::load_json_or_default(&path);
+        WatchLimit { saved_secs: today.watched_secs, today, viewer, others, path: Some(path), ..Default::default() }
     }
 
     fn save(&mut self) {
         self.saved_secs = self.today.watched_secs;
         if let Some(p) = &self.path {
-            if let Err(e) = yt_core::fsutil::save_json(p, &self.today) {
+            let days = Days { today: self.today.clone(), viewer: self.viewer.clone(), others: self.others.clone() };
+            if let Err(e) = yt_core::fsutil::save_json(p, &days) {
                 crate::log(&format!("watch limit: {e:#}"));
             }
         }
     }
 
+    /// The account in use from now on (empty: a guest): its own count goes on.
+    pub fn set_viewer(&mut self, id: &str) {
+        if self.viewer.as_deref() == Some(id) {
+            return;
+        }
+        if let Some(old) = self.viewer.replace(id.to_string()) {
+            let next = self.others.remove(id).unwrap_or_default();
+            self.others.insert(old, std::mem::replace(&mut self.today, next));
+            self.ms = 0;
+            self.seen = None;
+            self.noticed = false;
+        }
+        self.save();
+    }
+
     fn turn_day(&mut self, day: i64) {
         if self.today.day != day {
             self.today = Day { day, ..Default::default() };
+            self.others.retain(|_, d| d.day == day);
             self.noticed = false;
             self.save();
         }
@@ -199,6 +238,41 @@ mod tests {
         c += 3_600_000;
         w.tick(c, true, 30, 1);
         assert_eq!(w.today.watched_secs, was);
+    }
+
+    #[test]
+    fn each_account_has_its_own_minutes() {
+        let (mut w, mut c) = (WatchLimit::default(), 0);
+        play(&mut w, &mut c, 10 * 60, 0, 1);
+        w.set_viewer("parent");
+        assert_eq!(w.watched_mins(), 9, "a count from before goes to the account in use");
+        w.set_viewer("kid");
+        assert_eq!(w.watched_mins(), 0);
+        play(&mut w, &mut c, 31 * 60, 30, 1);
+        assert!(w.over(30, 1));
+        w.set_viewer("parent");
+        assert!(!w.over(30, 1));
+        // Coming back does not start the day again; the next day does.
+        w.set_viewer("kid");
+        assert!(w.over(30, 1));
+        w.set_viewer("parent");
+        assert!(!w.over(30, 2));
+        w.set_viewer("kid");
+        assert!(!w.over(30, 2));
+    }
+
+    #[test]
+    fn the_file_reads_as_before() {
+        let d: Days = serde_json::from_str(r#"{"day":5,"watched_secs":60,"extra_secs":0,"lifted":false}"#).unwrap();
+        assert_eq!((d.today.day, d.today.watched_secs, d.viewer), (5, 60, None));
+        let d = Days { today: Day { day: 6, ..Default::default() }, viewer: Some("a".into()), others: [("b".to_string(), Day::default())].into() };
+        assert_eq!(serde_json::from_str::<Days>(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+    }
+
+    #[test]
+    fn a_child_is_offered_no_more_time() {
+        assert!(extra(true).is_empty());
+        assert_eq!(extra(false), [15, 30, 60, 0]);
     }
 
     #[test]

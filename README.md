@@ -65,7 +65,7 @@ Works on rooted and unrooted TVs, and it is what lets YouTube Ultra update itsel
 4. Install it:
 
    ```bash
-   ares-install --device <your TV> io.github.dancikb.youtubeultra_<version>_arm.ipk
+   ares-install --device <your TV> io.github.dancikb.ultra_<version>_arm.ipk
    ```
 
 On a TV that is not rooted, LG removes Developer Mode apps when the session runs out, so extend it
@@ -80,11 +80,24 @@ the app asks first), a check by hand and the list of changes.
 
 Without Homebrew Channel, install the new `.ipk` over the old one. Your settings and sign-in stay.
 
-### Coming from YTNative or an older YouTube Ultra
+### Moving over from YouTube Ultra 1.1 or older
 
-YouTube Ultra has an ID of its own and installs beside YTNative. Versions 1.0.0 and 1.0.1 of
-YouTube Ultra had another ID as well. In either case, back up the settings in the old app, restore
-them in the new one (Settings > Account & about, on a USB drive), sign in, and remove the old app.
+From 1.2.0 on, YouTube Ultra has a new ID (`io.github.dancikb.ultra`), because LG TVs switch off
+their "Screen off" option for apps with "youtube" in the ID. To the TV it is another app, so 1.1 and
+older cannot update to it by themselves. Once:
+
+1. In the old app, back up your settings to a USB drive (**Settings > Account & about**).
+2. Install the new version as described above. With Homebrew Channel the repository stays the same:
+   choose **YouTube Ultra** in the list and install it. It appears beside the old one.
+3. Open the new app, restore the settings from the USB drive and sign in.
+4. Remove the old app. The new one does not see the videos it downloaded to the TV: download them again.
+
+Updates after that install themselves as before.
+
+### Coming from YTNative
+
+YouTube Ultra installs beside YTNative. Back up the settings there, restore them here (Settings >
+Account & about, on a USB drive), and sign in.
 
 ### Requirements
 
@@ -130,7 +143,7 @@ them in the new one (Settings > Account & about, on a USB drive), sign in, and r
   switches it off; not on webOS 4).
 - Content filters: hide Shorts, watched videos, upcoming streams, mixes, per section; block
   channels.
-- Multiple accounts and brand accounts, settings PIN, child mode.
+- Multiple accounts and brand accounts, each with its own settings; settings PIN, child mode.
 
 **Player**
 - No ads. Up to 4K60, VP9 and AV1, **HDR10** (AV1), live streams.
@@ -219,7 +232,7 @@ Requirements: Rust (see `rust-toolchain.toml`), `python -m pip install ziglang==
 rustup target add armv7-unknown-linux-gnueabi
 cargo test -p yt-core          # library tests
 cargo xtask build              # cross-build for the TV (+ DT_NEEDED check)
-cargo xtask ipk                # package target/ipk/io.github.dancikb.youtubeultra_<ver>_arm.ipk
+cargo xtask ipk                # package target/ipk/io.github.dancikb.ultra_<ver>_arm.ipk
 cargo xtask install            # install on your TV over SSH (rooted TV; see docs/debugging.md)
 ```
 

@@ -6,8 +6,8 @@ A GitHub release `vX.Y.Z` with these files, all produced by `.github/workflows/r
 
 | File | What it is for |
 |---|---|
-| `io.github.dancikb.youtubeultra_X.Y.Z_arm.ipk` | the package (stripped binary + `crates/app/pkg/*`) |
-| `io.github.dancikb.youtubeultra.manifest.json` | webOS Homebrew Channel package manifest (id, version, `type: native`, title, `iconUri`, `sourceUrl`, `rootRequired: false`, `ipkUrl`, `ipkHash.sha256`, `ipkSize`) |
+| `io.github.dancikb.ultra_X.Y.Z_arm.ipk` | the package (stripped binary + `crates/app/pkg/*`) |
+| `io.github.dancikb.ultra.manifest.json` | webOS Homebrew Channel package manifest (id, version, `type: native`, title, `iconUri`, `sourceUrl`, `rootRequired: false`, `ipkUrl`, `ipkHash.sha256`, `ipkSize`) |
 | `repo.json` | the one-package Homebrew Channel repository index (the workflow also commits it to `main` as `homebrew/apps.json`) |
 | `ytnative-X.Y.Z.debug` | the unstripped twin of the shipped binary, for symbolizing crash logs (docs/debugging.md) |
 | `SHA256SUMS` | checksums of the above |
@@ -84,8 +84,8 @@ Custom repository:
 `packages`, each with the full manifest embedded; the manifest's `ipkUrl` is absolute and
 tag-pinned. The same file is attached to the release (`repo.json`).
 
-Official listing (later): fork `webosbrew/apps-repo`, add `packages/io.github.dancikb.youtubeultra.yml`
-(title, iconUri, `manifestUrl: https://github.com/dancikb/YouTube-Ultra/releases/latest/download/io.github.dancikb.youtubeultra.manifest.json`,
+Official listing (later): fork `webosbrew/apps-repo`, add `packages/io.github.dancikb.ultra.yml`
+(title, iconUri, `manifestUrl: https://github.com/dancikb/YouTube-Ultra/releases/latest/download/io.github.dancikb.ultra.manifest.json`,
 category, `pool: main`, description) and open a PR. Its CI resolves the binary's DT_NEEDED and
 imports against its firmware symbol database; `cargo xtask fwcompat` is the local equivalent.
 
@@ -94,14 +94,14 @@ imports against its firmware symbol database; `cargo xtask fwcompat` is the loca
 1. Enable Developer Mode on the TV (LG Developer Mode app; the session must be renewed every
    50 hours unless the TV is rooted).
 2. Download the `.ipk` from the release and install it with LG's CLI:
-   `ares-install --device <tv> io.github.dancikb.youtubeultra_X.Y.Z_arm.ipk`
+   `ares-install --device <tv> io.github.dancikb.ultra_X.Y.Z_arm.ipk`
    (or, from a checkout with SSH set up, `cargo xtask install`).
-3. Launch it from the launcher, or `ares-launch --device <tv> io.github.dancikb.youtubeultra`.
+3. Launch it from the launcher, or `ares-launch --device <tv> io.github.dancikb.ultra`.
 
 ## The experimental app
 
 `cargo xtask ipk --experimental` packages the same code as "YouTube Ultra Experimental"
-(`io.github.dancikb.youtubeultraexperimental`), with its own icon, which installs beside
+(`io.github.dancikb.ultraexperimental`), with its own icon, which installs beside
 the normal app. What differs is in `crates/app/pkg-experimental` and `crates/app/src/flavor.rs`; its data, downloads and
 /tmp folder are its own, it says at every start what it is, and it neither checks for updates nor
 installs them. It is a build option, not a change of the normal app: a branch that was tried this

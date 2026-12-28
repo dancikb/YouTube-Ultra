@@ -919,6 +919,8 @@ pub struct SettingsScreen {
     /// Which option rows are on / off switches, by page and label (worked out once: it never
     /// changes; rows come and go within a page, so not by their place).
     switches: std::cell::RefCell<std::collections::HashMap<(u8, &'static str), bool>>,
+    /// Which options are the TV's, the same for every account, by label (worked out once too).
+    tv_wide: std::cell::RefCell<std::collections::HashMap<&'static str, bool>>,
     /// A focus the screen moved itself (into a category's options, BACK out of them).
     focus_req: std::cell::Cell<Option<u32>>,
     /// An option's drop-down list, while open.
@@ -967,6 +969,7 @@ impl SettingsScreen {
             right_last: std::cell::Cell::new([0; SLOTS]),
             tops: std::cell::Cell::new([0; SLOTS]),
             switches: Default::default(),
+            tv_wide: Default::default(),
             focus_req: std::cell::Cell::new(start.map(|r| list.elem(r))),
             list,
             query: String::new(),
@@ -1602,6 +1605,15 @@ impl SettingsScreen {
         }
     }
 
+    /// The row's option is one of the TV's ([`crate::account_settings::TV`]).
+    fn is_tv_wide(&self, item: &Item, s: &Settings) -> bool {
+        match item {
+            Item::Opt("Settings PIN", ..) | Item::Action("Set settings PIN", _) | Item::Text("Proxy (after restart)", ..) | Item::Page(_, SettingsPage::AutoDownload) => true,
+            Item::Opt(label, _, change) => *self.tv_wide.borrow_mut().entry(label).or_insert_with(|| s.is_tv_wide(*change)),
+            _ => false,
+        }
+    }
+
     /// The right pane: the category's (or sub-page's) title and its rows.
     fn draw_right(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>, top: usize) {
         let s = &cx.views.store.settings;
@@ -1623,6 +1635,14 @@ impl SettingsScreen {
             ui::icon::draw(p, icon, Rect::new(RIGHT_X + 10.0, 36.0, 24.0, 24.0), ui::DIM, false);
             ui::text(p, title(top_page), RIGHT_X + 44.0, 32.0, 24, ui::DIM, ui::ALIGN_LEFT, false);
             ui::text(p, title(self.page), RIGHT_X + 10.0, 72.0, 44, ui::WHITE, ui::ALIGN_LEFT, true);
+        }
+        // With several accounts: whose settings these are.
+        let accounts = &cx.views.store.accounts;
+        let several = accounts.len() > 1;
+        if several && !(self.root() && cat == SEARCH) {
+            let who = accounts.iter().find(|a| a.current).map_or(crate::i18n::tr("Guest"), |a| a.name.as_str());
+            let who = crate::i18n::tr("Settings of {}").replace("{}", who);
+            ui::text_cut(p, m, &who, RIGHT_X + RIGHT_W - 10.0, 76.0, 420.0, 24, ui::DIM, ui::ALIGN_RIGHT, false);
         }
         if self.shown(cx) == SettingsPage::Buttons {
             buttons_preview(p, cx);
@@ -1755,6 +1775,11 @@ impl SettingsScreen {
                 if room - w > 60.0 {
                     ui::text_cut(p, m, &hit_place(*page), lx + w, ty, room - w, TEXT, faint, ui::ALIGN_LEFT, false);
                 }
+            } else if several && self.is_tv_wide(item, s) {
+                let w = ui::text_width(m, &label, TEXT, focused).min(room) + 18.0;
+                if room - w > 60.0 {
+                    ui::text_cut(p, m, crate::i18n::tr("All accounts"), lx + w, ty + 5.0, room - w, 22, faint, ui::ALIGN_LEFT, false);
+                }
             }
         }
         // A scroll bar when the rows do not all fit.
@@ -1853,7 +1878,9 @@ fn hint(it: &Item) -> Option<&'static str> {
             "Screen dimming amount" => "How dark the player's Screen dimming button makes the picture; 100 % is black, for listening.",
             "Blank screen when idle (OLED)" => "A still page goes black after this long without a key, to spare the panel.",
             "When a Watch later video ends" => "Once watched to the end, a video can leave the Watch later list of your YouTube account.",
-            "Daily watch limit" => "Videos stop after this long each day, on this TV. Set a settings PIN so that only you can add time.",
+            "Daily watch limit" => "Videos stop after this long each day, for this account. In child mode no time can be added. With a settings PIN, switching to another account asks for it.",
+            "Child mode (no search, no comments)" => "For this account only. With a settings PIN, switching to an account without child mode asks for it.",
+            "Settings PIN" | "Set settings PIN" => "Opens Settings on every account, and guards child mode and the daily watch limit.",
             "Approved channels only" => "In child mode, only approved channels can be watched. To add one, switch child mode off and hold OK on the channel or one of its videos.",
             "Download new videos of" => "Hold OK on a channel, or on one of its videos, to add it. New videos come while the app is open.",
             "Kept of each channel" => "When a newer video has come, the oldest one that came by itself is deleted.",

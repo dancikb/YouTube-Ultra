@@ -462,6 +462,8 @@ pub struct Store {
     pub groups_rev: u32,
     /// Subscribe state per channel id (from YouTube, updated optimistically).
     pub subscribed: HashMap<String, bool>,
+    /// The tops of the channel pages seen (banner, picture, numbers), by channel id.
+    pub channel_headers: HashMap<String, yt_core::model::ChannelHeader>,
     /// The viewer's rating per video id, set when they press like / dislike (YouTube's own reads
     /// lag behind).
     pub rated: HashMap<String, yt_core::watch::LikeStatus>,
@@ -489,7 +491,7 @@ pub struct Store {
     /// A request to select that video once Subscriptions has loaded down to it: (number, video
     /// id), a new number per request (see `BrowseScreen`).
     pub subs_seek: (u32, String),
-    /// Minutes watched on this TV today (`watch_limit.rs`).
+    /// Minutes the account in use watched on this TV today (`watch_limit.rs`).
     pub watched_today: u32,
     /// Videos marked as watched on this TV.
     pub watched: yt_core::watched::Watched,
@@ -540,6 +542,11 @@ impl Store {
     /// playlists, the bell.
     pub fn full_account(&self) -> bool {
         self.signed_in && !self.kids
+    }
+
+    /// Child mode, or a YouTube Kids profile.
+    pub fn for_a_child(&self) -> bool {
+        self.settings.child_mode || self.kids
     }
 
     /// The id of the account in use ("" signed out).
@@ -1399,6 +1406,10 @@ mod tests {
         let live = FeedKey::browse("UCabc", Some(format!("{}live", CHANNEL_SORT_PREFIX)));
         assert_eq!(live.channel_sort(), Some(Sort::Live));
         assert_eq!(FeedKey::browse(&format!("UCabc{LIVE_PIN_SUFFIX}"), None), live);
+        // Its Shorts and playlists.
+        for (name, sort) in [("shorts", Sort::Shorts), ("playlists", Sort::Playlists)] {
+            assert_eq!(FeedKey::browse("UCabc", Some(format!("{CHANNEL_SORT_PREFIX}{name}"))).channel_sort(), Some(sort));
+        }
         // The channel's own home page is a view of its own.
         let home = FeedKey::channel_home("UCabc");
         assert!(home.is_channel_home());

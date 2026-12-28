@@ -1049,9 +1049,8 @@ impl MenuScreen {
     pub fn question(entry: EntryId, q: &crate::host::Question, cx: &Cx<'_, YtHost>) -> Self {
         use crate::host::Question;
         if matches!(q, Question::TimeUp) {
-            let mut acts: Vec<(String, Act)> =
-                crate::watch_limit::EXTRA.iter().map(|&m| (tr("{} more").replace("{}", &crate::watch_limit::label(m)), Act::MoreTime(m))).collect();
-            acts.push((tr("No limit today").to_string(), Act::MoreTime(0)));
+            let more = |m: u32| if m == 0 { tr("No limit today").to_string() } else { tr("{} more").replace("{}", &crate::watch_limit::label(m)) };
+            let mut acts: Vec<(String, Act)> = crate::watch_limit::extra(cx.views.store.for_a_child()).iter().map(|&m| (more(m), Act::MoreTime(m))).collect();
             acts.push((tr("Close").to_string(), Act::Close));
             let m = Self::make(entry, tr("Today's watching time is up").to_string(), acts);
             m.refocus.set(Some(m.acts.len() - 1));

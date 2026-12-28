@@ -161,7 +161,24 @@ pub fn page(key: &FeedKey, more: bool) -> Page {
         FeedKey::Browse { id, .. } if id.starts_with("UC") => {
             let i = id.trim_start_matches("UCdemo").parse::<usize>().unwrap_or(0) % CHANNELS.len();
             p.title = Some(CHANNELS[i].into());
-            p.shelves = vec![shelf("", (0..30).map(|k| Item { channel: Some(CHANNELS[i].into()), lines: vec![format!("{}K views \u{2022} {} days ago", 12 + k * 7, k + 1)], ..video(k * 10 + i) }).collect())];
+            use yt_core::channel_videos::Sort;
+            p.channel = Some(yt_core::model::ChannelHeader {
+                id: id.clone(),
+                name: CHANNELS[i].into(),
+                verified: i % 3 != 2,
+                handle: Some(format!("@{}", CHANNELS[i].to_lowercase().replace(' ', ""))),
+                facts: vec![format!("{}K subscribers", 482 - i * 31), format!("{} videos", 214 + i * 57)],
+                description: "New films every Thursday, made slowly and with care. Behind the scenes, long versions and the odd experiment that went wrong.".into(),
+                avatar: Some(format!("demo:face/{i}")),
+                // One channel without a banner.
+                banner: (i != 4).then(|| format!("demo:banner/{i}")),
+                lists: vec![Sort::Live, Sort::Shorts, Sort::Playlists],
+            });
+            match key.channel_sort() {
+                Some(Sort::Shorts) => p.shelves = vec![shelf("", (0..30).map(short).collect())],
+                Some(Sort::Playlists) => p.shelves = vec![shelf("", ["Start here", "Field recordings", "Season one", "Season two", "Shorter ones", "With guests"].iter().enumerate().map(|(k, t)| playlist(k, t)).collect())],
+                _ => p.shelves = vec![shelf("", (0..30).map(|k| Item { channel: Some(CHANNELS[i].into()), lines: vec![format!("{}K views \u{2022} {} days ago", 12 + k * 7, k + 1)], ..video(k * 10 + i) }).collect())],
+            }
         }
         FeedKey::Browse { id, .. } if id.starts_with("VL") => {
             p.title = Some("Sunday cooking".into());
@@ -175,8 +192,11 @@ pub fn page(key: &FeedKey, more: bool) -> Page {
     p
 }
 
-/// A signed-in viewer that does not exist.
+/// A signed-in viewer that does not exist, unless there are accounts to test switching with.
 pub fn account(store: &mut Store) {
+    if !store.accounts.is_empty() {
+        return;
+    }
     let row = |id: &str, name: &str, i: usize, current| AccountRow { id: id.into(), name: name.into(), current, kids: false, avatar: Some(format!("demo:face/{i}")) };
     store.accounts = vec![row("demo-a", "Robin Vale", 3, true), row("demo-b", "Living room", 6, false)];
     store.signed_in = true;
@@ -297,7 +317,7 @@ pub fn comments(reply: bool) -> yt_core::comments::CommentsPage {
 pub fn picture(url: &str) -> Option<(u32, u32, Vec<u8>)> {
     let rest = url.strip_prefix("demo:")?;
     let h = hash(rest);
-    let (w, hh) = if rest.starts_with("short") { (270u32, 405u32) } else if rest.starts_with("face") { (128, 128) } else { (480, 270) };
+    let (w, hh) = if rest.starts_with("short") { (270u32, 405u32) } else if rest.starts_with("face") { (128, 128) } else if rest.starts_with("banner") { (1792, 297) } else { (480, 270) };
     let hue = |t: f32| {
         let c = |o: f32| (0.5 + 0.5 * ((t + o) * std::f32::consts::TAU).cos()).powf(1.2);
         [c(0.0), c(0.33), c(0.67)]
