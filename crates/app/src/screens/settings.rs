@@ -1849,7 +1849,7 @@ fn hint(it: &Item) -> Option<&'static str> {
             "Screen dimming amount" => "How dark the player's Screen dimming button makes the picture; 100 % is black, for listening.",
             "Blank screen when idle (OLED)" => "A still page goes black after this long without a key, to spare the panel.",
             "When a Watch later video ends" => "Once watched to the end, a video can leave the Watch later list of your YouTube account.",
-            "Daily watch limit" => "Videos stop after this long each day, on this TV. Set a settings PIN so that only you can add time.",
+            "Daily watch limit" => "Videos stop after this long each day, on this TV. No time can be added in child mode; set a settings PIN to guard the settings.",
             "Approved channels only" => "In child mode, only approved channels can be watched. To add one, switch child mode off and hold OK on the channel or one of its videos.",
             "Download new videos of" => "Hold OK on a channel, or on one of its videos, to add it. New videos come while the app is open.",
             "Kept of each channel" => "When a newer video has come, the oldest one that came by itself is deleted.",
