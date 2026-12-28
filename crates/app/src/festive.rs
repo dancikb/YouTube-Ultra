@@ -158,6 +158,7 @@ impl Splash {
             return;
         }
         let p = Painter::root();
+        let _raw = crate::looks::raw();
         crate::ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, a]);
         p.tex_uv(self.tex, [0.0, 0.0, 1.0, 1.0], Rect::new(AT.0, AT.1, self.size.0, self.size.1), 0.0, [1.0, 1.0, 1.0, a]);
         hat(p.alpha(a), BADGE);

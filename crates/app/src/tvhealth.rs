@@ -216,6 +216,7 @@ pub fn draw() {
     let Some(text) = warning() else { return };
     use crate::ui;
     use plx_ui::Rect;
+    let _raw = crate::looks::raw();
     let p = plx_ui::Painter::root();
     let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 60).unwrap_or(0);
     let dx = ((minute * 7) % 5) as f32 * 6.0;

@@ -506,9 +506,11 @@ impl Screen<YtHost> for WhoScreen {
                 ui::fill(p, Rect::new(c.x - 10.0, c.y - 10.0, d + 20.0, d + 20.0), d / 2.0 + 10.0, ui::WHITE);
                 ui::fill(p, Rect::new(c.x - 4.0, c.y - 4.0, d + 8.0, d + 8.0), d / 2.0 + 4.0, ui::bg_under(p, c));
             }
+            let disc = crate::looks::raw();
             ui::fill(p, c, d / 2.0, if hot { [0.45, 0.45, 0.45, 1.0] } else { [0.3, 0.3, 0.3, 1.0] });
             let s = d * 0.5;
             ui::icon::draw(p, ui::icon::Kind::User, Rect::new(c.x + (d - s) / 2.0, c.y + (d - s) / 2.0, s, s), ui::WHITE, false);
+            drop(disc);
             ui::text(p, "Guest", r.x + r.w / 2.0, c.y + d + 28.0, 30, if hot { ui::WHITE } else { ui::DIM }, ui::ALIGN_CENTER, hot);
             ui::stop(f, self.key(i), r, Rect::new(0.0, 0.0, 1920.0, 1080.0));
         }
@@ -524,8 +526,9 @@ impl Screen<YtHost> for WhoScreen {
             }
             let tex = a.avatar.as_deref().map_or(0, |url| plx_ui::tex::resolve_wh_on(0, url, 0, 0, false).0);
             if tex != 0 {
-                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], c, d / 2.0, ui::dimmed(if hot { ui::WHITE } else { [0.75, 0.75, 0.75, 1.0] }));
+                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], c, crate::looks::rad(d / 2.0), ui::dimmed(if hot { ui::WHITE } else { [0.75, 0.75, 0.75, 1.0] }));
             } else {
+                let _raw = crate::looks::raw();
                 // No picture (yet): the name's first letter on a coloured disc, as YouTube does.
                 ui::fill(p, c, d / 2.0, ui::accent());
                 let initial: String = a.name.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();

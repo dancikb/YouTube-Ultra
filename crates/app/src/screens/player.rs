@@ -1637,7 +1637,7 @@ fn storyboard_preview(p: plx_ui::Painter, st: &crate::host::PlayerView, at_ms: u
     if tex != 0 && tw > 0.0 && th > 0.0 {
         // plx's uv is [u, v, width, height] (`Rect::cover_uv`), in the sheet's pixels.
         let uv = [fr.x as f32 / tw, fr.y as f32 / th, fr.w as f32 / tw, fr.h as f32 / th];
-        p.tex_uv(tex, uv, r, 8.0, ui::dimmed(ui::WHITE));
+        p.tex_uv(tex, uv, r, crate::looks::rad(8.0), ui::dimmed(ui::WHITE));
     } else {
         ui::fill(p, r, 8.0, [0.1, 0.1, 0.12, 1.0]);
     }
@@ -2320,7 +2320,7 @@ fn draw_cards(
         let url = it.thumbnail.clone().unwrap_or_default();
         let (tex, tw_px, th_px) = plx_ui::tex::resolve_wh_on(0, &url, 0, 0, false);
         if tex != 0 {
-            p.tex_uv(tex, crop_16_9(tw_px, th_px), r, 20.0, with_alpha(ui::dimmed(ui::WHITE), alpha));
+            p.tex_uv(tex, crop_16_9(tw_px, th_px), r, crate::looks::rad(20.0), with_alpha(ui::dimmed(ui::WHITE), alpha));
         } else {
             ui::fill(p, r, 20.0, [1.0, 1.0, 1.0, 0.08 * alpha]);
         }

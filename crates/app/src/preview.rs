@@ -290,7 +290,7 @@ pub fn punch() {
     if !drawn.is_some_and(|d| d.same_place(&t)) {
         return;
     }
-    for [x, y, w, h] in hole(t.rect, crate::ui::FOCUS_RIM_W, crate::ui::CARD_RAD) {
+    for [x, y, w, h] in hole(t.rect, crate::ui::FOCUS_RIM_W, crate::looks::card_rad()) {
         plx_gfx::gfx::clip_set(x, y, w, h);
         plx_gfx::gfx::frame_clear_through();
     }

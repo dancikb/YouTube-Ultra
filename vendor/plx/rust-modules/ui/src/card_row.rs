@@ -269,7 +269,7 @@ impl RowStyle {
         if self.circular {
             rect.w * 0.5
         } else if self.rim.is_some() {
-            self.radius
+            SKIN.get().map_or(self.radius, |k| k.radius)
         } else {
             self.radius * s
         }
@@ -1412,7 +1412,8 @@ pub fn draw_focused_tile_led(
     // the rim follows the style's own corner, not the pop's: `radius * s` grows the ring's corner with the
     // lift while the card the ring is meant to frame keeps its radius (a circle's is half its width)
     if let Some(rim) = sty.rim {
-        p.rring(rect, if sty.circular { rad } else { sty.radius }, rim.width, rim.ink);
+        let (radius, ink) = SKIN.get().map_or((sty.radius, rim.ink), |k| (k.radius, k.rim));
+        p.rring(rect, if sty.circular { rad } else { radius }, rim.width, ink);
     }
 }
 
@@ -1649,6 +1650,27 @@ const COLLAPSED_GAP: f32 = LABEL_BAND_COLLAPSED + crate::consts::UNDER_LABEL_AIR
 /// ytnative local change: extra room every row keeps under its cards (focused or not), for an
 /// application that draws a caption under EVERY card (titles under thumbnails). 0 = plx's design.
 static LABEL_BAND_EXTRA_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// ytnative local change: how an application's look draws the cards of every style: corner radius,
+/// the ink of a focused card's ring, and the ink of the labels under a card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Skin {
+    pub radius: f32,
+    pub rim: [f32; 4],
+    pub label: [f32; 3],
+}
+thread_local! {
+    static SKIN: std::cell::Cell<Option<Skin>> = const { std::cell::Cell::new(None) };
+}
+
+/// None: the styles as they are.
+pub fn set_skin(skin: Option<Skin>) {
+    SKIN.set(skin);
+}
+
+fn label_ink(c: [f32; 4]) -> [f32; 4] {
+    SKIN.get().map_or(c, |s| [s.label[0], s.label[1], s.label[2], c[3]])
+}
 
 /// Sets the extra room under every row (px, 0..=200).
 pub fn set_label_band_extra(px: f32) {
@@ -2103,6 +2125,7 @@ fn title_marquee(
     height: f32,
 ) {
     let (sz, bold, ink) = face.map_or((theme::size::LABEL, 1, theme::TEXT_PRIMARY), |f| (f.size, i32::from(f.bold), f.ink));
+    let ink = label_ink(ink);
     let budget = at.w.max(0.0);
     if w <= budget {
         let tx = at.run_x(w).max(at.x);
@@ -2261,7 +2284,7 @@ fn draw_label_block(
                             block_text(p, tc.as_ptr(), x0 + dx, y + crate::caption_policy::CAPTION_SHADOW_DY, csz,
                                 crate::caption_policy::CAPTION_SHADOW, 0, caption_w, window, caption_rtl);
                         }
-                        block_text(p, tc.as_ptr(), x0 + dx, y, csz, theme::CAPTION_DETAIL_INK, 0, caption_w, window,
+                        block_text(p, tc.as_ptr(), x0 + dx, y, csz, label_ink(theme::CAPTION_DETAIL_INK), 0, caption_w, window,
                             caption_rtl);
                     },
                 )
@@ -2272,7 +2295,7 @@ fn draw_label_block(
                 p.text(tc.as_ptr(), tx, y + crate::caption_policy::CAPTION_SHADOW_DY, csz,
                     crate::caption_policy::CAPTION_SHADOW, 0, 0);
             }
-            p.text(tc.as_ptr(), tx, y, csz, theme::CAPTION_DETAIL_INK, 0, 0);
+            p.text(tc.as_ptr(), tx, y, csz, label_ink(theme::CAPTION_DETAIL_INK), 0, 0);
         }
     }
 }

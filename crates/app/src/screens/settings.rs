@@ -415,6 +415,13 @@ fn items(page: SettingsPage, s: &Settings) -> Vec<Item> {
     if !crate::mini::available() {
         v.retain(|it| !matches!(it, Item::Opt("Mini player", ..)));
     }
+    // What the look decides itself; both are as they were with "glass" again.
+    if !crate::looks::own_background(&s.look) {
+        v.retain(|it| !matches!(it, Item::Opt(BACKGROUND, ..)));
+    }
+    if !crate::looks::has_glass(&s.look) {
+        v.retain(|it| !matches!(it, Item::Opt("Liquid Glass", ..)));
+    }
     v
 }
 
@@ -720,6 +727,7 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
         ],
         SettingsPage::Interface => {
             let mut v = vec![
+            Opt(LOOK, |s| s.look.clone(), |s, d| cycle_str(crate::looks::LOOKS, &mut s.look, d)),
             Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
             Opt("Motion", |s| s.motion.clone(), |s, d| cycle_str(crate::motion::LEVELS, &mut s.motion, d)),
             Opt("Festive logos", |s| on_off(s.festive_logos), |s, _| s.festive_logos = !s.festive_logos),
@@ -1366,7 +1374,10 @@ impl Machine<YtHost> for SettingsScreen {
                                 Some(Item::Opt(label, ..)) => sample_of(label),
                                 _ => |_: &str| None,
                             };
-                            self.choice = Some(ui::ChoiceBox::new(self.list.entry, i, v, cur, anchor).swatches(sample));
+                            let looks = matches!(self.rows(cx).get(i), Some(Item::Opt(LOOK, ..)));
+                            let mut c = ui::ChoiceBox::new(self.list.entry, i, v, cur, anchor).swatches(sample);
+                            c.looks = looks;
+                            self.choice = Some(c);
                             fx.invalidate(plx_machine::present::Provenance::Input);
                         }
                         _ => self.change(i, 1, cx, fx),
@@ -1572,6 +1583,10 @@ impl Screen<YtHost> for SettingsScreen {
         }
         self.draw_left(p, f.measure, cat, lf, lens);
         self.draw_right(p, f.measure, cx, cat, &rows, lit, top, lens);
+        match &self.choice {
+            Some(c) => c.try_on(cx.focus.current.map(|k| k.elem)),
+            None => crate::looks::try_on(None),
+        }
         if let Some(c) = &self.choice {
             c.draw(f);
         } else {
@@ -1740,6 +1755,8 @@ impl SettingsScreen {
             let r = self.list.row_at(place, at);
             let p = self.coming.row(page, i.saturating_sub(top));
             let moving = up == Some(i);
+            // (On a ground of the accent colour.)
+            let _raw = moving.then(crate::looks::raw);
             if moving {
                 ui::fill(p, r, 22.0, ui::accent());
             }
@@ -1758,7 +1775,7 @@ impl SettingsScreen {
             // What the row shows at its right end, and the room that takes.
             let used = match item {
                 Item::Opt(label, get, change) => {
-                    let v = get(s);
+                    let v = if *label == LOOK { crate::looks::label(&s.look).to_string() } else { get(s) };
                     let on_off = *self.switches.borrow_mut().entry((self.shown(cx) as u8, *label)).or_insert_with(|| is_switch(s, *get, *change));
                     if on_off {
                         let k = knob(&format!("{slot}{label}"), v == "On");
@@ -1772,6 +1789,11 @@ impl SettingsScreen {
                         // A colour: a sample of it before its name.
                         let usual = MARKED.iter().find(|(l, _)| l == label && v == "Default").map(|(_, cat)| s.sb_colour(cat)).map(|c| [c[0], c[1], c[2], 1.0]);
                         match sample_of(label)(&v).or(usual) {
+                            _ if *label == LOOK => {
+                                let d = TEXT as f32 + 4.0;
+                                crate::looks::swatch(p, &s.look, Rect::new(right - w - 16.0 - d, r.y + (r.h - d) / 2.0, d, d));
+                                w + 16.0 + d
+                            }
                             Some(col) => {
                                 let d = TEXT as f32;
                                 ui::swatch(p, right - w - 16.0 - d, r.y + r.h / 2.0, d, col);
@@ -1876,6 +1898,7 @@ impl SettingsScreen {
 
 /// The options whose values are colours: their row and their list draw a sample of each.
 const ACCENT: &str = "Accent colour";
+const LOOK: &str = "Look";
 const BACKGROUND: &str = "Background colour";
 const SUBTITLE_COLOUR: &str = "Colour";
 /// The SponsorBlock categories, as their rows are named.
@@ -1943,6 +1966,7 @@ fn hint(it: &Item) -> Option<&'static str> {
         Item::Placed(Order::Buttons, _) => "OK moves the button to the other line or hides it. To change its order, press Right, then Up or Down, then OK.",
         Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) => match *l {
             "Liquid Glass" => "Bars and menus blur what is behind them. Switch it off if moving around feels slow on this TV.",
+            LOOK => "The whole app's design: colours, corners and background. Move over one to try it on.",
             "Motion" => "How pages, menus and videos come and go. Still: nothing moves.",
             "Frame meter" => "Shows in a corner how smooth the last movement was: frames a second, the slowest frame and how many came late.",
             "Festive logos" => "The logo wears a hat at Halloween, Christmas and New Year.",

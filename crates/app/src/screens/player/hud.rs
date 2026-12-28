@@ -374,7 +374,7 @@ impl PlayerScreen {
             let url = st.extras.watch.as_ref().and_then(|w| w.channel_avatar.clone());
             let tex = url.map_or(0, |u| plx_ui::tex::resolve_wh_on(0, &u, 0, 0, false).0);
             if tex != 0 {
-                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], r, r.w / 2.0, ui::dimmed(ui::WHITE));
+                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], r, crate::looks::rad(r.w / 2.0), ui::dimmed(ui::WHITE));
             } else {
                 ui::fill(p, r, r.h / 2.0, [0.24, 0.24, 0.26, 1.0]);
                 let s = 38.0;
@@ -567,7 +567,7 @@ impl PlayerScreen {
             let r = Rect::new(LEFT + k as f32 * (W + 32.0), Y, W, W * 9.0 / 16.0);
             let (tex, tw, th) = plx_ui::tex::resolve_wh_on(0, it.thumbnail.as_deref().unwrap_or_default(), 0, 0, false);
             if tex != 0 {
-                p.tex_uv(tex, crop_16_9(tw, th), r, 18.0, ui::dimmed([1.0, 1.0, 1.0, 0.8]));
+                p.tex_uv(tex, crop_16_9(tw, th), r, crate::looks::rad(18.0), ui::dimmed([1.0, 1.0, 1.0, 0.8]));
             } else {
                 ui::fill(p, r, 18.0, [1.0, 1.0, 1.0, 0.08]);
             }

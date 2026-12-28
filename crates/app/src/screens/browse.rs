@@ -939,6 +939,7 @@ impl BrowseScreen {
 impl BrowseScreen {
     /// The small popup under the "What's new" button (at `cell`).
     fn draw_news(&self, f: &mut DrawFrame<'_, '_, YtHost>, cell: Rect, a: f32, key: FocusKey<u32>, focused: bool) {
+        let _off = crate::looks::on_page();
         let p = f.painter.alpha(a);
         let title = crate::i18n::tr("Updated to version {}").replace("{}", crate::update::current_version());
         let more = crate::i18n::tr("See what's new");
@@ -993,6 +994,7 @@ impl BrowseScreen {
         let mut bar = self.bar(&items, cx);
         self.slide_tabs(&items, &mut bar);
         let off = self.off_bar(&items);
+        let _on = crate::looks::on_bar();
         glass::panel(p, bar.tabs, BAR_H / 2.0);
         glass::panel(p, bar.buttons, BAR_H / 2.0);
         let shown = self.shown_index(&items);
@@ -1090,7 +1092,7 @@ impl BrowseScreen {
             let tex = face.map_or(0, |url| plx_ui::tex::resolve_wh_on(0, url, 0, 0, false).0);
             if tex != 0 {
                 let d = CELL_H - 18.0;
-                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], Rect::new(r.x + 9.0, r.y + 9.0, d, d), d / 2.0, ui::dimmed(ui::WHITE));
+                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], Rect::new(r.x + 9.0, r.y + 9.0, d, d), crate::looks::rad(d / 2.0), ui::dimmed(ui::WHITE));
             } else {
                 let s = TAB_ICON;
                 icon::draw(p, kind, Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s), look.ink(), false);
@@ -1119,6 +1121,7 @@ impl BrowseScreen {
                         _ => crate::i18n::tr("Sign in").to_string(),
                     },
                 };
+                let _off = crate::looks::on_page();
                 let w = ui::text_width(f.measure, &name, 21, true) + 36.0;
                 let x = (r.x + r.w / 2.0 - w / 2.0).min(1920.0 - LEFT - w);
                 let tip = Rect::new(x, BAR_Y + BAR_H + 10.0, w, 40.0);
@@ -1131,6 +1134,7 @@ impl BrowseScreen {
             l.draw(p, f.measure);
         }
         LIFTED.with(|l| l.replace(lifted));
+        drop(_on);
         if let Some(c) = &self.carry {
             let hint = if c.away() { "OK puts it away under More. Left brings it back." } else { "Left and Right move the tab. OK drops it, Back puts it back." };
             let hint = crate::i18n::tr(hint);

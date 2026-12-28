@@ -1860,8 +1860,9 @@ impl AppRig {
         crate::glass::set_on(self.store.settings.liquid_glass);
         crate::festive::refresh(self.store.settings.festive_logos, now_ms);
         crate::ui::set_card_cols(self.store.settings.card_columns);
-        crate::ui::set_background(self.store.settings.background_name(), now_ms);
         crate::motion::set(&self.store.settings.motion);
+        crate::looks::set(&self.store.settings.look, now_ms);
+        crate::ui::set_background(self.store.settings.background_name(), now_ms);
         {
             let account = self.store.account_id();
             let s = &self.store.settings;

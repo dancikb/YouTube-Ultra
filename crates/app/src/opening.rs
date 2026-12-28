@@ -136,7 +136,7 @@ impl Show {
             Stage::Leave | Stage::Shrink => crate::motion::smooth(self.age.ms / LEAVE_IN_MS),
             _ => 1.0,
         };
-        (r, crate::ui::CARD_RAD * (1.0 - k).max(0.0), a)
+        (r, crate::looks::card_rad() * (1.0 - k).max(0.0), a)
     }
 }
 

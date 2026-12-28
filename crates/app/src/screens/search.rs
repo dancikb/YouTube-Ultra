@@ -787,6 +787,7 @@ impl Screen<YtHost> for SearchScreen {
             while size > 14 && ui::text_width(f.measure, label, size, true) > r.w - 12.0 {
                 size -= 1;
             }
+            let _raw = (k == K::Go && !is_focus).then(crate::looks::raw);
             ui::text_raw(p, label, r.x + r.w / 2.0, r.y + (r.h - size as f32 * 1.25) / 2.0, size, ink, ui::ALIGN_CENTER, true);
         }
         // Suggestions
