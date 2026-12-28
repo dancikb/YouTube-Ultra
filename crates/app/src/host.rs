@@ -4012,7 +4012,7 @@ fn run_action(session: &Mutex<Option<yt_core::session::Session>>, a: &UserAction
             Ok::<_, anyhow::Error>(if files == 0 {
                 "No NewPipe / Grayjay / PocketTube export found on USB".to_string()
             } else {
-                format!("Imported {groups} groups, {chans} channels")
+                crate::i18n::tr("Imported {g} groups, {c} channels").replace("{g}", &groups.to_string()).replace("{c}", &chans.to_string())
             })
         })(),
         UserAction::Backup => (|| {
