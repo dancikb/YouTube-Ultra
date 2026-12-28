@@ -223,6 +223,17 @@ pub enum PinPurpose {
     MoreTime(u32),
     /// Switch to an account protected by a password: (account id, stored hash).
     SwitchAccount(String, String),
+    /// The account in use has limits that the settings PIN guards: leave it all the same.
+    LeaveAccount(Leave),
+}
+
+/// How an account with limits is left ([`PinPurpose::LeaveAccount`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Leave {
+    To(String),
+    ToGuest,
+    /// It is removed from the TV.
+    Remove(String),
 }
 
 /// What the download sheet is about.
@@ -433,6 +444,8 @@ pub enum YtMsg {
     Failed(FeedKey, String),
     Suggestions,
     SignIn,
+    /// Another account is in use, with its own lists and settings.
+    Account,
     Acted,
     Comments,
     VideoInfo,
@@ -716,6 +729,8 @@ pub struct AppRig {
     pub pending_phone: Option<String>,
     /// Another account came while the full-screen player was open: its page is to close.
     pub close_player: bool,
+    /// Another account is in use: the page on top is told ([`AppRig::page_news`]).
+    page_stale: bool,
     /// To be asked on the next frame.
     pub question: Option<Question>,
     /// A page to open once nothing is asked any more.
@@ -792,8 +807,6 @@ pub struct AppRig {
     empty_shelf_tries: std::collections::HashMap<String, u8>,
     /// Lists whose last next pages added nothing, with how many in a row ([`AppRig::more_page`]).
     empty_page_tries: std::collections::HashMap<FeedKey, u8>,
-    /// The account last in use, for the pins made before pins were kept per account (#71).
-    pins_account: String,
     /// The video to start again on the system player (refused speed), for the frame loop.
     pub system_restart: Option<(String, Option<String>)>,
     /// The speed that restart keeps, for that video only.
@@ -940,7 +953,6 @@ impl AppRig {
             error_retried: None,
             empty_shelf_tries: Default::default(),
             empty_page_tries: Default::default(),
-            pins_account: String::new(),
             restart_rate: None,
             restart_zoom: None,
             zoom_size: (0, 0),
@@ -956,6 +968,7 @@ impl AppRig {
             phone_video: None,
             pending_phone: None,
             close_player: false,
+            page_stale: false,
             question: None,
             open: None,
             watch_limit: crate::watch_limit::WatchLimit::load(),
@@ -1037,11 +1050,44 @@ impl AppRig {
         self.store.guest = current.is_none() && !list.is_empty();
         self.store.kids = current.as_ref().is_some_and(|c| c.is_kids());
         self.store.account_avatar = current.as_ref().and_then(|c| c.avatar.clone());
-        self.store.account = current.map(|c| c.name);
+        self.store.account = current.as_ref().map(|c| c.name.clone());
+        let ids: Vec<String> = list.iter().map(|a| a.id.clone()).collect();
+        self.adopt_settings(id, &ids);
         #[cfg(feature = "sim")]
         if crate::sim::demo::on() {
             crate::sim::demo::account(&mut self.store);
         }
+    }
+
+    /// The settings and today's minutes of the account in use come into force, and the last one's
+    /// are put away (`account_settings.rs`).
+    fn adopt_settings(&mut self, current: &str, ids: &[String]) {
+        self.watch_limit.set_viewer(current);
+        if self.store.settings.settings_of.as_deref() != Some(current) {
+            // A channel's own subtitle choice in force is not the account's.
+            self.subs_applied_for.clear();
+            if let Some((on, lang)) = self.subs_global.take() {
+                self.store.settings.subtitles = on;
+                self.store.settings.subtitle_language = lang;
+            }
+        }
+        let done = self.store.settings.adopt(current, ids);
+        if done.changed {
+            self.save_settings();
+        }
+        if !done.switched {
+            return;
+        }
+        crate::log("settings: another account's");
+        crate::approved::sync(&self.store.settings);
+        // Before the page is laid out for them.
+        crate::ui::set_card_cols(self.store.settings.card_columns);
+        // (The rest of what a setting changes is looked at each frame, or as a video starts.)
+        crate::recommended::set_enabled(crate::recommended::wanted(&self.store.settings), self.now_ms);
+        self.audio_only_pick = None;
+        self.limit_stopped = None;
+        // Lists made with the last account's filters.
+        self.clear_feeds();
     }
 
     /// Drops every loaded list (another account or region); answers still on their way for the
@@ -1083,6 +1129,13 @@ impl AppRig {
             self.play_next_changed();
         }
         crate::recommended::account_changed(self.now_ms);
+        self.page_stale = true;
+    }
+
+    /// What the page on top has to hear of. The account drop-down is gone by the time the account
+    /// it picked is in use, so the answer to it reaches nobody: the page under it was left empty.
+    pub fn page_news(&mut self, page: plx_machine::machine::InstanceId) -> Option<(Addr, YtMsg)> {
+        std::mem::take(&mut self.page_stale).then(|| (self.next_addr(MachineId::Instance(page)), YtMsg::Account))
     }
 
     /// A backup was restored over the app's files: what the app holds of them in memory is read
@@ -1328,16 +1381,14 @@ impl AppRig {
                 }
                 let t = title_of(st, &list_id);
                 // A pinned list keeps its new name on its tab.
-                for p in self.store.settings.pinned.iter_mut().filter(|p| p.1 == list_id) {
-                    p.0 = t.clone();
-                }
+                self.store.settings.edit_all(|s| s.pinned.iter_mut().filter(|p| p.1 == list_id).for_each(|p| p.0 = t.clone()));
                 self.save_settings();
                 Some(tr("Renamed to \u{201C}{}\u{201D}").replace("{}", &t))
             }
             LocalOp::Delete(list_id) => {
                 let t = title_of(st, &list_id);
                 st.remove(&list_id);
-                self.store.settings.unpin(&list_id);
+                self.store.settings.edit_all(|s| s.unpin(&list_id));
                 self.save_settings();
                 Some(tr("Playlist \u{201C}{}\u{201D} deleted").replace("{}", &t))
             }
@@ -1812,17 +1863,6 @@ impl AppRig {
         crate::ui::set_background(self.store.settings.background_name());
         {
             let account = self.store.account_id();
-            // Another account in use, however it came (a switch, a sign-in, the current one
-            // removed): playlists pinned before pins were kept per account belong to the one
-            // before (#71: a sign-in left them on every account).
-            if !account.is_empty() && account != self.pins_account {
-                if !self.pins_account.is_empty() {
-                    let before = std::mem::take(&mut self.pins_account);
-                    self.store.settings.bind_pins(&before);
-                    self.save_settings();
-                }
-                self.pins_account = account.clone();
-            }
             let s = &self.store.settings;
             crate::ui::set_pinned(s.pinned.iter().filter(|p| s.pin_shown_for(&p.1, &account)).map(|p| p.1.as_str()));
         }
@@ -4740,12 +4780,6 @@ impl Rig<YtHost> for AppRig {
                 let mut undo = None;
                 match &action {
                     UserAction::Restore => RESTORING.store(true, std::sync::atomic::Ordering::SeqCst),
-                    // Playlists pinned before pins were kept per account belong to the one left (#71).
-                    UserAction::SwitchAccount(_) | UserAction::UseAsGuest => {
-                        let account = self.store.account_id();
-                        self.store.settings.bind_pins(&account);
-                        self.save_settings();
-                    }
                     UserAction::Subscribe { channel_id, subscribe } => {
                         let was = self.store.subscribed.insert(channel_id.clone(), *subscribe);
                         undo = Some(Undo::Subscribed { id: channel_id.clone(), set: *subscribe, was });

@@ -489,7 +489,7 @@ pub struct Store {
     /// A request to select that video once Subscriptions has loaded down to it: (number, video
     /// id), a new number per request (see `BrowseScreen`).
     pub subs_seek: (u32, String),
-    /// Minutes watched on this TV today (`watch_limit.rs`).
+    /// Minutes the account in use watched on this TV today (`watch_limit.rs`).
     pub watched_today: u32,
     /// Videos marked as watched on this TV.
     pub watched: yt_core::watched::Watched,

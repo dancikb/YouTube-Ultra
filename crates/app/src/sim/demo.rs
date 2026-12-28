@@ -175,8 +175,11 @@ pub fn page(key: &FeedKey, more: bool) -> Page {
     p
 }
 
-/// A signed-in viewer that does not exist.
+/// A signed-in viewer that does not exist, unless there are accounts to test switching with.
 pub fn account(store: &mut Store) {
+    if !store.accounts.is_empty() {
+        return;
+    }
     let row = |id: &str, name: &str, i: usize, current| AccountRow { id: id.into(), name: name.into(), current, kids: false, avatar: Some(format!("demo:face/{i}")) };
     store.accounts = vec![row("demo-a", "Robin Vale", 3, true), row("demo-b", "Living room", 6, false)];
     store.signed_in = true;

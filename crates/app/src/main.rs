@@ -6,6 +6,7 @@
 mod ai_channels;
 mod audio_only;
 mod ambient;
+mod account_settings;
 mod approved;
 mod auto_download;
 mod crashtrace; // fatal-signal tracer -> /tmp/ytnative/crash.log (see `cargo xtask crash`)
@@ -995,7 +996,13 @@ fn main() {
             plx_machine::idle::frame_begin(dt);
             images::THUMBS.deliver();
             rig.screen_shown = foreground && !blanked;
-            let results = rig.drain(now);
+            let mut results = rig.drain(now);
+            if let Some(page) = d.top_page() {
+                if let Some((addr, news)) = rig.page_news(page) {
+                    d.track_inflight(page, addr.req);
+                    results.push((addr, news));
+                }
+            }
             // Before the mini player takes its share, so that what the pointer sent over its
             // window is seen too (whether the remote reports motion with OK held).
             if std::env::var_os("YTNATIVE_PTR_DEBUG").is_some() {

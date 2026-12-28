@@ -897,7 +897,11 @@ impl Machine<YtHost> for BrowseScreen {
             ScreenEvent::Cover => {
                 self.covered_gen = cx.views.store.feed(&self.key()).map_or(0, |f| f.gen);
             }
-            ScreenEvent::Uncover => {
+            ScreenEvent::Uncover | ScreenEvent::Async(_, YtMsg::Account) => {
+                // Another account can have other tabs: the focus stays on the account button.
+                if matches!(ev, ScreenEvent::Async(..)) && self.on_nav(cx) {
+                    self.focus_req.set(nav_items(cx).iter().position(|i| *i == NavItem::Account).map(|i| NAV_BASE + i as u32));
+                }
                 self.leave_missing_section(cx, fx);
                 // The rows changed while covered (a playlist on this TV made, renamed or copied
                 // from another screen): the scroll kept for the old rows would put the focused

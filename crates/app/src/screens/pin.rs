@@ -1,7 +1,7 @@
 //! PIN entry: on-screen keypad (and the remote's number keys). Used to set / check the settings
 //! PIN (child mode, locked settings) and per-account passwords.
 
-use crate::host::{PinPurpose, SettingsPage, UserAction, YtArg, YtFx, YtHost};
+use crate::host::{Leave, PinPurpose, SettingsPage, UserAction, YtArg, YtFx, YtHost};
 use crate::ui;
 use plx_machine::machine::{
     Canon, Cx, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputEvent, InputKind, LogicalState, Machine, NavOp, ScreenEvent,
@@ -78,6 +78,18 @@ impl PinScreen {
             PinPurpose::MoreTime(mins) => {
                 if yt_core::accounts::verify_password(&cx.views.store.settings.settings_pin, &pin) {
                     fx.push(Fx::App(YtFx::Act(UserAction::MoreTime(*mins))));
+                    fx.push(Fx::Nav(NavOp::Pop));
+                } else {
+                    self.error = Some("Wrong PIN");
+                }
+            }
+            PinPurpose::LeaveAccount(how) => {
+                if yt_core::accounts::verify_password(&cx.views.store.settings.settings_pin, &pin) {
+                    fx.push(Fx::App(YtFx::Act(match how.clone() {
+                        Leave::To(id) => UserAction::SwitchAccount(id),
+                        Leave::ToGuest => UserAction::UseAsGuest,
+                        Leave::Remove(id) => UserAction::RemoveAccount(id),
+                    })));
                     fx.push(Fx::Nav(NavOp::Pop));
                 } else {
                     self.error = Some("Wrong PIN");
@@ -198,6 +210,8 @@ impl Screen<YtHost> for PinScreen {
             (PinPurpose::Set, Some(_)) => "Enter the PIN again",
             (PinPurpose::OpenSettings, _) => "Enter the PIN to open Settings",
             (PinPurpose::MoreTime(_), _) => "Enter the PIN to add time",
+            (PinPurpose::LeaveAccount(Leave::Remove(_)), _) => "Enter the settings PIN to remove this account",
+            (PinPurpose::LeaveAccount(_), _) => "Enter the settings PIN to switch accounts",
             (PinPurpose::SwitchAccount(..), _) => "Enter this account's password",
         };
         ui::text(p, title, 960.0, 150.0, 46, ui::WHITE, ui::ALIGN_CENTER, true);

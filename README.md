@@ -130,7 +130,7 @@ them in the new one (Settings > Account & about, on a USB drive), sign in, and r
   switches it off; not on webOS 4).
 - Content filters: hide Shorts, watched videos, upcoming streams, mixes, per section; block
   channels.
-- Multiple accounts and brand accounts, settings PIN, child mode.
+- Multiple accounts and brand accounts, each with its own settings; settings PIN, child mode.
 
 **Player**
 - No ads. Up to 4K60, VP9 and AV1, **HDR10** (AV1), live streams.

@@ -700,6 +700,12 @@ pub struct Settings {
     pub mini_corner: u8,
     /// The mini player's size: 0 small, 1 medium, 2 large (`mini::SIZES`).
     pub mini_size: u8,
+    /// Whose settings these are, and what the other accounts set (`account_settings.rs`). `None`:
+    /// a file from before each account had its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings_of: Option<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub other_accounts: std::collections::BTreeMap<String, crate::account_settings::Part>,
 }
 
 impl Default for Settings {
@@ -875,6 +881,8 @@ impl Default for Settings {
             mini_player: false,
             mini_corner: 3,
             mini_size: 1,
+            settings_of: None,
+            other_accounts: Default::default(),
         }
     }
 }
@@ -1061,7 +1069,7 @@ impl Settings {
         Self::from_json(raw)
     }
 
-    fn from_json(raw: Option<serde_json::Value>) -> Settings {
+    pub(crate) fn from_json(raw: Option<serde_json::Value>) -> Settings {
         let Some(v) = raw else { return Settings::default() };
         let mut s: Settings = serde_json::from_value(v.clone()).unwrap_or_else(|_| Self::lenient(&v));
         s.migrate(&v);
