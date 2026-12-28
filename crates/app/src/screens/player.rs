@@ -29,7 +29,7 @@ const SUGG_HOLD_MS: u32 = 500;
 /// OK held on a button that can be moved: it is lifted.
 const T_BTN_HOLD: TimerId = TimerId(5);
 /// The pointer moved this far with its button held drags the button under it.
-const DRAG_PX: f32 = 60.0;
+pub(super) const DRAG_PX: f32 = 60.0;
 /// A carried button goes back when no key came for this long: the controls do not stay up for good.
 const CARRY_IDLE_MS: u32 = 60_000;
 

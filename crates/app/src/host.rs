@@ -270,6 +270,8 @@ pub enum NamePurpose {
     Proxy(String),
     /// A word or phrase to hide videos by.
     BlockWord,
+    /// A new layout, like the one in use (`layout.rs`).
+    NewLayout,
 }
 
 /// Changes to the playlists on this TV (made at once on the main thread, saved in the
@@ -1064,6 +1066,18 @@ impl AppRig {
         #[cfg(feature = "sim")]
         if crate::sim::demo::on() {
             crate::sim::demo::account(&mut self.store);
+        }
+    }
+
+    /// The layout for this time of the day; not while things are being put in their places.
+    fn follow_time(&mut self) {
+        let s = &mut self.store.settings;
+        if !s.layout_by_time && s.layout_timed.is_none() || crate::screens::browse::edit::open() {
+            return;
+        }
+        if crate::layout::follow_time(s, crate::screens::common::hour_now()) {
+            crate::log(&format!("layout: {:?} by the clock", s.layout_now));
+            self.save_settings();
         }
     }
 
@@ -1864,6 +1878,7 @@ impl AppRig {
         }
         self.retry_net_failed(now_ms);
         self.now_ms = now_ms;
+        self.follow_time();
         crate::ui::set_accent(&self.store.settings.accent);
         crate::glass::set_on(self.store.settings.liquid_glass);
         crate::festive::refresh(self.store.settings.festive_logos, now_ms);

@@ -10,6 +10,7 @@
 //! (`browse/rows.rs`), and all of it is arranged in place (`browse/edit.rs`).
 
 mod bar;
+mod drag;
 pub mod edit;
 mod rows;
 
@@ -255,6 +256,8 @@ pub struct BrowseScreen {
     open_k: f32,
     /// The screen is being edited.
     edit: Option<edit::Edit>,
+    /// The pointer's button is down, or was.
+    grab: Option<drag::Grab>,
     /// The page: the edge it was laid out for and the one it was drawn for, its scale and corner
     /// (smaller while it is edited), and their way.
     laid: Edge,
@@ -368,6 +371,7 @@ impl BrowseScreen {
             opening: Default::default(),
             open_k: 0.0,
             edit: None,
+            grab: None,
             laid: layout::edge(),
             page_edge: layout::edge(),
             page_at: [1.0, 0.0, 0.0],
@@ -612,12 +616,13 @@ impl BrowseScreen {
         self.content_last.set(0);
     }
 
-    /// The bar went to another edge: the page is laid out for it, where it was scrolled to.
+    /// The bar went to another edge, or another layout has cards of another size: the page is laid
+    /// out for it, where it was scrolled to.
     fn follow_edge(&mut self) {
-        if self.laid == layout::edge() {
+        if (self.laid, self.cols) == (layout::edge(), ui::card_cols()) {
             return;
         }
-        self.laid = layout::edge();
+        (self.laid, self.cols) = (layout::edge(), ui::card_cols());
         let at = self.grid.scroll();
         self.grid = Grid::new(self.entry, spec(self.shorts_page()));
         self.grid.restore_scroll(at);
@@ -837,6 +842,9 @@ impl Machine<YtHost> for BrowseScreen {
             // Its menu is gone, and the tab was not taken along.
             None if matches!(ev, ScreenEvent::Uncover) => self.held = None,
             None => {}
+        }
+        if let Some(h) = self.drag_step(ev, cx, fx) {
+            return h;
         }
         if self.edit.is_some() {
             if let Some(h) = self.edit_step(ev, cx, fx) {

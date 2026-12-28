@@ -1,14 +1,15 @@
 //! "Edit screen": the home screen a little smaller, with everything on it to be picked up and put
 //! elsewhere by the remote's arrows, OK and BACK. The arrows go from piece to piece, OK picks one
-//! up and drops it, BACK puts it back, and a strip holds what is not a piece: Motion, Undo, Start
-//! over, Done. A change is in force while it is tried on (the settings hold it), so BACK and Undo
+//! up and drops it, BACK puts it back, and a strip holds what is not a piece: the layouts, Look,
+//! Motion, Undo, Start over, Done. The pointer drags a piece to its place (`drag.rs`). A change is in force while it is tried on (the settings hold it), so BACK and Undo
 //! put the layout of before in force again (`layout.rs`).
 
 use super::*;
-use crate::layout::Layout;
+use crate::layout::Moment;
 use crate::looks;
 use plx_machine::machine::{Edge as Press, InputEvent, InputKind, Key};
 use plx_machine::present::Provenance;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Above every other element of the screen.
 const BASE: u32 = 0x5000_0000;
@@ -55,6 +56,7 @@ impl Piece {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tool {
+    Layout,
     Look,
     Motion,
     Undo,
@@ -62,7 +64,8 @@ enum Tool {
     Done,
 }
 
-const TOOLS: [(Tool, &str, icon::Kind); 5] = [
+const TOOLS: [(Tool, &str, icon::Kind); 6] = [
+    (Tool::Layout, "Layout", icon::Kind::Layers),
     (Tool::Look, "Look", icon::Kind::Palette),
     (Tool::Motion, "Motion", icon::Kind::Gauge),
     (Tool::Undo, "Undo", icon::Kind::Undo),
@@ -72,17 +75,24 @@ const TOOLS: [(Tool, &str, icon::Kind); 5] = [
 
 impl Tool {
     /// What it offers to choose from, by the settings' names, with the one in force.
-    fn choices(self, s: &crate::settings::Settings) -> (&'static [&'static str], usize) {
+    fn choices(self, s: &crate::settings::Settings) -> (Vec<String>, usize) {
+        let own = |l: &[&str]| -> Vec<String> { l.iter().map(|n| n.to_string()).collect() };
         let (names, now) = match self {
-            Tool::Look => (looks::LOOKS, s.look.as_str()),
-            Tool::Motion => (motion::LEVELS, s.motion.as_str()),
-            _ => return (&[], 0),
+            Tool::Layout => (layout::names(s), &s.layout_now),
+            Tool::Look => (own(looks::LOOKS), &s.look),
+            Tool::Motion => (own(motion::LEVELS), &s.motion),
+            _ => return (Vec::new(), 0),
         };
-        (names, names.iter().position(|n| *n == now).unwrap_or(0))
+        let at = names.iter().position(|n| n == now).unwrap_or(0);
+        (names, at)
     }
 
-    fn name_of(self, choice: &'static str) -> &'static str {
-        if self == Tool::Look { looks::label(choice) } else { choice }
+    fn name_of(self, choice: &str) -> &str {
+        match self {
+            Tool::Layout => layout::label(choice),
+            Tool::Look => looks::label(choice),
+            _ => choice,
+        }
     }
 
     fn piece(self) -> Piece {
@@ -92,7 +102,7 @@ impl Tool {
 
 /// What is picked up.
 #[derive(Clone, PartialEq, Debug)]
-enum Held {
+pub(super) enum Held {
     Bar,
     /// (Carried in [`BrowseScreen::carry`].)
     Tab,
@@ -110,7 +120,7 @@ pub(super) struct Edit {
     /// The tool whose choices are open.
     pick: Option<Tool>,
     /// The layout when the thing in hand was picked up, or the choices opened.
-    before: Option<Layout>,
+    before: Option<Moment>,
     /// Where the arrows were last on the page and on the bar.
     last_row: usize,
     last_bar: usize,
@@ -119,11 +129,20 @@ pub(super) struct Edit {
     /// How far the strip, and the line of the thing in hand, are in.
     tools: motion::Follow<1>,
     slots: rows::Slots,
+    /// Where each row was drawn last: its top on the screen, and its height.
+    row_spans: Vec<(f32, f32)>,
 }
 
 /// Asked for from a menu or Settings, taken by the next event the screen gets: the card whose row
 /// is to be edited first.
 static ASKED: std::sync::Mutex<Option<Option<u32>>> = std::sync::Mutex::new(None);
+
+static OPEN: AtomicBool = AtomicBool::new(false);
+
+/// The screen is being edited.
+pub fn open() -> bool {
+    OPEN.load(Ordering::Relaxed)
+}
 
 pub fn ask(card: Option<u32>) {
     *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(card);
@@ -229,7 +248,9 @@ impl BrowseScreen {
             frame: Default::default(),
             tools: motion::Follow::from([0.0]),
             slots: Default::default(),
+            row_spans: Vec::new(),
         });
+        OPEN.store(true, Ordering::Relaxed);
         self.rows.edit = true;
         self.sliding = true;
         self.stack.anchor(false);
@@ -245,6 +266,7 @@ impl BrowseScreen {
     fn edit_end(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         self.edit_put_back(cx, fx);
         let Some(e) = self.edit.take() else { return };
+        OPEN.store(false, Ordering::Relaxed);
         self.rows.edit = false;
         self.sliding = true;
         self.stack.anchor(true);
@@ -293,7 +315,7 @@ impl BrowseScreen {
     }
 
     /// The arrows are on `at` now.
-    fn edit_go(&mut self, at: Piece, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+    pub(super) fn edit_go(&mut self, at: Piece, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let rows = self.edit_rows(cx);
         let on = if let Piece::Bar(i) = at { self.edit_items(cx).get(i).cloned() } else { None };
         let Some(e) = &mut self.edit else { return };
@@ -383,7 +405,7 @@ impl BrowseScreen {
     }
 
     /// Changes the settings at once: what is in hand, or tried on, is seen in its place.
-    fn edit_try(&self, fx: &mut Effects<'_, YtHost>, f: impl FnOnce(&mut crate::settings::Settings) + Send + 'static) {
+    pub(super) fn edit_try(&self, fx: &mut Effects<'_, YtHost>, f: impl FnOnce(&mut crate::settings::Settings) + Send + 'static) {
         fx.push(Fx::App(YtFx::EditSettings(Box::new(f))));
         fx.invalidate(Provenance::Input);
     }
@@ -424,22 +446,22 @@ impl BrowseScreen {
                     self.lifted = Some(item.clone());
                     self.sliding = true;
                 }
-                e.before = Some(Layout::of(s));
+                e.before = Some(Moment::of(s));
             }
             Piece::Row(r) => {
                 let Some(row) = rows.get(r) else { return };
                 let title = cx.views.store.feed(&FeedKey::Section(Section::Home)).and_then(|f| f.shelves.get(row.at)).map(|r| r.title.clone()).unwrap_or_default();
                 e.held = Some(Held::Row(title));
-                e.before = Some(Layout::of(s));
+                e.before = Some(Moment::of(s));
             }
             Piece::Clock => {
                 e.held = Some(Held::Clock);
-                e.before = Some(Layout::of(s));
+                e.before = Some(Moment::of(s));
             }
             Piece::Tool(i) => match TOOLS[i.min(TOOLS.len() - 1)].0 {
-                tool @ (Tool::Look | Tool::Motion) => {
+                tool @ (Tool::Layout | Tool::Look | Tool::Motion) => {
                     e.pick = Some(tool);
-                    e.before = Some(Layout::of(s));
+                    e.before = Some(Moment::of(s));
                     let at = tool.choices(s).1;
                     return self.edit_go(Piece::Choice(at), cx, fx);
                 }
@@ -451,7 +473,7 @@ impl BrowseScreen {
                 }
                 Tool::StartOver => {
                     self.sliding = true;
-                    self.edit_try(fx, |s| layout::change(s, |s| Layout::first().put(s)));
+                    self.edit_try(fx, |s| layout::change(s, layout::start_over));
                     fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Everything is as the app comes. Undo takes it back.").to_string())));
                 }
                 Tool::Done => return self.edit_end(cx, fx),
@@ -462,7 +484,7 @@ impl BrowseScreen {
     }
 
     /// What is in hand stays where it is now.
-    fn edit_drop(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+    pub(super) fn edit_drop(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let Some(e) = &mut self.edit else { return };
         let (Some(held), Some(before)) = (e.held.take(), e.before.take()) else { return };
         match held {
@@ -512,7 +534,7 @@ impl BrowseScreen {
     }
 
     /// An arrow with something in hand.
-    fn edit_carry(&mut self, dir: Dir, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+    pub(super) fn edit_carry(&mut self, dir: Dir, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let edge = layout::edge();
         let step = if matches!(dir, Dir::Left | Dir::Up) { -1 } else { 1 };
         let across = matches!(dir, Dir::Left | Dir::Right);
@@ -646,10 +668,38 @@ impl BrowseScreen {
         }
     }
 
+    /// The pointer picks up the piece drawn as `e`, with nothing else in hand.
+    pub(super) fn edit_pick(&mut self, e: u32, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> bool {
+        let Some(piece @ (Piece::Bar(_) | Piece::Row(_) | Piece::Clock)) = Piece::of(e) else { return false };
+        if self.edit.as_ref().is_none_or(|e| e.held.is_some() || e.pick.is_some()) {
+            return false;
+        }
+        self.edit_go(piece, cx, fx);
+        self.edit_ok(cx, fx);
+        self.edit_held().is_some()
+    }
+
+    pub(super) fn edit_held(&self) -> Option<Held> {
+        self.edit.as_ref()?.held.clone()
+    }
+
+    /// Where the rows are on the screen, and which of them the arrows are on.
+    pub(super) fn edit_row_spans(&self) -> Option<(&[(f32, f32)], usize)> {
+        let e = self.edit.as_ref()?;
+        let Piece::Row(at) = e.at else { return None };
+        Some((&e.row_spans, at))
+    }
+
     fn edit_choose(&mut self, to: usize, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let Some(tool) = self.edit.as_ref().and_then(|e| e.pick) else { return };
-        let Some(name) = tool.choices(&cx.views.store.settings).0.get(to).copied() else { return };
-        self.edit_try(fx, move |s| *(if tool == Tool::Look { &mut s.look } else { &mut s.motion }) = name.into());
+        let Some(name) = tool.choices(&cx.views.store.settings).0.get(to).cloned() else { return };
+        // (Another layout: the bar and all on it go to its places.)
+        self.sliding |= tool == Tool::Layout;
+        self.edit_try(fx, move |s| match tool {
+            Tool::Layout => layout::switch(s, &name),
+            Tool::Look => s.look = name,
+            _ => s.motion = name,
+        });
         self.edit_go(Piece::Choice(to), cx, fx);
     }
 
@@ -680,7 +730,8 @@ impl BrowseScreen {
             Piece::Bar(i) => e.last_bar = i,
             _ => {}
         }
-        if let (Piece::Row(_), Some(row)) = (to, row) {
+        // (Under the pointer the page stays, but for a row taken to its end.)
+        if let (Piece::Row(_), Some(row), true) = (to, row, self.drag_scrolls()) {
             self.edit_scroll(row, cx);
         }
     }
@@ -727,6 +778,7 @@ impl BrowseScreen {
         let on = if let Piece::Row(i) = e.at { rects.get(i).copied() } else { None };
         let held = matches!(e.held, Some(Held::Row(_)));
         let _moving = e.slots.step(p, &rects, self.stack.scroll());
+        e.row_spans = rects.iter().map(|(_, r, _)| p.to_screen(*r).0).map(|r| (r.y, r.h)).collect();
         // The frame lies on the page, so it scrolls with it and only glides from row to row.
         let scroll = self.stack.scroll();
         let lens = e.frame.step(on.map(|(_, r, _)| { let r = frame(r); Rect::new(r.x, r.y + scroll, r.w, r.h) }));
@@ -759,6 +811,11 @@ impl BrowseScreen {
         let upright = layout::edge().upright();
         let away = self.carry.as_ref().is_some_and(Carry::away);
         match (&e.held, e.pick, e.at) {
+            (Some(Held::Tab), ..) if self.dragging() && away => "Let go to put it away under More.",
+            (Some(Held::Button), ..) if self.dragging() && away && self.lifted != Some(NavItem::Settings) => "Let go to hide it.",
+            (Some(Held::Bar), ..) if self.dragging() => "Drag it to the edge it should stand on.",
+            (Some(_), ..) if self.dragging() => "Let go to drop it here.",
+            (_, Some(Tool::Layout), _) => "Left and Right switch to it. What you change next is changed in that layout. OK keeps it, Back returns.",
             (_, Some(_), _) => "Left and Right try it on. OK keeps it, Back puts the old one back.",
             (Some(Held::Bar), ..) => "Press the way the bar should go. OK drops it, Back puts it back.",
             (Some(Held::Tab), ..) if away => "Under More. OK leaves it there, Back puts it back.",
@@ -834,7 +891,7 @@ impl BrowseScreen {
                 .collect();
             // (A look shows itself in a round sample before its name.)
             const SAMPLE: f32 = 34.0;
-            let choices: Vec<(Rect, &'static str)> = if let Some(tool) = e.pick {
+            let choices: Vec<(Rect, String)> = if let Some(tool) = e.pick {
                 let names = tool.choices(s).0;
                 let more = if tool == Tool::Look { SAMPLE + 6.0 } else { 0.0 };
                 let widths: Vec<f32> = names.iter().map(|n| glass::pill_w(m, false, crate::i18n::tr(tool.name_of(n))) + more).collect();
@@ -843,8 +900,7 @@ impl BrowseScreen {
                 glass::panel(p, Rect::new(960.0 - w / 2.0, cy, w, STRIP_H), STRIP_H / 2.0);
                 let mut x = 960.0 - w / 2.0 + 8.0;
                 names
-                    .iter()
-                    .copied()
+                    .into_iter()
                     .zip(widths)
                     .map(|(n, w)| {
                         let r = Rect::new(x, cy + 8.0, w, STRIP_H - 16.0);

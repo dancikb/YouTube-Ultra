@@ -1119,8 +1119,9 @@ fn main() {
                     });
                 }
             }
-            // The page clock: one redraw when the minute changes (pages are otherwise idle).
-            if rig.store.settings.clock_on_pages {
+            // The page clock, and the layout that comes and goes with the time: one redraw when the
+            // minute changes (pages are otherwise idle).
+            if rig.store.settings.clock_on_pages || rig.store.settings.layout_by_time {
                 let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
                 if minute != clock_minute {
                     clock_minute = minute;

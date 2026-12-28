@@ -243,10 +243,16 @@ pub fn step_clock(s: &mut Settings, edge: Edge, dir: i32) {
     let places = corners(edge);
     let at = if s.clock_on_pages { (places[1] == corner(edge, &s.clock_corner)) as i32 } else { 2 };
     let to = (at + dir.signum()).clamp(0, 2) as usize;
-    s.clock_on_pages = to < 2;
-    if let Some(c) = places.get(to) {
-        s.clock_corner = format!("{}{}", if c.bottom { 'b' } else { 't' }, if c.right { 'r' } else { 'l' });
+    match places.get(to) {
+        Some(c) => put_clock(s, *c),
+        None => s.clock_on_pages = false,
     }
+}
+
+/// The clock into one of its corners.
+pub fn put_clock(s: &mut Settings, c: Corner) {
+    s.clock_on_pages = true;
+    s.clock_corner = format!("{}{}", if c.bottom { 'b' } else { 't' }, if c.right { 'r' } else { 'l' });
 }
 
 // ---------- the whole of it, and taking changes back ----------
@@ -254,9 +260,16 @@ pub fn step_clock(s: &mut Settings, edge: Edge, dir: i32) {
 macro_rules! layout {
     ($($field:ident: $type:ty),* $(,)?) => {
         /// All that Edit screen changes, as it stood at one time.
-        #[derive(Clone, PartialEq, Debug)]
+        #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+        #[serde(default)]
         pub struct Layout {
             $($field: $type),*
+        }
+
+        impl Default for Layout {
+            fn default() -> Layout {
+                Layout::first()
+            }
         }
 
         impl Layout {
@@ -282,18 +295,215 @@ layout! {
     clock_corner: String,
     motion: String,
     look: String,
+    card_columns: u8,
+    hide_tab_labels: bool,
 }
 
 impl Layout {
-    pub fn home_rows(&self) -> &[HomeRow] {
-        &self.home_rows
-    }
-
     /// As the app comes.
     pub fn first() -> Layout {
         Layout::of(&Settings::default())
     }
 }
+
+// ---------- several layouts, for different moments ----------
+//
+// The settings hold the layout in use, as they always did; what is changed is changed in that one.
+// The others wait in `Settings::layouts` until they are switched to.
+
+/// The viewer's own layout, the only one there was before.
+pub const EVERYDAY: &str = "";
+/// A calm one, and one with little on it: made from the everyday one, until they are changed.
+const EVENING: &str = "evening";
+const SIMPLE: &str = "simple";
+
+/// A layout that is not in use, or one the viewer made (it keeps its place here while in use).
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    pub name: String,
+    pub layout: Layout,
+}
+
+/// What the clock switched to, and the layout it goes back to.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Timed {
+    pub to: String,
+    pub back: String,
+}
+
+/// A layout's name as it is shown.
+pub fn label(name: &str) -> &str {
+    match name {
+        EVERYDAY => "Everyday",
+        EVENING => "Evening",
+        SIMPLE => "Simple",
+        n => n,
+    }
+}
+
+fn is_own(name: &str) -> bool {
+    ![EVERYDAY, EVENING, SIMPLE].contains(&name)
+}
+
+/// All there are to choose from.
+pub fn names(s: &Settings) -> Vec<String> {
+    let own = s.layouts.iter().map(|l| l.name.as_str()).filter(|n| is_own(n));
+    [EVERYDAY, EVENING, SIMPLE].into_iter().chain(own).map(String::from).collect()
+}
+
+/// Whether the layout in use is one the viewer made.
+pub fn own_in_use(s: &Settings) -> bool {
+    is_own(&s.layout_now)
+}
+
+fn saved<'a>(s: &'a Settings, name: &str) -> Option<&'a Layout> {
+    s.layouts.iter().find(|l| l.name == name).map(|l| &l.layout)
+}
+
+fn everyday(s: &Settings) -> Layout {
+    if s.layout_now == EVERYDAY { Layout::of(s) } else { saved(s, EVERYDAY).cloned().unwrap_or_default() }
+}
+
+/// How the layout `name` comes, before the viewer changes it.
+fn fresh(s: &Settings, name: &str) -> Layout {
+    let mut l = match name {
+        EVENING | SIMPLE => everyday(s),
+        _ => return Layout::first(),
+    };
+    if name == EVENING {
+        l.look = "ink".into();
+        l.clock_on_pages = true;
+        if l.motion != "still" {
+            l.motion = "calm".into();
+        }
+    } else {
+        l.sections.retain(|k| ["home", "subscriptions"].contains(&k.as_str()) || crate::tabs::pinned_id(k).is_some());
+        l.card_columns = 3;
+        l.hide_tab_labels = false;
+    }
+    l
+}
+
+/// Puts the layout `name` in use. What the one in use is like now is kept for its next time.
+pub fn switch(s: &mut Settings, name: &str) {
+    if s.layout_now == name || is_own(name) && saved(s, name).is_none() {
+        return;
+    }
+    keep(s);
+    let next = saved(s, name).cloned().unwrap_or_else(|| fresh(s, name));
+    s.layout_now = name.into();
+    next.put(s);
+}
+
+fn keep(s: &mut Settings) {
+    let (name, now) = (s.layout_now.clone(), Layout::of(s));
+    // (One that is as it comes goes on following the everyday one.)
+    if [EVENING, SIMPLE].contains(&name.as_str()) && now == fresh(s, &name) {
+        s.layouts.retain(|l| l.name != name);
+    } else if let Some(l) = s.layouts.iter_mut().find(|l| l.name == name) {
+        l.layout = now;
+    } else {
+        s.layouts.push(Saved { name, layout: now });
+    }
+}
+
+/// The next (1) or the previous (-1) of all layouts after `name`.
+pub fn next_name(s: &Settings, name: &str, dir: i32) -> String {
+    let all = names(s);
+    let at = all.iter().position(|n| n == name).unwrap_or(0) as i32;
+    all[(at + dir).rem_euclid(all.len() as i32) as usize].clone()
+}
+
+/// Whether a new layout can have this name.
+pub fn name_free(s: &Settings, name: &str) -> bool {
+    let same = |n: &str| n.to_lowercase() == name.trim().to_lowercase();
+    !name.trim().is_empty() && !names(s).iter().any(|n| same(n) || same(label(n)))
+}
+
+/// A new layout, like the one in use, and in use from now on.
+pub fn add(s: &mut Settings, name: &str) {
+    if name_free(s, name) {
+        keep(s);
+        s.layout_now = name.trim().into();
+        keep(s);
+    }
+}
+
+/// Deletes the layout in use, if it is the viewer's own: the everyday one takes its place.
+pub fn remove_in_use(s: &mut Settings) {
+    let name = s.layout_now.clone();
+    if !is_own(&name) {
+        return;
+    }
+    switch(s, EVERYDAY);
+    s.layouts.retain(|l| l.name != name);
+    if s.layout_for_time == name {
+        s.layout_for_time = EVENING.into();
+        s.layout_by_time = false;
+    }
+    if let Some(t) = &mut s.layout_timed {
+        if t.back == name {
+            t.back = EVERYDAY.into();
+        }
+    }
+}
+
+/// The layout in use as it comes.
+pub fn start_over(s: &mut Settings) {
+    fresh(s, &s.layout_now.clone()).put(s);
+}
+
+/// Goes over to the layout for this time of the day (in hours), and back once the time is over.
+/// Only as the time begins and ends: what the viewer switches to meanwhile stays. True: the
+/// settings changed.
+pub fn follow_time(s: &mut Settings, hour: u8) -> bool {
+    let (from, until) = (s.layout_from, s.layout_until);
+    let now = if from <= until { (from..until).contains(&hour) } else { hour >= from || hour < until };
+    let want = (s.layout_by_time && now).then(|| s.layout_for_time.clone()).filter(|n| names(s).contains(n));
+    if s.layout_timed.as_ref().map(|t| &t.to) == want.as_ref() {
+        return false;
+    }
+    if let Some(t) = s.layout_timed.take() {
+        if s.layout_now == t.to {
+            switch(s, &t.back);
+        }
+    }
+    if let Some(to) = want {
+        let back = s.layout_now.clone();
+        switch(s, &to);
+        s.layout_timed = Some(Timed { to, back });
+    }
+    forget();
+    true
+}
+
+/// All about the layouts at one time, so that what was tried on can be put back.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Moment {
+    now: String,
+    layout: Layout,
+    others: Vec<Saved>,
+}
+
+impl Moment {
+    pub fn of(s: &Settings) -> Moment {
+        Moment { now: s.layout_now.clone(), layout: Layout::of(s), others: s.layouts.clone() }
+    }
+
+    pub fn put(self, s: &mut Settings) {
+        s.layout_now = self.now;
+        s.layouts = self.others;
+        self.layout.put(s);
+    }
+
+    pub fn home_rows(&self) -> &[HomeRow] {
+        &self.layout.home_rows
+    }
+}
+
+// ---------- taking changes back ----------
 
 /// The layouts before the last changes.
 pub struct History<T>(Vec<(T, T)>);
@@ -336,14 +546,23 @@ fn history() -> std::sync::MutexGuard<'static, History<Layout>> {
 
 /// Changes the layout, so that it can be taken back.
 pub fn change(s: &mut Settings, f: impl FnOnce(&mut Settings)) {
-    let before = Layout::of(s);
+    let before = Moment::of(s);
     f(s);
     changed(s, before);
 }
 
 /// The layout was `before`, and the change that began then is done.
-pub fn changed(s: &Settings, before: Layout) {
-    history().note(before, Layout::of(s));
+pub fn changed(s: &Settings, before: Moment) {
+    // Undo is about one layout: it must not put one's changes into another.
+    if before.now != s.layout_now {
+        return forget();
+    }
+    history().note(before.layout, Layout::of(s));
+}
+
+/// Nothing can be taken back any more.
+fn forget() {
+    history().0.clear();
 }
 
 pub fn can_undo(s: &Settings) -> bool {
@@ -498,6 +717,191 @@ mod tests {
         assert_ne!(Layout::of(&s), before);
         before.put(&mut s);
         assert_eq!(Layout::of(&s), before);
+    }
+
+    /// Through the file and back.
+    fn saved_and_read(s: &Settings) -> Settings {
+        Settings::from_json(Some(serde_json::to_value(s).unwrap()))
+    }
+
+    #[test]
+    fn a_viewer_with_one_layout_sees_no_change() {
+        // A file from before there were layouts.
+        let mut s = Settings::from_json(Some(serde_json::json!({ "look": "arcade", "sections": ["home", "music"] })));
+        let before = Layout::of(&s);
+        assert_eq!((s.layout_now.as_str(), names(&s).len()), (EVERYDAY, 3));
+        for hour in 0..24 {
+            assert!(!follow_time(&mut s, hour));
+        }
+        assert_eq!(Layout::of(&s), before);
+        assert!(s.layouts.is_empty());
+    }
+
+    #[test]
+    fn each_layout_keeps_its_own_changes() {
+        let mut s = Settings { bar_edge: "left".into(), ..Default::default() };
+        let mine = Layout::of(&s);
+        switch(&mut s, EVENING);
+        assert_eq!((s.look.as_str(), s.motion.as_str(), s.bar_edge.as_str()), ("ink", "calm", "left"));
+        s.look = "aura".into();
+        let mut s = saved_and_read(&s);
+        switch(&mut s, SIMPLE);
+        // Made from the everyday one, not from the one before it.
+        assert_eq!((s.look.as_str(), s.motion.as_str(), s.card_columns), ("glass", "lively", 3));
+        assert_eq!(s.sections, v("home subscriptions"));
+        switch(&mut s, EVERYDAY);
+        assert_eq!(Layout::of(&s), mine);
+        switch(&mut s, EVENING);
+        assert_eq!(s.look, "aura");
+        switch(&mut s, "no such layout");
+        assert_eq!(s.layout_now, EVENING);
+    }
+
+    #[test]
+    fn one_that_was_not_changed_follows_the_everyday_one() {
+        let mut s = Settings::default();
+        switch(&mut s, SIMPLE);
+        switch(&mut s, EVERYDAY);
+        s.bar_edge = "right".into();
+        switch(&mut s, SIMPLE);
+        assert_eq!(s.bar_edge, "right");
+    }
+
+    #[test]
+    fn going_through_all_of_them_comes_back_to_the_same() {
+        let mut s = Settings::default();
+        add(&mut s, "Movie night");
+        s.look = "aura".into();
+        let before = Layout::of(&s);
+        for _ in 0..names(&s).len() {
+            let next = next_name(&s, &s.layout_now, 1);
+            switch(&mut s, &next);
+        }
+        assert_eq!((s.layout_now.as_str(), Layout::of(&s)), ("Movie night", before));
+        assert_eq!(names(&s).len(), 4);
+    }
+
+    #[test]
+    fn a_new_layout_begins_as_a_copy_and_goes_again() {
+        let mut s = Settings { look: "daylight".into(), ..Default::default() };
+        for no in ["", " ", "Evening", "everyday", "SIMPLE"] {
+            assert!(!name_free(&s, no), "{no}");
+        }
+        add(&mut s, " Weekend ");
+        assert_eq!((s.layout_now.as_str(), s.look.as_str()), ("Weekend", "daylight"));
+        assert!(!name_free(&s, "weekend") && own_in_use(&s));
+        s.look = "arcade".into();
+        s.layout_for_time = "Weekend".into();
+        s.layout_by_time = true;
+        remove_in_use(&mut s);
+        assert_eq!((s.layout_now.as_str(), s.look.as_str()), (EVERYDAY, "daylight"));
+        assert_eq!(names(&s).len(), 3);
+        assert!(!s.layout_by_time);
+        remove_in_use(&mut s);
+        assert_eq!(names(&s).len(), 3, "those that come with the app stay");
+    }
+
+    fn evening() -> Settings {
+        Settings { layout_by_time: true, layout_from: 20, layout_until: 6, ..Default::default() }
+    }
+
+    #[test]
+    fn the_clock_switches_in_the_evening_and_back_in_the_morning() {
+        let mut s = evening();
+        assert!(!follow_time(&mut s, 19));
+        assert!(follow_time(&mut s, 20));
+        assert_eq!(s.layout_now, EVENING);
+        // The app was closed meanwhile.
+        let mut s = saved_and_read(&s);
+        assert!(!follow_time(&mut s, 23) && !follow_time(&mut s, 5));
+        assert!(follow_time(&mut s, 6));
+        assert_eq!((s.layout_now.as_str(), s.layout_timed), (EVERYDAY, None));
+    }
+
+    #[test]
+    fn the_viewers_own_switch_wins_until_the_next_time() {
+        let mut s = evening();
+        follow_time(&mut s, 21);
+        switch(&mut s, SIMPLE);
+        assert!(!follow_time(&mut s, 22));
+        assert_eq!(s.layout_now, SIMPLE);
+        follow_time(&mut s, 7);
+        assert_eq!(s.layout_now, SIMPLE);
+        follow_time(&mut s, 20);
+        assert_eq!(s.layout_now, EVENING);
+        // Back to what it was then; and off at once when the option goes off.
+        s.layout_by_time = false;
+        follow_time(&mut s, 21);
+        assert_eq!(s.layout_now, SIMPLE);
+    }
+
+    #[test]
+    fn another_layout_or_other_hours_apply_at_once() {
+        let mut s = evening();
+        follow_time(&mut s, 21);
+        s.layout_for_time = SIMPLE.into();
+        assert!(follow_time(&mut s, 21));
+        assert_eq!(s.layout_timed, Some(Timed { to: SIMPLE.into(), back: EVERYDAY.into() }));
+        s.layout_from = 22;
+        follow_time(&mut s, 21);
+        assert_eq!(s.layout_now, EVERYDAY);
+        (s.layout_from, s.layout_until) = (9, 12);
+        follow_time(&mut s, 9);
+        assert_eq!(s.layout_now, SIMPLE);
+        follow_time(&mut s, 12);
+        assert_eq!(s.layout_now, EVERYDAY);
+        // From and until the same hour: never.
+        (s.layout_from, s.layout_until) = (9, 9);
+        assert!((0..24).all(|h| !follow_time(&mut s, h)));
+    }
+
+    #[test]
+    fn a_layout_changes_nothing_that_limits_a_viewer() {
+        let mut s = Settings { child_mode: true, approved_only: true, watch_limit_mins: 60, settings_pin: "hash".into(), ..evening() };
+        let limits = |s: &Settings| {
+            let mut m = serde_json::to_value(s).unwrap();
+            let layout = serde_json::to_value(Layout::of(s)).unwrap();
+            let own = ["layouts", "layout_now", "layout_timed"].map(String::from);
+            for k in layout.as_object().unwrap().keys().chain(&own) {
+                m.as_object_mut().unwrap().remove(k);
+            }
+            m
+        };
+        let before = limits(&s);
+        for name in [EVENING, SIMPLE, EVERYDAY] {
+            switch(&mut s, name);
+            assert_eq!(limits(&s), before);
+        }
+        follow_time(&mut s, 23);
+        assert_eq!(limits(&s), before);
+        let layout = serde_json::to_value(Layout::first()).unwrap();
+        for k in ["child_mode", "approved_only", "approved_channels", "watch_limit_mins", "settings_pin"] {
+            assert!(layout.get(k).is_none(), "{k}");
+        }
+    }
+
+    #[test]
+    fn what_was_tried_on_is_put_back_with_its_name() {
+        let mut s = Settings::default();
+        let before = Moment::of(&s);
+        switch(&mut s, SIMPLE);
+        switch(&mut s, EVENING);
+        before.clone().put(&mut s);
+        assert_eq!(Moment::of(&s), before);
+        assert!(s.layouts.is_empty());
+    }
+
+    #[test]
+    fn starting_over_is_about_the_layout_in_use() {
+        let mut s = Settings { look: "aura".into(), ..Default::default() };
+        switch(&mut s, SIMPLE);
+        s.bar_edge = "left".into();
+        start_over(&mut s);
+        assert_eq!((s.bar_edge.as_str(), s.card_columns, s.look.as_str()), ("top", 3, "aura"));
+        switch(&mut s, EVERYDAY);
+        assert_eq!(s.look, "aura");
+        start_over(&mut s);
+        assert_eq!(Layout::of(&s), Layout::first());
     }
 
     #[test]

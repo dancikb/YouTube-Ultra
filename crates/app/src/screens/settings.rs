@@ -16,6 +16,7 @@
 use crate::host::{SettingsPage, YtArg, YtFx, YtHost};
 use crate::settings::{secs_label, Codec, ControlsTime, KeyPair, OkAction, PlaybackMode, RememberSpeed, SbAction, Settings, SPEEDS};
 use crate::glass;
+use crate::layout;
 use yt_core::ext::sponsorblock::Category;
 use crate::store::Section;
 use super::player::hud;
@@ -36,7 +37,7 @@ const RIGHT_BASE: u32 = 0x3100_0000;
 
 /// The categories down the left pane, with their icons and what is in them.
 const CATS: [(SettingsPage, ui::icon::Kind, &str); 12] = [
-    (SettingsPage::Interface, ui::icon::Kind::Palette, "Look, motion, language, clock"),
+    (SettingsPage::Interface, ui::icon::Kind::Palette, "Look, layouts, motion, language"),
     (SettingsPage::Feed, ui::icon::Kind::Home, "Tabs, Home rows, video cards"),
     (SettingsPage::Player, ui::icon::Kind::CirclePlay, "Buttons, seeking, mini player"),
     (SettingsPage::Playback, ui::icon::Kind::Autoplay, "What plays next, speed, resuming"),
@@ -535,6 +536,15 @@ fn cycle_lang(list: &[&str], cur: &mut String, d: i32) {
     cycle_str(list, cur, d);
 }
 
+/// A full hour as the clock shows it.
+fn hour(h: u8, s: &Settings) -> String {
+    super::common::clock_text(h as i64, 0, s.time_24h)
+}
+
+fn step_hour(h: u8, dir: i32) -> u8 {
+    (h as i32 + dir).rem_euclid(24) as u8
+}
+
 fn on_off(b: bool) -> String {
     if b { "On".into() } else { "Off".into() }
 }
@@ -564,6 +574,7 @@ fn offered(it: &Item, s: &Settings) -> bool {
         // What the look decides itself; both are as they were with "glass" again.
         Item::Opt(BACKGROUND, ..) => crate::looks::own_background(&s.look),
         Item::Opt("Liquid Glass", ..) => crate::looks::has_glass(&s.look),
+        Item::Ask(DELETE_LAYOUT, ..) => layout::own_in_use(s),
         // Only the way to take the PIN off, once there is one.
         Item::Opt("Settings PIN", ..) => !s.settings_pin.is_empty(),
         // "Accounts" has the way to add another one.
@@ -660,6 +671,19 @@ fn tree(page: SettingsPage, s: &Settings) -> Vec<Node> {
                 super::browse::edit::ask(None);
                 fx.push(Fx::Nav(NavOp::PopToArg(YtArg::Browse)));
             }),
+            Fold(LAYOUTS, |s| layout::label(&s.layout_now).into()).open_with(nodes![
+                Opt("Layout in use", |s| layout::label(&s.layout_now).into(), |s, d| {
+                    let next = layout::next_name(s, &s.layout_now, d);
+                    layout::switch(s, &next);
+                }),
+                Opt("Switch at a set time", |s| on_off(s.layout_by_time), |s, _| s.layout_by_time = !s.layout_by_time).with(s.layout_by_time, nodes![
+                    Opt("Layout for that time", |s| layout::label(&s.layout_for_time).into(), |s, d| s.layout_for_time = layout::next_name(s, &s.layout_for_time, d)),
+                    Opt("From", |s| hour(s.layout_from, s), |s, d| s.layout_from = step_hour(s.layout_from, d)),
+                    Opt("Until", |s| hour(s.layout_until, s), |s, d| s.layout_until = step_hour(s.layout_until, d)),
+                ]),
+                Text("Save as a new layout", |_| String::new(), |_| crate::host::NamePurpose::NewLayout),
+                Ask(DELETE_LAYOUT, "Delete it", |fx| edit(fx, layout::remove_in_use)),
+            ]),
             Opt("Interface language", |s| language_name(&s.ui_language), |s, d| {
                 let l = crate::i18n::picker_languages();
                 let i = l.iter().position(|x| *x == s.ui_language).unwrap_or(0) as i32;
@@ -1592,6 +1616,10 @@ fn option_values(settings: &Settings, get: Get, change: Change) -> (Vec<String>,
         v.push(x);
     }
     let num = |x: &str| {
+        // (The hours of a day go round.)
+        if x.contains(':') {
+            return None;
+        }
         // ("+50 ms", "-50 ms")
         let lead: String = x.trim_start_matches('+').chars().enumerate().take_while(|(i, c)| c.is_ascii_digit() || *c == '.' || (*i == 0 && *c == '-')).map(|x| x.1).collect();
         if lead.is_empty() || lead.starts_with('.') {
@@ -2321,6 +2349,8 @@ impl SettingsScreen {
 const ACCENT: &str = "Accent colour";
 const CHANGE_PIN: &str = "Change the settings PIN";
 const LOOK: &str = "Look";
+const LAYOUTS: &str = "Layouts";
+const DELETE_LAYOUT: &str = "Delete the layout in use";
 const BACKGROUND: &str = "Background colour";
 const SUBTITLE_COLOUR: &str = "Colour";
 /// The SponsorBlock categories, as their rows are named.
@@ -2389,6 +2419,10 @@ fn hint(it: &Item) -> Option<&'static str> {
         Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Fold(l, _) | Item::Ask(l, ..) | Item::Reset(l, _) => match *l {
             "Liquid Glass" => "Bars and menus blur what is behind them. Switch it off if moving around feels slow on this TV.",
             LOOK => "The whole app's design: colours, corners and background. Move over one to try it on.",
+            LAYOUTS => "Several arrangements to switch between: the bar, the tabs, the rows of Home, card size, look and motion. Each account has its own.",
+            "Layout in use" => "What you change on the home screen is changed in this layout only. Evening is dark and calm, Simple has few tabs and large cards.",
+            "Switch at a set time" => "Another layout comes and goes by itself every day. One you pick meanwhile stays.",
+            "Save as a new layout" => "Starts as a copy of the one in use, under a name of its own.",
             "Motion" => "How pages, menus and videos come and go. Still: nothing moves.",
             "Frame meter" => "Shows in a corner how smooth the last movement was: frames a second, the slowest frame and how many came late.",
             "Festive logos" => "The logo wears a hat at Halloween, Christmas and New Year.",
@@ -2472,6 +2506,11 @@ fn icon_of(label: &'static str) -> ui::icon::Kind {
         "Liquid Glass" => Glass,
         "Motion" => Waves,
         "Edit screen" => Pencil,
+        LAYOUTS | "Layout in use" => Grid,
+        "Switch at a set time" | "Layout for that time" => Moon,
+        "From" | "Until" => Clock,
+        "Save as a new layout" => Plus,
+        DELETE_LAYOUT => Trash,
         "Interface language" | "Language" | "Preferred audio language" | "Network" => Globe,
         "Content country" => Flag,
         "Clock on the home screen" | "24-hour clock" => Clock,

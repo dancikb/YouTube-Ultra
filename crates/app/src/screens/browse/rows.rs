@@ -10,15 +10,16 @@ use std::cell::{Cell, RefCell};
 
 pub(super) const SPACER: usize = usize::MAX;
 /// A row's key: which of YouTube's rows it is, and above that its shape: one of Shorts, its size,
-/// the edge the bar is on. The stack keeps a row's shape with its key, so a row that gets another
+/// the edge the bar is on, how many cards the page shows across. The stack keeps a row's shape with its key, so a row that gets another
 /// one (its size changes, a row of videos moves to where Shorts were) needs another key.
 const PLACE: usize = (1 << 20) - 1;
 const SHORTS: usize = 1 << 20;
 const SIZE: u32 = 21;
 const EDGE: u32 = 23;
+const COLS: u32 = 25;
 
 fn shape(shorts: bool, size: Size) -> usize {
-    (shorts as usize * SHORTS) | (size as usize) << SIZE | (layout::edge() as usize) << EDGE
+    (shorts as usize * SHORTS) | (size as usize) << SIZE | (layout::edge() as usize) << EDGE | (ui::card_cols() & 3) << COLS
 }
 
 /// The row (of the feed's) a key stands for.

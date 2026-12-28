@@ -325,7 +325,7 @@ impl SearchScreen {
             NamePurpose::SettingsSearch(q) => q.clone(),
             NamePurpose::RenameSection(_, n) | NamePurpose::RenameGroup(_, n) => n.clone(),
             NamePurpose::Proxy(p) => p.clone(),
-            NamePurpose::BlockWord => String::new(),
+            NamePurpose::BlockWord | NamePurpose::NewLayout => String::new(),
         };
         // A new name starts with a capital letter (the settings are searched in any case).
         s.upper = s.query.is_empty() && !matches!(purpose, NamePurpose::SettingsSearch(_) | NamePurpose::Proxy(_) | NamePurpose::BlockWord);
@@ -444,6 +444,16 @@ impl SearchScreen {
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
                     crate::words::add(&mut s.blocked_words, &title);
                 }))));
+                fx.push(Fx::Nav(NavOp::Pop));
+                return;
+            }
+            NamePurpose::NewLayout => {
+                if !crate::layout::name_free(&cx.views.store.settings, &title) {
+                    fx.push(Fx::App(YtFx::Toast("There is a layout with that name already".into())));
+                    return;
+                }
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| crate::layout::change(s, |s| crate::layout::add(s, &title))))));
+                fx.push(Fx::App(YtFx::Toast("Saved. What you change from now on is changed in this layout.".into())));
                 fx.push(Fx::Nav(NavOp::Pop));
                 return;
             }
@@ -866,6 +876,7 @@ impl Screen<YtHost> for SearchScreen {
             Some(NamePurpose::SettingsSearch(_)) => "Search settings",
             Some(NamePurpose::RenameSection(..)) => "New name of the section",
             Some(NamePurpose::RenameGroup(..)) => "New name of the group",
+            Some(NamePurpose::NewLayout) => "Name of the new layout",
             Some(NamePurpose::BlockWord) => "Hide videos with this word or phrase",
             Some(NamePurpose::Proxy(_)) => "Proxy for the app (empty for none)",
         };

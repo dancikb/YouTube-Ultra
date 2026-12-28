@@ -416,6 +416,16 @@ pub struct Settings {
     pub hide_account: bool,
     /// The rows of Home the viewer arranged, in their order.
     pub home_rows: Vec<crate::layout::HomeRow>,
+    /// The layout in use ("": the everyday one), and what the others are like (`layout.rs`).
+    pub layout_now: String,
+    pub layouts: Vec<crate::layout::Saved>,
+    /// The layout `layout_for_time` is in use from one hour until another.
+    pub layout_by_time: bool,
+    pub layout_for_time: String,
+    pub layout_from: u8,
+    pub layout_until: u8,
+    /// While the clock has it in use.
+    pub layout_timed: Option<crate::layout::Timed>,
     /// The bar's tabs are icons alone (the one on screen keeps its name).
     pub hide_tab_labels: bool,
     /// The glass blurs what is under it (off: a plain dark glass, for a slow TV).
@@ -752,6 +762,13 @@ impl Default for Settings {
             bar_buttons: crate::layout::BUTTONS.map(String::from).to_vec(),
             hide_account: false,
             home_rows: Vec::new(),
+            layout_now: String::new(),
+            layouts: Vec::new(),
+            layout_by_time: false,
+            layout_for_time: "evening".into(),
+            layout_from: 20,
+            layout_until: 6,
+            layout_timed: None,
             hide_tab_labels: false,
             liquid_glass: true,
             motion: "lively".into(),

@@ -41,7 +41,7 @@ pub(super) struct Bar {
     /// The part of the pill the tabs themselves scroll in: all of it but what stands before them.
     strip: Rect,
     /// The tabs are longer than their pill: it scrolls, its ends clipped.
-    scrolls: bool,
+    pub scrolls: bool,
     pub buttons: Rect,
 }
 
@@ -506,6 +506,8 @@ impl BrowseScreen {
         drop(on_bar);
         if let Some(c) = self.carry.as_ref().filter(|_| self.edit.is_none()) {
             let hint = match (bar.edge.upright(), c.away()) {
+                (_, true) if self.dragging() => "Let go to put it away under More.",
+                _ if self.dragging() => "Let go to drop the tab here.",
                 (false, true) => "OK puts it away under More. Left brings it back.",
                 (true, true) => "OK puts it away under More. Up brings it back.",
                 (false, false) => "Left and Right move the tab. OK drops it, Back puts it back.",

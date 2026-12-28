@@ -450,6 +450,12 @@ pub fn clock(views: &Views<'_>) -> String {
     clock_text(h, m, views.store.settings.time_24h)
 }
 
+/// The hour it is, 0 to 23.
+pub fn hour_now() -> u8 {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    ((secs + local_offset_secs()) / 3600).rem_euclid(24) as u8
+}
+
 /// The wall-clock time (as [`clock`] shows it) of `secs` since 1970: when a chat message was
 /// sent.
 pub fn clock_at(views: &Views<'_>, secs: i64) -> String {
