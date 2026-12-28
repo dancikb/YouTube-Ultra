@@ -1,3 +1,13 @@
+- New: search inside a channel, from the channel's page
+- New: blocked words hide videos with a word or phrase in their title (Settings > Content filters)
+- New: only short, medium or long videos on Home and Subscriptions, if you like
+- New: a daily watch limit for the TV; in child mode and on YouTube Kids profiles no time can be added
+- New: "Approved channels only", for child mode: nothing but the channels you approved
+- New: Watch later can clean itself up when a video ends, and "Remove all watched videos" empties out the rest
+- New: "Go live" jumps back to the live edge of a stream
+- New: the chat replay of finished live streams
+- New: subtitles in two languages at once
+- New: the newest videos of chosen channels download by themselves while the app is open
 - Fixed: video previews start sooner and no longer ask for parts of the video that YouTube refuses
 - Changed: a preview starts at most 10 seconds into the video
 - Changed: the problem report now says why a preview did not play
@@ -10,4 +20,3 @@
 - Changed: the setting for switching accounts with one press now says that holding OK opens the list
 - Changed: channel pages have a new look, with the banner, the round profile picture, the name, handle, subscribers, number of videos and description, and tabs for Home, Videos, Shorts, Live and Playlists
 - Fixed: a playlist opened from a channel shows its name
-- Fixed: with "Approved channels only", Home goes on past the newest videos, also with a single approved channel
