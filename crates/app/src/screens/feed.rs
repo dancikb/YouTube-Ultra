@@ -498,6 +498,9 @@ impl FeedScreen {
         if key == self.key {
             return;
         }
+        // The cards come from the side of the button that was pressed, as the home screen's tabs do.
+        let place = |k: &FeedKey| k.channel_sort().and_then(|s| Sort::ALL.iter().position(|x| *x == s)).map_or(0, |i| i + 1);
+        self.arrival.switched(Some(place(&key) > place(&self.key)));
         self.key = key;
         self.state = State(format!("{:?}", self.key));
         self.grid = Grid::new(self.entry, spec(&self.key));

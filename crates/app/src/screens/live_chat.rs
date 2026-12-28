@@ -338,8 +338,9 @@ impl LiveChatScreen {
         let msgs: &[ChatMessage] = if chat.video_id == cx.views.player.video_id { &chat.messages } else { &[] };
         self.newest = msgs.last().map(key_of);
         if msgs.is_empty() {
+            const LOADING: &str = "";
             let msg = if chat.video_id != cx.views.player.video_id {
-                if available(cx).is_none() && !replay { "This video has no live chat" } else { "Loading\u{2026}" }
+                if available(cx).is_none() && !replay { "This video has no live chat" } else { LOADING }
             } else if chat.no_chat && replay {
                 "The chat of this stream was not kept"
             } else if chat.no_chat {
@@ -347,7 +348,7 @@ impl LiveChatScreen {
             } else if chat.ended {
                 "The live chat has ended"
             } else if chat.loading {
-                "Loading\u{2026}"
+                LOADING
             } else if let Some(e) = chat.error.as_deref() {
                 // Network trouble in plain words.
                 match crate::net::classify(e) {
@@ -357,6 +358,10 @@ impl LiveChatScreen {
             } else {
                 "No messages yet"
             };
+            if msg == LOADING {
+                ui::spinner(p, cx.views.now_ms, PANEL.x + PANEL.w / 2.0, 520.0);
+                return;
+            }
             let msg = crate::i18n::tr(msg);
             ui::text_cut(p, f.measure, msg, PANEL.x + PANEL.w / 2.0, 500.0, PANEL.w - 80.0, 30, if calm { ui::FAINT } else { ui::DIM }, ui::ALIGN_CENTER, false);
             return;

@@ -50,11 +50,13 @@ pub struct ChaptersScreen {
     shown: crate::motion::Follow<1>,
     lens: crate::motion::Lens,
     opened_ms: Option<u32>,
+    /// It was closed at: the panel slides out ahead of the overlay's own fade.
+    closing_at: Option<u32>,
 }
 
 impl ChaptersScreen {
     pub fn new(entry: EntryId) -> Self {
-        ChaptersScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 124.0, PANEL.w - 58.0, 896.0), row_h: MIN_H, text_size: TEXT, state: Default::default() }, at: Default::default(), shown: Default::default(), lens: Default::default(), opened_ms: None }
+        ChaptersScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 124.0, PANEL.w - 58.0, 896.0), row_h: MIN_H, text_size: TEXT, state: Default::default() }, at: Default::default(), shown: Default::default(), lens: Default::default(), opened_ms: None, closing_at: None }
     }
     fn chapters(cx: &Cx<'_, YtHost>) -> Vec<(String, u64)> {
         cx.views.player.extras.watch.as_ref().map(|w| w.chapters.iter().map(|c| (c.title.clone(), c.start_ms)).collect()).unwrap_or_default()
@@ -120,6 +122,7 @@ impl Machine<YtHost> for ChaptersScreen {
                 let ch = Self::chapters(cx);
                 if let Some(i) = self.list.index(*e, ch.len()) {
                     fx.push(Fx::App(YtFx::JumpTo(ch[i].1)));
+                    self.closing_at.get_or_insert(cx.views.now_ms);
                     // A presented overlay closes with Dismiss (Pop would act on the player's stack).
                     fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
                 }
@@ -128,9 +131,15 @@ impl Machine<YtHost> for ChaptersScreen {
             // Left closes it as BACK does (#91), as in the option menus.
             ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Left, edge, .. }, .. }) => {
                 if *edge == Edge::Down {
+                    self.closing_at.get_or_insert(cx.views.now_ms);
                     fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
                 }
                 Handled::Yes
+            }
+            ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Back, edge: Edge::Down, .. }, .. }) => {
+                self.closing_at.get_or_insert(cx.views.now_ms);
+                fx.invalidate(plx_machine::present::Provenance::Input);
+                Handled::No
             }
             ScreenEvent::Input(_) => Handled::No,
             _ => Handled::Yes,
@@ -186,7 +195,8 @@ impl Screen<YtHost> for ChaptersScreen {
         let _dim = ui::HdrDim::begin(ui::hdr_playing(cx.views.player));
         // Slides in from the right, as the comments do.
         let since = *self.opened_ms.get_or_insert(cx.views.now_ms);
-        let p = p.translate(PANEL.w * crate::motion::drawer(since, None, cx.views.now_ms).unwrap_or(0.0), 0.0);
+        let Some(outside) = crate::motion::drawer(since, self.closing_at, cx.views.now_ms) else { return };
+        let p = p.translate(PANEL.w * outside, 0.0);
         crate::glass::side(p, PANEL);
         ui::text(p, "Chapters", PANEL.x + 44.0, 46.0, 34, ui::WHITE, ui::ALIGN_LEFT, true);
         let ch = Self::chapters(cx);

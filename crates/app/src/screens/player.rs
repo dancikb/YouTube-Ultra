@@ -242,7 +242,7 @@ impl PlayerScreen {
             return;
         };
         match q.step(&self.video_id, dir, false) {
-            Some(v) => go_to(v.clone(), q.playlist_id.clone(), fx),
+            Some(v) => go_to(v.clone(), q.playlist_id.clone(), cx, fx),
             None => fx.push(Fx::App(YtFx::Toast(if dir < 0 { "This is the first video".into() } else { "This is the last video".into() }))),
         }
     }
@@ -362,6 +362,7 @@ const PEEK_Y: f32 = 1012.0;
 const PEEK_W: f32 = 320.0;
 /// A card's width in the rows, once they are up.
 const ROW_CARD_W: f32 = 400.0;
+const ROW_CARD_H: f32 = 225.0;
 /// From one of the rows to the next.
 const ROW_PITCH: f32 = 458.0;
 
@@ -487,7 +488,10 @@ pub fn dark() -> bool {
 }
 
 /// The player moves on to another video (replacing itself).
-fn go_to(video_id: String, playlist: Option<String>, fx: &mut Effects<'_, YtHost>) {
+fn go_to(video_id: String, playlist: Option<String>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+    if let Some(thumb) = thumb_of(&video_id, cx) {
+        crate::opening::follow(&video_id, &thumb);
+    }
     MOVED_ON.with(|m| m.set(true));
     carry_dim(&video_id, ui::player_dim());
     fx.push(Fx::Nav(NavOp::Replace(YtArg::Player { video_id, playlist })));
@@ -600,7 +604,7 @@ impl PlayerScreen {
     /// else the one played before this, else the previous one in the opened list.
     fn prev(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         match previous_video(cx.views.store, cx.views.player, &self.video_id) {
-            Some((v, pl)) => go_to(v, pl, fx),
+            Some((v, pl)) => go_to(v, pl, cx, fx),
             None if playing_list(cx, &self.video_id).is_some() => fx.push(Fx::App(YtFx::Toast("This is the first video".into()))),
             // Says why there is none.
             None => self.step_queue(-1, cx, fx),
@@ -615,12 +619,12 @@ impl PlayerScreen {
             EndAction::Queued(v) => {
                 // The playlist goes on from this video once the queued ones are done.
                 fx.push(Fx::App(YtFx::QueueResume(self.video_id.clone())));
-                go_to(v, None, fx);
+                go_to(v, None, cx, fx);
             }
-            EndAction::Go(v, pl) => go_to(v, pl, fx),
+            EndAction::Go(v, pl) => go_to(v, pl, cx, fx),
             EndAction::Shuffled(order, v, pl) => {
                 fx.push(Fx::App(YtFx::SetQueueOrder(order)));
-                go_to(v, pl, fx);
+                go_to(v, pl, cx, fx);
             }
             EndAction::Close => {
                 crate::opening::leave(cx.views.player);
@@ -643,6 +647,15 @@ impl PlayerScreen {
     /// a mix or playlist suggestion as that playlist.
     fn open_tile(&mut self, kind: RowKind, col: usize, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let kind = rows(cx, &self.video_id).contains(&kind).then_some(kind);
+        // Its picture grows out of the card, as from the lists.
+        if let Some(Tile::Video(it)) = kind.and_then(|k| tile(k, cx, &self.video_id, col)) {
+            let id = video_of(&it);
+            let card = self.row_rects.iter().find(|(k, _)| Some(k.0) == kind && k.1 == col);
+            if let (Some((_, r)), true) = (card, id != self.video_id) {
+                // (The caption belongs to the card's place too.)
+                crate::opening::begin_from(id, it.thumbnail.as_deref().unwrap_or(""), Rect::new(r.x, r.y, r.w, r.w - ROW_CARD_W + ROW_CARD_H));
+            }
+        }
         match (kind, kind.and_then(|k| tile(k, cx, &self.video_id, col))) {
             (_, Some(Tile::Shuffle(on))) => fx.push(Fx::App(YtFx::ShuffleQueue(!on))),
             // A queued video plays now, as if the playing one had ended: a playlist goes on from
@@ -2286,6 +2299,26 @@ fn tile(kind: RowKind, cx: &Cx<'_, YtHost>, current: &str, col: usize) -> Option
     }
 }
 
+/// The video a card in the rows plays (a mix or playlist: its first).
+fn video_of(it: &yt_core::model::Item) -> &str {
+    match &it.endpoint {
+        Some(yt_core::model::Endpoint::Watch { video_id, .. }) if !video_id.is_empty() => video_id,
+        _ => &it.id,
+    }
+}
+
+/// The picture of video `id`, when the rows have it: near the playing video in a playlist (which
+/// may be long), or among the first of the others.
+fn thumb_of(id: &str, cx: &Cx<'_, YtHost>) -> Option<String> {
+    let current = &cx.views.player.video_id;
+    let near = playing_col(cx, current).map_or(0..0, |c| c.saturating_sub(1)..c + 2);
+    let listed = near.map(|c| tile(RowKind::Playlist, cx, current, c)).filter_map(|t| match t {
+        Some(Tile::Video(it)) => Some(it),
+        _ => None,
+    });
+    listed.chain(queued(cx, current)).chain(suggestions(cx)).find(|it| video_of(it) == id).and_then(|it| it.thumbnail)
+}
+
 /// The playing video's column in the playlist row.
 fn playing_col(cx: &Cx<'_, YtHost>, current: &str) -> Option<usize> {
     let q = playing_list(cx, current)?;
@@ -2528,7 +2561,7 @@ fn draw_cards(
     slot: usize,
 ) -> Vec<(usize, Rect)> {
     const W: f32 = ROW_CARD_W;
-    const H: f32 = 225.0;
+    const H: f32 = ROW_CARD_H;
     const GAP: f32 = 32.0;
     const PITCH: f32 = W + GAP;
     let mut out = Vec::new();

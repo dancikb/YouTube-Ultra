@@ -51,6 +51,11 @@ impl Show {
         Show { video_id: video_id.into(), thumb: thumb.into(), card, stage: Stage::Grow, clock: Clock::default(), age: Clock::default(), origin: None }
     }
 
+    /// The video after the one that played: its picture is there at full size, without a card.
+    pub fn next(video_id: &str, thumb: &str) -> Show {
+        Show { stage: Stage::Hold, ..Show::open(video_id, thumb, FULL) }
+    }
+
     pub fn leave(video_id: &str, thumb: &str, card: [f32; 4]) -> Show {
         Show { stage: Stage::Leave, ..Show::open(video_id, thumb, card) }
     }
@@ -134,6 +139,8 @@ impl Show {
             Stage::Fade => 1.0 - crate::motion::smooth((t - 0.3) / 0.7),
             // Over the video that plays, not instead of it from one frame to the next.
             Stage::Leave | Stage::Shrink => crate::motion::smooth(self.age.ms / LEAVE_IN_MS),
+            // (Out of a card it has been there for longer than this.)
+            Stage::Hold => crate::motion::smooth(self.age.ms / NEXT_IN_MS),
             _ => 1.0,
         };
         (r, crate::looks::card_rad() * (1.0 - k).max(0.0), a)
@@ -153,6 +160,8 @@ pub fn full_for(card: [f32; 4]) -> [f32; 4] {
 /// Without its page by then (a PIN is asked, BACK did not leave), the picture goes.
 const WAIT_MS: f32 = 900.0;
 const LEAVE_IN_MS: f32 = 70.0;
+/// The picture of the video that follows another comes in over this long.
+const NEXT_IN_MS: f32 = 220.0;
 /// The video's own frame takes the thumbnail's place over this long.
 const BLEND_MS: f32 = 250.0;
 /// A video that is there sooner needs no spinner.
@@ -212,6 +221,31 @@ pub fn begin(video_id: &str) {
         let n = &mut n.borrow_mut();
         let Some(c) = n.card.as_ref().filter(|c| c.video_id == video_id) else { return };
         n.show = Some(Show::open(video_id, &c.thumb, c.rect));
+        n.board = None;
+        n.blend = Clock::default();
+    });
+    crate::ui::animating();
+}
+
+/// `video_id` was picked from the player's own rows: out of its card there, at `rect`.
+pub fn begin_from(video_id: &str, thumb: &str, rect: Rect) {
+    start(Show::open(video_id, thumb, [rect.x, rect.y, rect.w, rect.h]));
+}
+
+/// `video_id` follows the one that played. A picture on its way out of a card goes on.
+pub fn follow(video_id: &str, thumb: &str) {
+    if !NOW.with(|n| n.borrow().show.as_ref().is_some_and(|s| s.stage == Stage::Grow && s.video_id == video_id)) {
+        start(Show::next(video_id, thumb));
+    }
+}
+
+fn start(show: Show) {
+    if crate::motion::level() == Level::Still || show.thumb.is_empty() {
+        return;
+    }
+    NOW.with(|n| {
+        let n = &mut n.borrow_mut();
+        n.show = Some(show);
         n.board = None;
         n.blend = Clock::default();
     });
@@ -383,6 +417,17 @@ mod tests {
         assert!(mid[2] > CARD[2] && mid[2] < 1920.0 && s.stage == Stage::Grow);
         assert!(run(&mut s, 176, 4000, "player", &Phase::Loading));
         assert_eq!((s.stage, s.place(Level::Lively)), (Stage::Hold, (FULL, 0.0, 1.0)));
+    }
+
+    #[test]
+    fn the_next_video_shows_its_picture_until_it_plays() {
+        let mut s = Show::next("b", "t");
+        assert!(run(&mut s, 0, 16, "player", &Phase::Idle));
+        assert_eq!(s.place(Level::Lively).0, FULL);
+        assert!(s.place(Level::Lively).2 < 0.1, "it fades in");
+        assert!(run(&mut s, 16, 2000, "player", &Phase::Loading));
+        assert_eq!((s.stage, s.place(Level::Lively).2), (Stage::Hold, 1.0));
+        assert!(!run(&mut s, 2016, 1500, "player", &Phase::Playing), "then it goes");
     }
 
     #[test]

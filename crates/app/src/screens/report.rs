@@ -54,11 +54,13 @@ pub struct ReportScreen {
     wrapped: Option<Vec<String>>,
     /// First line shown.
     scroll: f32,
+    /// Where it is drawn on the way there.
+    shown: crate::motion::Follow<1>,
 }
 
 impl ReportScreen {
     pub fn new(entry: EntryId) -> Self {
-        ReportScreen { entry, report: None, qr: None, wrapped: None, scroll: 0.0 }
+        ReportScreen { entry, report: None, qr: None, wrapped: None, scroll: 0.0, shown: Default::default() }
     }
 
     fn total(&self) -> usize {
@@ -169,11 +171,16 @@ impl Screen<YtHost> for ReportScreen {
         let (total, vis) = (self.total(), visible_lines());
         self.scroll = scrolled(self.scroll, 0.0, total, vis);
         ui::fill(p, Rect::new(LOG_RECT.x - 16.0, LOG_RECT.y - 12.0, LOG_RECT.w + 16.0, LOG_RECT.h + 16.0), 28.0, [1.0, 1.0, 1.0, 0.05]);
+        let to = self.scroll.floor();
+        let at = if p.is_recording() { to } else { self.shown.step([to], 0.01, false)[0].max(0.0) };
         match &self.wrapped {
             Some(lines) if !lines.is_empty() => {
-                for (i, line) in lines.iter().skip(self.scroll.floor() as usize).take(vis).enumerate() {
+                // While it glides, the lines at its ends are cut.
+                let moves = at != to;
+                let _clip = moves.then(|| plx_ui::screen::ClipScope::open_in(p, Rect::new(LOG_RECT.x, LOG_RECT.y, LOG_RECT.w - 14.0, vis as f32 * LINE_H)));
+                for (i, line) in lines.iter().enumerate().skip(at.floor() as usize).take(vis + moves as usize) {
                     let col = if line.starts_with("--- ") { ui::WHITE } else { ui::DIM };
-                    ui::text_cut(p, m, line, LOG_RECT.x, LOG_RECT.y + i as f32 * LINE_H, LOG_RECT.w - 24.0, LOG_SIZE, col, ui::ALIGN_LEFT, false);
+                    ui::text_cut(p, m, line, LOG_RECT.x, LOG_RECT.y + (i as f32 - at) * LINE_H, LOG_RECT.w - 24.0, LOG_SIZE, col, ui::ALIGN_LEFT, false);
                 }
             }
             _ => {
@@ -185,7 +192,7 @@ impl Screen<YtHost> for ReportScreen {
             let track = Rect::new(LOG_RECT.x + LOG_RECT.w - 10.0, LOG_RECT.y, 6.0, vis as f32 * LINE_H);
             ui::fill(p, track, 3.0, [1.0, 1.0, 1.0, 0.12]);
             let h = (track.h * vis as f32 / total as f32).max(40.0);
-            let y = track.y + (track.h - h) * (self.scroll / (total - vis) as f32);
+            let y = track.y + (track.h - h) * (at / (total - vis) as f32).min(1.0);
             ui::fill(p, Rect::new(track.x, y, track.w, h), 3.0, ui::WHITE);
         }
         ui::text(p, "Up and Down scroll the logs. BACK closes this screen.", 80.0, 1030.0, 24, ui::FAINT, ui::ALIGN_LEFT, false);

@@ -58,6 +58,8 @@ pub struct InfoScreen {
     list: VList,
     /// First description line shown (fractional while the wheel or an edge glides).
     scroll: f32,
+    /// Where it is drawn on the way there.
+    shown: crate::motion::Follow<1>,
     /// The wrapped description, kept while the text is the same.
     wrapped: Option<(String, Vec<String>)>,
     /// From a card's menu: the video (not the one playing).
@@ -66,7 +68,7 @@ pub struct InfoScreen {
 
 impl InfoScreen {
     pub fn new(entry: EntryId, video: Option<String>) -> Self {
-        InfoScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(1170.0, 196.0, 680.0, 826.0), row_h: 58.0, text_size: 24, state: Default::default() }, scroll: 0.0, wrapped: None, video }
+        InfoScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(1170.0, 196.0, 680.0, 826.0), row_h: 58.0, text_size: 24, state: Default::default() }, scroll: 0.0, shown: Default::default(), wrapped: None, video }
     }
     /// The video's page: the playing video's, or the card's once loaded.
     fn watch<'a>(&self, cx: &Cx<'a, YtHost>) -> Option<&'a yt_core::watch::WatchInfo> {
@@ -308,12 +310,17 @@ impl Screen<YtHost> for InfoScreen {
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
         let vis = Self::visible_lines();
-        let first = self.scroll.floor() as usize;
+        let to = self.scroll.floor();
+        let at = if p.is_recording() { to } else { self.shown.step([to], 0.01, false)[0].max(0.0) };
         let desc_focused = cx.focus.current == Some(self.desc_key());
         let total = self.wrapped.as_ref().map_or(0, |(_, l)| l.len());
         if let Some((_, lines)) = &self.wrapped {
-            for (i, line) in lines.iter().skip(first).take(vis).enumerate() {
-                ui::text_times(p, m, line, 80.0, DESC_TOP + i as f32 * LINE_H, col_w, DESC_SIZE, ui::WHITE);
+            // While it glides, the lines at its ends are cut.
+            let moves = at != to;
+            let _clip = moves.then(|| plx_ui::screen::ClipScope::open_in(p, Rect::new(60.0, DESC_TOP, col_w + 40.0, vis as f32 * LINE_H)));
+            let first = at.floor() as usize;
+            for (i, line) in lines.iter().enumerate().skip(first).take(vis + moves as usize) {
+                ui::text_times(p, m, line, 80.0, DESC_TOP + (i as f32 - at) * LINE_H, col_w, DESC_SIZE, ui::WHITE);
             }
         }
         if total > vis {
@@ -321,7 +328,7 @@ impl Screen<YtHost> for InfoScreen {
             let track = Rect::new(DESC_RECT.x + DESC_RECT.w - 8.0, DESC_TOP, 6.0, vis as f32 * LINE_H);
             ui::fill(p, track, 3.0, [1.0, 1.0, 1.0, 0.12]);
             let h = (track.h * vis as f32 / total as f32).max(40.0);
-            let y = track.y + (track.h - h) * (self.scroll / self.max_scroll().max(1.0));
+            let y = track.y + (track.h - h) * (at / self.max_scroll().max(1.0)).min(1.0);
             ui::fill(p, Rect::new(track.x, y, track.w, h), 3.0, if desc_focused { ui::WHITE } else { [1.0, 1.0, 1.0, 0.45] });
         }
         if desc_focused {
