@@ -8,6 +8,7 @@ pub mod bootstrap;
 pub mod captions;
 pub mod channel_groups;
 pub mod channel_videos;
+pub mod channels_feed;
 pub mod clients;
 pub mod comment_threads;
 pub mod comments;
