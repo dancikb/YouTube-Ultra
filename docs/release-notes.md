@@ -1,3 +1,13 @@
+- New: search inside a channel, from the channel's page
+- New: blocked words hide videos with a word or phrase in their title (Settings > Content filters)
+- New: only short, medium or long videos on Home and Subscriptions, if you like
+- New: a daily watch limit, for each account its own; in child mode and on YouTube Kids profiles no time can be added
+- New: "Approved channels only", for child mode: nothing but the channels you approved
+- New: Watch later can clean itself up when a video ends, and "Remove all watched videos" empties out the rest
+- New: "Go live" jumps back to the live edge of a stream
+- New: the chat replay of finished live streams
+- New: subtitles in two languages at once
+- New: the newest videos of chosen channels download by themselves while the app is open
 - Fixed: video previews start sooner and no longer ask for parts of the video that YouTube refuses
 - Changed: a preview starts at most 10 seconds into the video
 - Changed: the problem report now says why a preview did not play
@@ -8,7 +18,6 @@
 - New setting: "Hide the guest in the account switcher", off by default
 - New: Left closes the player's chapter list too, as Back does
 - Changed: the setting for switching accounts with one press now says that holding OK opens the list
-- Fixed: with "Approved channels only", Home goes on past the newest videos, also with a single approved channel
 - New: every account has its own settings, the guest too. All start with the settings you have now, and a backup keeps them all. Options that belong to the TV (picture quality, downloads, network, the settings PIN) are marked "All accounts"
-- New: the daily watch limit counts each account's own minutes, and with a settings PIN an account with child mode or a watch limit is not left without it
+- New: with a settings PIN, switching away from an account with child mode or a watch limit asks for the PIN
 - Fixed: after picking another account in the drop-down, the page could keep showing the loading circle

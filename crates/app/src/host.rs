@@ -4751,6 +4751,8 @@ impl Rig<YtHost> for AppRig {
                 self.store.toast(crate::i18n::tr("Copying the playlist\u{2026}"), self.now_ms);
                 self.spawn(from, "copy", move |s| Work::CopiedToTv(title, with_session(s, |se| playlist_videos(se, &browse_id)).map_err(|e| format!("{e:#}"))));
             }
+            // (The menu offers none to a child.)
+            YtFx::Act(UserAction::MoreTime(_)) if self.store.for_a_child() => {}
             YtFx::Act(UserAction::MoreTime(mins)) => {
                 self.watch_limit.grant(mins, self.store.settings.watch_limit_mins, crate::watch_limit::today());
                 let tr = crate::i18n::tr;

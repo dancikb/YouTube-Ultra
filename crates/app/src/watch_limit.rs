@@ -1,6 +1,7 @@
 //! "Daily watch limit" (Settings > Content filters): how many minutes the TV plays videos in a
 //! day. Five minutes before the end it says so; then the video closes, and no other starts until
-//! midnight or until someone adds time (with the settings PIN, when there is one).
+//! midnight or until someone adds time (with the settings PIN, when there is one). In child mode and
+//! on a YouTube Kids profile no time can be added.
 //!
 //! The limit is an account's own setting, and what was watched is counted per account (one
 //! person's evening does not use up another's), in a file so that turning the TV off and on does
@@ -13,8 +14,8 @@ use std::path::PathBuf;
 
 /// The setting's choices, in minutes (0: no limit).
 pub const CHOICES: &[u32] = &[0, 15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360];
-/// What can be added once the time is up, in minutes.
-pub const EXTRA: [u32; 3] = [15, 30, 60];
+/// What can be added once the time is up, in minutes (0: no limit for the rest of today).
+const EXTRA: &[u32] = &[15, 30, 60, 0];
 /// The notice comes this long before the end.
 const NOTICE_SECS: u64 = 5 * 60;
 /// Written after this much more was watched (and whenever playing stops).
@@ -83,6 +84,11 @@ pub fn label(mins: u32) -> String {
         (h, 0) => tr("{} hours").replace("{}", &h.to_string()),
         (h, m) => format!("{h} h {m} min"),
     }
+}
+
+/// The time on offer once it is up; `child`: child mode or a YouTube Kids profile.
+pub fn extra(child: bool) -> &'static [u32] {
+    if child { &[] } else { EXTRA }
 }
 
 impl WatchLimit {
@@ -261,6 +267,12 @@ mod tests {
         assert_eq!((d.today.day, d.today.watched_secs, d.viewer), (5, 60, None));
         let d = Days { today: Day { day: 6, ..Default::default() }, viewer: Some("a".into()), others: [("b".to_string(), Day::default())].into() };
         assert_eq!(serde_json::from_str::<Days>(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+    }
+
+    #[test]
+    fn a_child_is_offered_no_more_time() {
+        assert!(extra(true).is_empty());
+        assert_eq!(extra(false), [15, 30, 60, 0]);
     }
 
     #[test]
