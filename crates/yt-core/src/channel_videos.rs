@@ -4,10 +4,13 @@
 //! a featured row, the popular uploads, ...), and it has no sorting. The web client's "Videos" tab
 //! does: its chip bar offers newest / popular / oldest, and the chips are continuation tokens over
 //! the same list, so they page on like any other list. This module asks the web client for that
-//! list and hands back the parsed page; nothing here is used for playback.
+//! list and hands back the parsed page; nothing here is used for playback. The same answers carry
+//! the channel's header (its banner, picture and numbers), and the client's other tabs its live
+//! streams, Shorts and playlists.
 
 use crate::innertube::{Api, Client};
-use crate::model::{ItemKind, Page};
+use crate::innertube::text;
+use crate::model::{ChannelHeader, Endpoint, ItemKind, Page};
 use anyhow::Result;
 use serde_json::{json, Value};
 
@@ -16,30 +19,55 @@ const VIDEOS_TAB: &str = "EgZ2aWRlb3PyBgQKAjoA";
 /// The "Live" tab's `params` (protobuf: `{2:"streams", 110:{1:{15:{}}}}`): streams to come, live
 /// now and past, in this order (#86).
 const STREAMS_TAB: &str = "EgdzdHJlYW1z8gYECgJ6AA%3D%3D";
+/// The "Shorts" tab's `params`.
+const SHORTS_TAB: &str = "EgZzaG9ydHPyBgUKA5oBAA%3D%3D";
+/// The "Playlists" tab's `params`.
+const PLAYLISTS_TAB: &str = "EglwbGF5bGlzdHPyBgQKAkIA";
 /// The channel's own search, whose words go beside it as `query`.
 const SEARCH_TAB: &str = "EgZzZWFyY2jyBgQKAloA";
 
-/// The order of a channel's videos, as its Videos tab's chips offer it, or its live streams.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The order of a channel's videos, as its Videos tab's chips offer it, or another of its lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Sort {
     Latest,
     Popular,
     Oldest,
     /// The channel's Live tab instead of its videos.
     Live,
+    /// Its Shorts tab.
+    Shorts,
+    /// Its Playlists tab.
+    Playlists,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::Latest, Sort::Popular, Sort::Oldest, Sort::Live];
+    pub const ALL: [Sort; 6] = [Sort::Latest, Sort::Popular, Sort::Oldest, Sort::Live, Sort::Shorts, Sort::Playlists];
 
-    /// The setting value of this order ("latest", "popular", "oldest", "live").
+    /// The value of this order in a page's address ("latest", "popular", "live"...).
     pub fn key(self) -> &'static str {
         match self {
             Sort::Latest => "latest",
             Sort::Popular => "popular",
             Sort::Oldest => "oldest",
             Sort::Live => "live",
+            Sort::Shorts => "shorts",
+            Sort::Playlists => "playlists",
         }
+    }
+
+    /// A list with a tab of its own: the tab's `params` and the end of its address.
+    fn tab(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Sort::Live => Some((STREAMS_TAB, "/streams")),
+            Sort::Shorts => Some((SHORTS_TAB, "/shorts")),
+            Sort::Playlists => Some((PLAYLISTS_TAB, "/playlists")),
+            Sort::Latest | Sort::Popular | Sort::Oldest => None,
+        }
+    }
+
+    /// One of the orders of the channel's videos (not a list of its own).
+    pub fn is_order(self) -> bool {
+        self.tab().is_none()
     }
 
     pub fn from_key(k: &str) -> Option<Sort> {
@@ -49,9 +77,9 @@ impl Sort {
     /// The sort's position in the Videos tab's chip bar (newest, popular, oldest).
     fn chip(self) -> usize {
         match self {
-            Sort::Latest | Sort::Live => 0,
             Sort::Popular => 1,
             Sort::Oldest => 2,
+            _ => 0,
         }
     }
 }
@@ -59,20 +87,27 @@ impl Sort {
 /// One page of a channel's videos in `sort` order; `continuation` is the previous page's token.
 pub fn page(api: &Api<'_>, channel_id: &str, sort: Sort, continuation: Option<&str>) -> Result<Page> {
     if let Some(c) = continuation {
-        return Ok(crate::parse::page(&browse(api, json!({ "continuation": c }))?));
+        let mut out = crate::parse::page(&browse(api, json!({ "continuation": c }))?);
+        if sort == Sort::Playlists {
+            open_as_pages(&mut out);
+        }
+        return Ok(out);
     }
-    if sort == Sort::Live {
-        let raw = browse(api, json!({ "browseId": channel_id, "params": STREAMS_TAB }))?;
-        let mut out = crate::parse::page(&raw);
+    if let Some((params, address)) = sort.tab() {
+        let raw = browse(api, json!({ "browseId": channel_id, "params": params }))?;
+        let mut out = with_header(&raw, channel_id);
         // A channel that never streamed has no Live tab: YouTube answers with its Home tab.
-        if !on_streams_tab(&raw) {
+        if !on_tab(&raw, address) {
             out.shelves.clear();
             out.continuation = None;
+        }
+        if sort == Sort::Playlists {
+            open_as_pages(&mut out);
         }
         return Ok(out);
     }
     let first_raw = browse(api, json!({ "browseId": channel_id, "params": VIDEOS_TAB }))?;
-    let first = crate::parse::page(&first_raw);
+    let first = with_header(&first_raw, channel_id);
     if sort == Sort::Latest {
         return Ok(first);
     }
@@ -84,7 +119,76 @@ pub fn page(api: &Api<'_>, channel_id: &str, sort: Sort, continuation: Option<&s
     if out.title.is_none() {
         out.title = first.title;
     }
+    out.channel = first.channel;
     Ok(out)
+}
+
+/// The channel's header alone, for a page that does not come from the web client.
+pub fn header_of(api: &Api<'_>, channel_id: &str) -> Result<Option<ChannelHeader>> {
+    Ok(header(&browse(api, json!({ "browseId": channel_id, "params": VIDEOS_TAB }))?, channel_id))
+}
+
+fn with_header(raw: &Value, channel_id: &str) -> Page {
+    Page { channel: header(raw, channel_id), ..crate::parse::page(raw) }
+}
+
+/// A playlist's card opens the playlist's page (the web's starts its first video), and says only
+/// how many videos it has: its lines are links there ("Playlist", "View full playlist").
+fn open_as_pages(page: &mut Page) {
+    for i in page.shelves.iter_mut().flat_map(|s| s.items.iter_mut()).filter(|i| i.kind == ItemKind::Playlist && !i.id.is_empty()) {
+        i.endpoint = Some(Endpoint::Browse { browse_id: format!("VL{}", i.id), params: None });
+        i.lines.clear();
+    }
+}
+
+/// The banner's width asked for: what the page draws it at.
+const BANNER_W: u32 = 1792;
+const AVATAR_W: u32 = 240;
+
+/// The channel's header in a page of the web client; `None` where there is none (a continuation,
+/// a channel that was closed).
+fn header(resp: &Value, channel_id: &str) -> Option<ChannelHeader> {
+    let h = &resp["header"]["pageHeaderRenderer"]["content"]["pageHeaderViewModel"];
+    let meta = &resp["metadata"]["channelMetadataRenderer"];
+    let title = &h["title"]["dynamicTextViewModel"]["text"];
+    let name = text(title).or_else(|| text(&meta["title"])).filter(|t| !t.trim().is_empty())?;
+    let verified = title["attachmentRuns"].as_array().into_iter().flatten().any(|r| {
+        let sources = &r["element"]["type"]["imageType"]["image"]["sources"];
+        sources.as_array().into_iter().flatten().any(|s| s["clientResource"]["imageName"].as_str().is_some_and(|n| n.starts_with("CHECK_CIRCLE")))
+    });
+    let rows = h["metadata"]["contentMetadataViewModel"]["metadataRows"].as_array();
+    let parts = rows.into_iter().flatten().filter_map(|r| r["metadataParts"].as_array()).flatten().filter_map(|p| text(&p["text"]));
+    let (handles, facts): (Vec<String>, Vec<String>) = parts.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).partition(|p| p.starts_with('@'));
+    let largest = |sources: &Value| {
+        let best = sources.as_array()?.iter().max_by_key(|t| t["width"].as_u64().unwrap_or(0))?;
+        best["url"].as_str().map(str::to_string)
+    };
+    let avatar = largest(&h["image"]["decoratedAvatarViewModel"]["avatar"]["avatarViewModel"]["image"]["sources"]).or_else(|| largest(&meta["avatar"]["thumbnails"]));
+    let tabs = resp["contents"]["twoColumnBrowseResultsRenderer"]["tabs"].as_array();
+    let has = |address: &str| tabs.into_iter().flatten().any(|t| tab_address(&t["tabRenderer"]).ends_with(address));
+    Some(ChannelHeader {
+        id: channel_id.to_string(),
+        name: name.trim().to_string(),
+        verified,
+        handle: handles.into_iter().next(),
+        facts,
+        // One line of it is shown.
+        description: meta["description"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect(),
+        avatar: avatar.map(|u| sized(&u, 's', AVATAR_W)),
+        banner: largest(&h["banner"]["imageBannerViewModel"]["image"]["sources"]).map(|u| sized(&u, 'w', BANNER_W)),
+        lists: Sort::ALL.into_iter().filter(|s| s.tab().is_some_and(|(_, address)| has(address))).collect(),
+    })
+}
+
+/// A picture of Google's image server at another size: its address ends "=s160-c-k-..." (`by` 's',
+/// a square) or "=w2560-fcrop64=1,..." (`by` 'w'). Any other address as it is.
+fn sized(url: &str, by: char, px: u32) -> String {
+    let Some((head, rest)) = url.split_once(&format!("={by}")) else { return url.to_string() };
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    if after.len() == rest.len() || !(after.is_empty() || after.starts_with('-')) {
+        return url.to_string();
+    }
+    format!("{head}={by}{px}{after}")
 }
 
 /// The videos of a channel that match `query` (the search box of its web page), best match first.
@@ -93,7 +197,7 @@ pub fn search(api: &Api<'_>, channel_id: &str, query: &str, continuation: Option
         Some(c) => json!({ "continuation": c }),
         None => json!({ "browseId": channel_id, "params": SEARCH_TAB, "query": query }),
     };
-    let mut out = crate::parse::page(&browse(api, body)?);
+    let mut out = with_header(&browse(api, body)?, channel_id);
     // Its playlists come among the videos; the page is for finding a video.
     out.shelves.iter_mut().for_each(|s| s.items.retain(|i| !matches!(i.kind, ItemKind::Playlist | ItemKind::Mix | ItemKind::Channel)));
     // As on the channel's other lists, its name is not on every card.
@@ -105,13 +209,15 @@ pub fn search(api: &Api<'_>, channel_id: &str, query: &str, continuation: Option
     Ok(out)
 }
 
-/// The answer's open tab is the channel's Live tab (told by its address: its name is in the
-/// request's language).
-fn on_streams_tab(resp: &Value) -> bool {
-    resp["contents"]["twoColumnBrowseResultsRenderer"]["tabs"].as_array().into_iter().flatten().map(|t| &t["tabRenderer"]).any(|t| {
-        t["selected"].as_bool() == Some(true)
-            && t["endpoint"]["commandMetadata"]["webCommandMetadata"]["url"].as_str().is_some_and(|u| u.ends_with("/streams"))
-    })
+/// The answer's open tab is the one asked for (told by its address: its name is in the request's
+/// language).
+fn on_tab(resp: &Value, address: &str) -> bool {
+    let tabs = resp["contents"]["twoColumnBrowseResultsRenderer"]["tabs"].as_array();
+    tabs.into_iter().flatten().map(|t| &t["tabRenderer"]).any(|t| t["selected"].as_bool() == Some(true) && tab_address(t).ends_with(address))
+}
+
+fn tab_address(tab: &Value) -> &str {
+    tab["endpoint"]["commandMetadata"]["webCommandMetadata"]["url"].as_str().unwrap_or_default()
 }
 
 /// The channel id a YouTube feed tab's `params` names, when it names one: the Channels section's
@@ -188,9 +294,78 @@ mod tests {
                 "endpoint": {"commandMetadata": {"webCommandMetadata": {"url": format!("/@NASA/{name}")}}}}});
             json!({"contents": {"twoColumnBrowseResultsRenderer": {"tabs": [tab("featured"), tab("videos"), tab("streams"), {"expandableTabRenderer": {}}]}}})
         };
-        assert!(on_streams_tab(&resp("streams")));
-        assert!(!on_streams_tab(&resp("featured")));
-        assert!(!on_streams_tab(&json!({})));
+        assert!(on_tab(&resp("streams"), "/streams"));
+        assert!(!on_tab(&resp("featured"), "/streams"));
+        assert!(!on_tab(&json!({}), "/streams"));
+    }
+
+    #[test]
+    fn the_header_has_what_the_channel_shows() {
+        let part = |t: &str| json!({"text": {"content": t}});
+        let tab = |name: &str| json!({"tabRenderer": {"endpoint": {"commandMetadata": {"webCommandMetadata": {"url": format!("/@veritasium/{name}")}}}}});
+        let resp = json!({
+            "header": {"pageHeaderRenderer": {"content": {"pageHeaderViewModel": {
+                "title": {"dynamicTextViewModel": {"text": {"content": "Veritasium", "attachmentRuns": [
+                    {"element": {"type": {"imageType": {"image": {"sources": [{"clientResource": {"imageName": "CHECK_CIRCLE_FILLED"}}]}}}}}]}}},
+                "image": {"decoratedAvatarViewModel": {"avatar": {"avatarViewModel": {"image": {"sources": [
+                    {"url": "https://yt3/a=s72-c-k-rj", "width": 72}, {"url": "https://yt3/a=s160-c-k-rj", "width": 160}]}}}}},
+                "metadata": {"contentMetadataViewModel": {"metadataRows": [
+                    {"metadataParts": [part("@veritasium")]}, {"metadataParts": [part("21.5M subscribers"), part("560 videos")]}]}},
+                "banner": {"imageBannerViewModel": {"image": {"sources": [{"url": "https://yt3/b=w2560-fcrop64=1,00005a57ffffa5a8-k", "width": 2560}]}}}
+            }}}},
+            "metadata": {"channelMetadataRenderer": {"title": "Veritasium", "description": "An element\n\nof truth"}},
+            "contents": {"twoColumnBrowseResultsRenderer": {"tabs": [tab("featured"), tab("videos"), tab("shorts"), tab("playlists"), tab("posts")]}}
+        });
+        let h = header(&resp, "UCx").unwrap();
+        assert_eq!((h.id.as_str(), h.name.as_str(), h.verified, h.handle.as_deref()), ("UCx", "Veritasium", true, Some("@veritasium")));
+        assert_eq!(h.facts, ["21.5M subscribers", "560 videos"]);
+        assert_eq!(h.description, "An element of truth");
+        assert_eq!(h.avatar.as_deref(), Some("https://yt3/a=s240-c-k-rj"));
+        assert_eq!(h.banner.as_deref(), Some("https://yt3/b=w1792-fcrop64=1,00005a57ffffa5a8-k"));
+        assert_eq!(h.lists, [Sort::Shorts, Sort::Playlists]);
+        // A further page of a list has none.
+        assert_eq!(header(&json!({"onResponseReceivedActions": []}), "UCx"), None);
+    }
+
+    #[test]
+    fn a_picture_is_asked_for_at_its_size() {
+        assert_eq!(sized("https://yt3/x=s160-c", 's', 240), "https://yt3/x=s240-c");
+        assert_eq!(sized("https://yt3/x=s160", 's', 240), "https://yt3/x=s240");
+        for other in ["https://yt3/x", "https://i.ytimg.com/a.jpg?v=small", "demo:face/1"] {
+            assert_eq!(sized(other, 's', 240), other);
+        }
+    }
+
+    /// Live: a channel with everything (2026-12).
+    #[test]
+    #[ignore]
+    fn live_a_channels_header_shorts_and_playlists() {
+        let http = crate::net::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap();
+        let cfg = crate::bootstrap::fetch(&http).unwrap();
+        let api = Api { http: &http, cfg: &cfg };
+        let ch = "UCHnyfMqiRRG1u-2MsSQLbXA";
+        for sort in [Sort::Latest, Sort::Popular, Sort::Shorts, Sort::Playlists] {
+            let p = page(&api, ch, sort, None).unwrap();
+            let h = p.channel.clone().unwrap();
+            assert_eq!((h.name.as_str(), h.verified, h.facts.len()), ("Veritasium", true, 2), "{sort:?}");
+            assert!(h.avatar.is_some() && h.banner.is_some());
+            assert_eq!(h.lists, [Sort::Shorts, Sort::Playlists]);
+            let kind = match sort {
+                Sort::Shorts => ItemKind::Short,
+                Sort::Playlists => ItemKind::Playlist,
+                _ => ItemKind::Video,
+            };
+            let items: Vec<_> = p.shelves.iter().flat_map(|s| &s.items).collect();
+            assert!(items.len() > 10 && items.iter().filter(|i| i.kind == kind).count() * 2 > items.len(), "{sort:?}: {}", items.len());
+            assert!(items.iter().all(|i| !i.title.is_empty() && i.thumbnail.is_some() && i.endpoint.is_some()));
+            println!("{sort:?}: {} | {:?} | {:?}", items[0].title, items[0].lines, items[0].badge);
+            // (Its few playlists are one page: NASA has more.)
+            let ch = if sort == Sort::Playlists { "UCLA_DiR1FfKNvjuUpBHmylQ" } else { ch };
+            let first = page(&api, ch, sort, None).unwrap();
+            let more = page(&api, ch, sort, first.continuation.as_deref()).unwrap();
+            assert!(more.item_count() > 0, "{sort:?}: a second page");
+            assert!(sort != Sort::Playlists || more.shelves[0].items.iter().all(|i| matches!(&i.endpoint, Some(Endpoint::Browse { browse_id, .. }) if browse_id.starts_with("VL"))));
+        }
     }
 
     /// Live: NASA streams all the time; Veritasium has no Live tab (2026-12).

@@ -8,3 +8,5 @@
 - New setting: "Hide the guest in the account switcher", off by default
 - New: Left closes the player's chapter list too, as Back does
 - Changed: the setting for switching accounts with one press now says that holding OK opens the list
+- Changed: channel pages have a new look, with the banner, the round profile picture, the name, handle, subscribers, number of videos and description, and tabs for Home, Videos, Shorts, Live and Playlists
+- Fixed: a playlist opened from a channel shows its name

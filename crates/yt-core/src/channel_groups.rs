@@ -687,6 +687,7 @@ pub fn merge_feeds<'a>(title: &str, feeds: impl IntoIterator<Item = &'a ChannelF
     entries.truncate(MAX_FEED_ITEMS);
     Page {
         title: Some(title.to_string()),
+        channel: None,
         shelves: vec![Shelf {
             title: title.to_string(),
             items: entries.into_iter().map(|e| entry_item(e, now)).collect(),

@@ -55,6 +55,10 @@ fn split_panel_token(continuation: &str) -> Option<(&str, &str)> {
 /// The playlist page's cards followed by the panel's first window (the videos after the page's
 /// 15, without the ones it already has), and the panel's continuation to the rest.
 fn with_panel(mut page: Page, panel: PlaylistPanel) -> Page {
+    // The TV client's page of someone else's playlist does not name it.
+    if page.title.is_none() {
+        page.title = Some(panel.title.clone()).filter(|t| !t.trim().is_empty());
+    }
     if panel.items.is_empty() {
         return page;
     }
@@ -202,8 +206,9 @@ mod tests {
     #[test]
     fn the_page_goes_on_with_the_panel() {
         let page = Page { shelves: vec![Shelf { items: (1..=15).map(|i| video(&format!("v{i}"))).collect(), ..Default::default() }], ..Default::default() };
-        let panel = PlaylistPanel { items: (1..=20).map(|i| video(&format!("v{i}"))).collect(), continuation: Some("T1".into()), ..Default::default() };
+        let panel = PlaylistPanel { title: "Films".into(), items: (1..=20).map(|i| video(&format!("v{i}"))).collect(), continuation: Some("T1".into()), ..Default::default() };
         let p = with_panel(page, panel);
+        assert_eq!(p.title.as_deref(), Some("Films"));
         assert_eq!(ids(&p), (1..=20).map(|i| format!("v{i}")).collect::<Vec<_>>());
         let c = p.continuation.unwrap();
         assert!(is_panel_token(&c));

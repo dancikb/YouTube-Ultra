@@ -119,6 +119,11 @@ impl Session {
         crate::channel_videos::page(&self.api(), channel_id, sort, continuation)
     }
 
+    /// A channel's header (`crate::channel_videos::header_of`): public, asked for anonymously.
+    pub fn channel_header(&mut self, channel_id: &str) -> Result<Option<crate::model::ChannelHeader>> {
+        crate::channel_videos::header_of(&self.api(), channel_id)
+    }
+
     /// The videos of a channel that match `query` (`crate::channel_videos::search`), anonymously too.
     pub fn channel_search(&mut self, channel_id: &str, query: &str, continuation: Option<&str>) -> Result<Page> {
         crate::channel_videos::search(&self.api(), channel_id, query, continuation)

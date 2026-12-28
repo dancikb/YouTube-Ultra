@@ -65,6 +65,24 @@ pub struct Shelf {
     pub endpoint: Option<Endpoint>,
 }
 
+/// The top of a channel's page, in the words of the request's language.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChannelHeader {
+    pub id: String,
+    pub name: String,
+    pub verified: bool,
+    /// "@veritasium".
+    pub handle: Option<String>,
+    /// "21.5M subscribers", "560 videos": what the channel shows of them.
+    pub facts: Vec<String>,
+    pub description: String,
+    pub avatar: Option<String>,
+    /// The wide picture as a desktop browser crops it (about 6:1).
+    pub banner: Option<String>,
+    /// The lists the channel has besides its videos.
+    pub lists: Vec<crate::channel_videos::Sort>,
+}
+
 /// A navigation tab inside a page (Subscriptions' channel list, a channel's Videos/Playlists...).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Tab {
@@ -77,6 +95,9 @@ pub struct Tab {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Page {
     pub title: Option<String>,
+    /// A channel's page: who it is (the web client's answers only, `channel_videos`).
+    #[serde(default)]
+    pub channel: Option<ChannelHeader>,
     pub shelves: Vec<Shelf>,
     pub tabs: Vec<Tab>,
     /// Token to fetch more shelves (vertical continuation).

@@ -462,6 +462,8 @@ pub struct Store {
     pub groups_rev: u32,
     /// Subscribe state per channel id (from YouTube, updated optimistically).
     pub subscribed: HashMap<String, bool>,
+    /// The tops of the channel pages seen (banner, picture, numbers), by channel id.
+    pub channel_headers: HashMap<String, yt_core::model::ChannelHeader>,
     /// The viewer's rating per video id, set when they press like / dislike (YouTube's own reads
     /// lag behind).
     pub rated: HashMap<String, yt_core::watch::LikeStatus>,
@@ -1399,6 +1401,10 @@ mod tests {
         let live = FeedKey::browse("UCabc", Some(format!("{}live", CHANNEL_SORT_PREFIX)));
         assert_eq!(live.channel_sort(), Some(Sort::Live));
         assert_eq!(FeedKey::browse(&format!("UCabc{LIVE_PIN_SUFFIX}"), None), live);
+        // Its Shorts and playlists.
+        for (name, sort) in [("shorts", Sort::Shorts), ("playlists", Sort::Playlists)] {
+            assert_eq!(FeedKey::browse("UCabc", Some(format!("{CHANNEL_SORT_PREFIX}{name}"))).channel_sort(), Some(sort));
+        }
         // The channel's own home page is a view of its own.
         let home = FeedKey::channel_home("UCabc");
         assert!(home.is_channel_home());
