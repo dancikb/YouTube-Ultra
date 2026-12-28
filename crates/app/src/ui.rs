@@ -299,7 +299,11 @@ fn marquee(p: Painter, m: &dyn plx_machine::machine::Measure, title: &str, ix: f
                 (trail > 0.5).then_some((off + w - trail, off + w)),
             );
         }
-        animating();
+        // Nothing moves while it holds: the next frame is due when it goes on.
+        match glide_rest(t, dist0, HOLD, SPEED) {
+            Some(secs) => animating_in((secs * 1000.0).ceil() as u64),
+            None => animating(),
+        }
     }
 }
 
@@ -343,6 +347,14 @@ fn glide_offset(t: f32, dist: f32, hold: f32, speed: f32) -> f32 {
     share * dist
 }
 
+/// How much longer a line that holds `t` seconds after it started will stand still; `None` while
+/// it glides ([`glide_offset`]).
+fn glide_rest(t: f32, dist: f32, hold: f32, speed: f32) -> Option<f32> {
+    let half = hold + (dist.max(0.0) / speed).max(MIN_GLIDE_SECS);
+    let t = t % half;
+    (t < hold).then_some(hold - t)
+}
+
 #[cfg(test)]
 mod glide_tests {
     use super::glide_offset;
@@ -357,6 +369,15 @@ mod glide_tests {
         assert!((glide_offset(6.75, d, h, s) - 87.5).abs() < 0.01, "halfway back");
         assert_eq!(glide_offset(8.0, d, h, s), 0.0, "back at the start, and again");
         assert_eq!(glide_offset(3.0, 0.0, h, s), 0.0, "nothing to glide");
+        // No frame is needed exactly while it stands still.
+        for i in 0..200 {
+            let t = i as f32 * 0.06;
+            let rest = super::glide_rest(t, d, h, s);
+            assert_eq!(rest.is_none(), glide_offset(t, d, h, s) != glide_offset(t + 0.001, d, h, s), "{t}");
+            if let Some(r) = rest {
+                assert_eq!(glide_offset(t + r * 0.99, d, h, s), glide_offset(t, d, h, s));
+            }
+        }
         // 35 px at 70 px/s would be half a second: it takes the shortest glide instead.
         assert!(glide_offset(1.5 + 0.5, 35.0, h, s) < 5.0, "a short glide is not a jump");
         assert!((glide_offset(1.5 + 1.25, 35.0, h, s) - 17.5).abs() < 0.01, "halfway at half the shortest glide");
@@ -510,9 +531,28 @@ pub fn animating() {
     plx_machine::idle::note_motion();
 }
 
+/// When a frame is due that is not needed before, in ms since the app started; 0: none.
+static ANIMATING_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// An animation stands still for `ms` and goes on then.
+pub fn animating_in(ms: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let at = crate::now_us() / 1000 + ms.max(1);
+    let was = ANIMATING_AT.load(Relaxed);
+    if was == 0 || at < was {
+        ANIMATING_AT.store(at, Relaxed);
+    }
+}
+
 /// Taken by the main loop once per frame: present the next frame too.
 pub fn take_animating() -> bool {
-    ANIMATING.swap(false, std::sync::atomic::Ordering::Relaxed)
+    use std::sync::atomic::Ordering::Relaxed;
+    let at = ANIMATING_AT.load(Relaxed);
+    if at != 0 && crate::now_us() / 1000 >= at {
+        ANIMATING_AT.store(0, Relaxed);
+        animating();
+    }
+    ANIMATING.swap(false, Relaxed)
 }
 
 /// Set by the browse screen while it shows shelf rows: its page scrolls on `InputKind::Wheel`
@@ -526,8 +566,9 @@ pub static MENUS_OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI
 
 /// A ring of dots chasing round (loading), centred on `x, y`; keeps frames coming.
 pub fn spinner(p: Painter, now_ms: u32, x: f32, y: f32) {
+    const STEP_MS: u32 = 80;
     let n = 10;
-    let head = (now_ms / 80) as usize % n;
+    let head = (now_ms / STEP_MS) as usize % n;
     for i in 0..n {
         let a = i as f32 / n as f32 * std::f32::consts::TAU;
         let (dx, dy) = (x + 40.0 * a.sin(), y - 40.0 * a.cos());
@@ -535,7 +576,7 @@ pub fn spinner(p: Painter, now_ms: u32, x: f32, y: f32) {
         let alpha = 0.15 + 0.8 * (1.0 - age as f32 / n as f32);
         fill(p, Rect::new(dx - 6.0, dy - 6.0, 12.0, 12.0), 6.0, [1.0, 1.0, 1.0, alpha]);
     }
-    animating();
+    animating_in((STEP_MS - now_ms % STEP_MS) as u64);
 }
 
 pub fn menu_open() -> bool {

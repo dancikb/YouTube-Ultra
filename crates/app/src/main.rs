@@ -422,6 +422,7 @@ fn main() {
         let mut screen_off = false;
         let mut kb_since = 0u32;
         let mut foreground = true;
+        let frame_debug = std::env::var_os("YTNATIVE_FRAME_DEBUG").is_some();
         // A key or a return to the foreground since the TV took the decoder back.
         let mut viewer_back = false;
         // "Who's watching?" again: when the app went to the background (wall clock: the TV may
@@ -699,7 +700,7 @@ fn main() {
             if wake || inputs.iter().any(|i| !matches!(i.kind, plx_machine::machine::InputKind::PointerHidden)) {
                 last_input = now;
                 rig.last_key_ms = now;
-                if std::env::var_os("YTNATIVE_FRAME_DEBUG").is_some() {
+                if frame_debug {
                     log(&format!("framedbg input x{} at {now}", inputs.len()));
                 }
                 if blanked {
@@ -1260,7 +1261,7 @@ fn main() {
                     r.take_shots(dw, dh);
                 }
                 perf.draw(draw_t0.elapsed().as_micros() as u64);
-                if std::env::var_os("YTNATIVE_FRAME_DEBUG").is_some() {
+                if frame_debug {
                     log(&format!("framedbg draw {} us at {}", draw_t0.elapsed().as_micros(), now));
                 }
                 // While a webOS 4 (ACB) plane is slaved to this surface: re-assert the empty opaque

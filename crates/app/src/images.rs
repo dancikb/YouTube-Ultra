@@ -50,10 +50,19 @@ enum Status {
     Failed,
 }
 
+struct Entry {
+    key: PosterKey,
+    status: Status,
+    /// The pass a draw last wanted it in; none for one only fetched ahead.
+    wanted: Option<u32>,
+}
+
 #[derive(Default)]
 struct State {
-    by_url: HashMap<String, (PosterKey, Status)>,
+    by_url: HashMap<String, Entry>,
     queue: VecDeque<(PosterKey, String)>,
+    /// Counts the passes of the main loop.
+    pass: u32,
     done: Vec<PosterReady<PosterKey>>,
     next: u32,
     started: bool,
@@ -63,6 +72,62 @@ struct State {
     failed_gen: u32,
 }
 
+impl State {
+    /// The next one to fetch: what was drawn last goes before what has scrolled away since, and
+    /// both before what is only fetched ahead; the first asked for goes first.
+    fn next_job(&mut self) -> Option<(PosterKey, String)> {
+        let mut best: Option<(Option<u32>, usize)> = None;
+        for (i, (_, url)) in self.queue.iter().enumerate() {
+            let wanted = self.by_url.get(url).and_then(|e| e.wanted);
+            if best.is_none_or(|(b, _)| wanted > b) {
+                best = Some((wanted, i));
+            }
+        }
+        self.queue.remove(best?.1)
+    }
+}
+
+/// The files of the last pictures, so that one the render cache let go of (it holds a few dozen
+/// textures) comes back from memory, not from the network: scrolling back shows it at once.
+#[derive(Default)]
+struct Files {
+    by_url: HashMap<String, (std::sync::Arc<[u8]>, u64)>,
+    bytes: usize,
+    clock: u64,
+}
+
+/// What they may take together: some three hundred thumbnails.
+const FILES_MAX: usize = 10 << 20;
+
+impl Files {
+    fn get(&mut self, url: &str) -> Option<std::sync::Arc<[u8]>> {
+        self.clock += 1;
+        let e = self.by_url.get_mut(url)?;
+        e.1 = self.clock;
+        Some(e.0.clone())
+    }
+
+    fn put(&mut self, url: &str, file: std::sync::Arc<[u8]>) {
+        // (One that would throw out many others is not kept.)
+        if file.len() > FILES_MAX / 16 {
+            return;
+        }
+        self.clock += 1;
+        self.bytes += file.len();
+        if let Some((old, _)) = self.by_url.insert(url.to_string(), (file, self.clock)) {
+            self.bytes -= old.len();
+        }
+        while self.bytes > FILES_MAX {
+            let Some(url) = self.by_url.iter().min_by_key(|(_, e)| e.1).map(|(u, _)| u.clone()) else { break };
+            if let Some((old, _)) = self.by_url.remove(&url) {
+                self.bytes -= old.len();
+            }
+        }
+    }
+}
+
+static FILES: std::sync::LazyLock<Mutex<Files>> = std::sync::LazyLock::new(Default::default);
+
 pub struct Thumbs {
     st: Mutex<State>,
     cv: Condvar,
@@ -71,25 +136,28 @@ pub struct Thumbs {
 pub static THUMBS: std::sync::LazyLock<Thumbs> = std::sync::LazyLock::new(|| Thumbs { st: Mutex::new(State::default()), cv: Condvar::new() });
 
 impl Thumbs {
-    fn request(&self, url: &str) -> (PosterKey, Status, bool) {
+    /// `drawn`: a draw wants it now, it is not only fetched ahead.
+    fn request(&self, url: &str, drawn: bool) -> (PosterKey, Status, bool) {
         let mut st = self.st.lock().unwrap();
         // Back online: thumbnails that failed while the network was down are fetched again.
         let gen = crate::net::online_gen();
         if st.failed_gen != gen {
             st.failed_gen = gen;
-            st.by_url.retain(|_, v| v.1 != Status::Failed);
+            st.by_url.retain(|_, e| e.status != Status::Failed);
             st.failures.clear();
         }
         // One that failed otherwise (a server's hiccup) a few more times, a minute apart.
-        if st.failures.get(url).is_some_and(|(n, at)| *n <= RETRIES && at.elapsed() >= RETRY_AFTER) && st.by_url.get(url).is_some_and(|e| e.1 == Status::Failed) {
+        if st.failures.get(url).is_some_and(|(n, at)| *n <= RETRIES && at.elapsed() >= RETRY_AFTER) && st.by_url.get(url).is_some_and(|e| e.status == Status::Failed) {
             st.by_url.remove(url);
         }
-        if let Some(&(k, s)) = st.by_url.get(url) {
-            return (k, s, false);
+        let wanted = drawn.then_some(st.pass);
+        if let Some(e) = st.by_url.get_mut(url) {
+            e.wanted = wanted.or(e.wanted);
+            return (e.key, e.status, false);
         }
         st.next += 1;
         let k = PosterKey(st.next);
-        st.by_url.insert(url.to_string(), (k, Status::Queued));
+        st.by_url.insert(url.to_string(), Entry { key: k, status: Status::Queued, wanted });
         st.queue.push_back((k, url.to_string()));
         if !st.started {
             st.started = true;
@@ -112,7 +180,7 @@ impl Thumbs {
             let (key, url) = {
                 let mut st = self.st.lock().unwrap();
                 loop {
-                    if let Some(j) = st.queue.pop_front() {
+                    if let Some(j) = st.next_job() {
                         break j;
                     }
                     st = self.cv.wait(st).unwrap();
@@ -132,7 +200,7 @@ impl Thumbs {
                 // Failed across a return online: forgotten, so the next draw fetches it again.
                 st.by_url.remove(&url);
             } else if let Some(e) = st.by_url.get_mut(&url) {
-                e.1 = if ok { Status::Ready } else { Status::Failed };
+                e.status = if ok { Status::Ready } else { Status::Failed };
             }
             st.done.push(PosterReady { key, result });
             drop(st);
@@ -147,7 +215,11 @@ impl Thumbs {
 
     /// Main thread, every frame: hand finished decodes to the render cache.
     pub fn deliver(&self) {
-        let done = std::mem::take(&mut self.st.lock().unwrap().done);
+        let done = {
+            let mut st = self.st.lock().unwrap();
+            st.pass = st.pass.wrapping_add(1);
+            std::mem::take(&mut st.done)
+        };
         for r in done {
             tex::accept(r);
         }
@@ -183,8 +255,16 @@ fn fetch_one(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, Pos
         crate::aura::note_picture(url, w, h, &rgba);
         return Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() });
     }
-    let bytes = yt_core::net::get_with_frontend_fallback(http, url, FETCH_TIMEOUT, crate::log).and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).map_err(|_| PosterError::Fetch)?;
-    let (w, h, rgba) = plx_gfx::img::img_decode_owned(&bytes).ok_or(PosterError::Decode)?;
+    let kept = FILES.lock().unwrap().get(url);
+    let (w, h, rgba) = match kept {
+        Some(file) => plx_gfx::img::img_decode_owned(&file).ok_or(PosterError::Decode)?,
+        None => {
+            let bytes = yt_core::net::get_with_frontend_fallback(http, url, FETCH_TIMEOUT, crate::log).and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).map_err(|_| PosterError::Fetch)?;
+            let picture = plx_gfx::img::img_decode_owned(&bytes).ok_or(PosterError::Decode)?;
+            FILES.lock().unwrap().put(url, bytes.as_ref().into());
+            picture
+        }
+    };
     // Storyboard sheets also light the bars around a narrow picture (ambient mode).
     if url.contains("/sb/") {
         crate::ambient::note_sheet(url, w, h, &rgba);
@@ -201,27 +281,26 @@ fn fetch_one(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, Pos
 /// Box-filter downscale by an integer factor so the texture is at most MAX_W wide.
 fn downscale(w: u32, h: u32, rgba: Vec<u8>) -> (u32, u32, Vec<u8>) {
     let f = w.div_ceil(MAX_W).max(1);
-    if f == 1 {
+    let (nw, nh) = (w / f, h / f);
+    if f == 1 || nh == 0 {
         return (w, h, rgba);
     }
-    let (nw, nh) = (w / f, h / f);
-    let mut out = vec![0u8; (nw * nh * 4) as usize];
-    for y in 0..nh {
-        for x in 0..nw {
-            let mut acc = [0u32; 4];
-            for dy in 0..f {
-                for dx in 0..f {
-                    let i = (((y * f + dy) * w + (x * f + dx)) * 4) as usize;
+    let (f, stride, n) = (f as usize, w as usize * 4, f * f);
+    let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    // Row by row, the way it lies in memory: the sums of `f` rows, then their means.
+    let mut sums = vec![[0u32; 4]; nw as usize];
+    for rows in rgba.chunks_exact(stride * f).take(nh as usize) {
+        sums.fill([0; 4]);
+        for row in rows.chunks_exact(stride) {
+            for (sum, px) in sums.iter_mut().zip(row.chunks_exact(4 * f)) {
+                for p in px.chunks_exact(4) {
                     for c in 0..4 {
-                        acc[c] += rgba[i + c] as u32;
+                        sum[c] += p[c] as u32;
                     }
                 }
             }
-            let o = ((y * nw + x) * 4) as usize;
-            for c in 0..4 {
-                out[o + c] = (acc[c] / (f * f)) as u8;
-            }
         }
+        out.extend(sums.iter().flat_map(|s| s.map(|v| (v / n) as u8)));
     }
     (nw, nh, out)
 }
@@ -231,14 +310,23 @@ impl tex::Source for Thumbs {
         if path.is_empty() {
             return None;
         }
-        let (k, s, _) = self.request(path);
+        let (k, s, _) = self.request(path, true);
         (s == Status::Ready).then_some(k)
     }
     fn warm(&self, _srv: u16, path: &str, _w: i32, _h: i32, _png: bool) -> Warm {
         if path.is_empty() {
             return Warm::Known;
         }
-        if self.request(path).2 { Warm::Claimed } else { Warm::Known }
+        if self.request(path, false).2 { Warm::Claimed } else { Warm::Known }
+    }
+    /// The cards the row is about to show: only while nothing else waits.
+    fn warm_ahead(&self, srv: u16, path: &str, w: i32, h: i32, png: bool) -> Warm {
+        let st = self.st.lock().unwrap();
+        if !st.queue.is_empty() && !st.by_url.contains_key(path) {
+            return Warm::Full;
+        }
+        drop(st);
+        self.warm(srv, path, w, h, png)
     }
     fn logo(&self, _srv: u16, _logo: &str) -> Option<PosterKey> {
         None
@@ -247,12 +335,12 @@ impl tex::Source for Thumbs {
         Warm::Known
     }
     fn failed(&self, _srv: u16, path: &str, _w: i32, _h: i32, _png: bool) -> bool {
-        self.st.lock().unwrap().by_url.get(path).is_some_and(|e| e.1 == Status::Failed)
+        self.st.lock().unwrap().by_url.get(path).is_some_and(|e| e.status == Status::Failed)
     }
     fn unresident(&self, key: PosterKey, _refused: bool) {
         // Evicted: forget it so a later draw fetches again. A failed fetch stays known as failed
         // (forgetting it would download it again on every draw, forever).
-        self.st.lock().unwrap().by_url.retain(|_, v| v.0 != key || v.1 == Status::Failed);
+        self.st.lock().unwrap().by_url.retain(|_, e| e.key != key || e.status == Status::Failed);
     }
     fn idle(&self) -> bool {
         let st = self.st.lock().unwrap();
@@ -283,4 +371,51 @@ impl Uploader for GfxUploader {
 /// Called from the Rig's per-frame `prepare`.
 pub fn prepare(b: &mut Budget, present: &mut Present) {
     tex::prepare(b, &mut GfxUploader, &mut PresentHandle(present), crate::now_us);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plx_ui::tex::Source;
+
+    #[test]
+    fn what_is_on_screen_is_fetched_first() {
+        let t = Thumbs { st: Mutex::new(State { started: true, ..Default::default() }), cv: Condvar::new() };
+        t.request("ahead", false);
+        t.request("gone", true);
+        t.deliver();
+        t.request("seen 1", true);
+        t.request("seen 2", true);
+        assert!(matches!(t.warm_ahead(0, "next", 0, 0, false), Warm::Full), "something waits");
+        let order: Vec<String> = std::iter::from_fn(|| t.st.lock().unwrap().next_job()).map(|j| j.1).collect();
+        assert_eq!(order, ["seen 1", "seen 2", "gone", "ahead"]);
+        assert!(matches!(t.warm_ahead(0, "next", 0, 0, false), Warm::Claimed));
+    }
+
+    #[test]
+    fn the_files_kept_stay_under_their_limit() {
+        let mut f = Files::default();
+        let file = |n: usize| -> std::sync::Arc<[u8]> { vec![0u8; n].into() };
+        for i in 0..40 {
+            f.put(&i.to_string(), file(FILES_MAX / 20));
+            f.get("0");
+        }
+        assert!(f.bytes <= FILES_MAX && f.by_url.len() == 20);
+        assert!(f.get("0").is_some() && f.get("39").is_some() && f.get("1").is_none(), "the one used longest ago goes");
+        f.put("0", file(10));
+        assert_eq!(f.bytes, f.by_url.values().map(|e| e.0.len()).sum::<usize>());
+        f.put("big", file(FILES_MAX));
+        assert!(f.get("big").is_none());
+    }
+
+    #[test]
+    fn a_picture_is_scaled_to_the_means_of_its_squares() {
+        // 1000 wide: by three, one column and one row left over.
+        let (w, h) = (1000u32, 7u32);
+        let rgba: Vec<u8> = (0..w * h).flat_map(|i| [(i % w % 3 * 30) as u8, (i / w % 3 * 60) as u8, 9, 255]).collect();
+        let (nw, nh, out) = downscale(w, h, rgba);
+        assert_eq!((nw, nh, out.len()), (333, 2, 333 * 2 * 4));
+        assert!(out.chunks(4).all(|p| p == [30, 60, 9, 255]));
+        assert_eq!(downscale(480, 1, vec![7; 480 * 4]), (480, 1, vec![7; 480 * 4]));
+    }
 }

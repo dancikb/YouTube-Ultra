@@ -136,9 +136,10 @@ impl UpNext {
         }
         let (n, share) = left(self.since, now, secs);
         // The line moves smoothly, or with the seconds where nothing is to move.
-        let share = if crate::motion::level() == crate::motion::Level::Still { 1.0 - n as f32 / secs.max(1) as f32 } else { share };
+        let still = crate::motion::level() == crate::motion::Level::Still;
+        let share = if still { 1.0 - n as f32 / secs.max(1) as f32 } else { share };
         if self.counting() {
-            ui::animating();
+            if still { ui::animating_in(1000 - (now.wrapping_sub(self.since) % 1000) as u64) } else { ui::animating() }
         }
         let p = p.alpha(k);
         ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.78]);

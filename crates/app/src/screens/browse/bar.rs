@@ -501,8 +501,12 @@ impl BrowseScreen {
             // After an update, for a while: what the new button is about. A click on it opens it.
             if *item == NavItem::News {
                 if let Some(left) = crate::whats_new::popup_left(cx.views.now_ms) {
-                    self.draw_news(f, r, (left as f32 / 300.0).min(1.0), self.nav_key(i), focus == Some(i));
-                    ui::animating();
+                    const FADE_MS: u32 = 300;
+                    self.draw_news(f, r, (left as f32 / FADE_MS as f32).min(1.0), self.nav_key(i), focus == Some(i));
+                    match left.checked_sub(FADE_MS) {
+                        Some(still) => ui::animating_in(still as u64),
+                        None => ui::animating(),
+                    }
                     continue;
                 }
             }
