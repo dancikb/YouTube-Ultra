@@ -1101,6 +1101,13 @@ pub fn paint_visible_with_label_h(p: Painter, rect: Rect, scale: f32, label_h: f
             || !plx_gfx::gfx::culled(bounds.x, bounds.y, bounds.w, bounds.h))
 }
 
+/// ytnative: the circle a round card (a channel) is drawn as, in the middle of its cell, and the
+/// style it is drawn with.
+pub fn round_tile(cell: Rect, sty: &RowStyle) -> (Rect, RowStyle) {
+    let d = cell.w.min(cell.h);
+    (Rect::new(cell.x + (cell.w - d) * 0.5, cell.y + (cell.h - d) * 0.5, d, d), RowStyle { circular: true, ..*sty })
+}
+
 /// A non-focused cell body: the art tile + an optional resume bar. `rect` is the caller's
 /// already-scaled rect; `s` scales the corner radius. (The home grid's non-focused cell, verbatim.)
 pub fn draw_tile(

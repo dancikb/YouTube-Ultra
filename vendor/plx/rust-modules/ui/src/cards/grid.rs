@@ -699,6 +699,11 @@ impl Grid {
         }
     }
 
+    /// ytnative: the first row's top, for a page whose head grows and shrinks.
+    pub fn set_top(&mut self, top: f32) {
+        self.spec.top = top;
+    }
+
     /// A grid whose column count, card style or left edge changes at run time (the Library's
     /// episode listing is four stills across where its posters are six; both fit the same band).
     /// Only the geometry changes: the content is untouched, so each card keeps its pop spring and the caption bands carry over.
@@ -894,7 +899,7 @@ impl Grid {
         // (`card_row::lead_focused`). It still resolves once; the draw below reuses the answer.
         let lead = paints.last().filter(|&&(.., focused, _)| focused).and_then(|(i, s, _, paint)| {
             let CardPaint { rect, p, .. } = paint.as_ref()?;
-            Some(card_row::lead_focused(*p, &src.art(*i), *rect, *s))
+            Some(card_row::lead_focused(*p, &src.art(*i), super::picture(src, *i, *rect, &self.spec.style).0, *s))
         });
         // Captions BENEATH the tiles: every caption of the frame is painted before any tile, so a
         // line that is still arriving (the band opening under the focused row) never paints over
@@ -1132,10 +1137,11 @@ impl Grid {
         led: Option<crate::widgets::ArtImage>,
     ) {
         let (rect, p) = (paint.rect, paint.p);
+        let (pic, style) = super::picture(src, i, rect, &self.spec.style);
         if focused {
             #[cfg(feature = "devtriggers")]
             crate::card_probe::begin_art();
-            card_row::draw_focused_tile_led(p, src.art(i), rect, s, &self.spec.style, src.progress(i), led);
+            card_row::draw_focused_tile_led(p, src.art(i), pic, s, &style, src.progress(i), led);
             #[cfg(feature = "devtriggers")]
             if !p.is_recording() {
                 let at = p.to_screen(rect).0;
@@ -1143,7 +1149,7 @@ impl Grid {
                 crate::card_probe::focused(at.x, at.y, at.w, i.saturating_sub(held.start), held.len(), i);
             }
         } else {
-            card_row::draw_tile(p, src.art(i), rect, s, &self.spec.style, src.progress(i));
+            card_row::draw_tile(p, src.art(i), pic, s, &style, src.progress(i));
         }
         let pop = super::pop_progress(s, i, self.entry, src, f.cx, self.spec.style.focus_scale);
         src.overlay(p, i, &Tile { rect, scale: s, radius: self.spec.style.tile_radius(rect, s), focused, pop, rest_w: self.spec.style.w }, f.measure);

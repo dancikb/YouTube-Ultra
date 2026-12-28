@@ -86,6 +86,18 @@ pub struct PlayerScreen {
     /// a row that appears or goes (the playlist loading) does not move the selection to another.
     sugg_sel: Option<usize>,
     sugg_kind: RowKind,
+    /// How far the rows have come up over the controls (0: the controls, 1: the rows), and the
+    /// first row on the screen, gliding.
+    rise: crate::motion::Follow<1>,
+    top_row: crate::motion::Follow<1>,
+    /// The controls fading in and out, their buttons while seeking, and the button that was
+    /// selected as they went.
+    shown: crate::motion::Follow<1>,
+    full: crate::motion::Follow<1>,
+    last_sel: Option<usize>,
+    /// The subtitles and the details panel making room for the controls.
+    sub_bottom: crate::motion::Follow<1>,
+    details_top: crate::motion::Follow<1>,
     /// Where the rows' cards were drawn last frame (pointer clicks): ((row, column), rect).
     row_rects: Vec<((RowKind, usize), Rect)>,
     /// OK went down on this suggestion: it plays on release, or its menu opens when held. `true`
@@ -159,6 +171,13 @@ impl PlayerScreen {
             osd_sel: None,
             sugg_sel: None,
             sugg_kind: RowKind::Suggestions,
+            rise: Default::default(),
+            top_row: Default::default(),
+            shown: Default::default(),
+            full: Default::default(),
+            last_sel: None,
+            sub_bottom: Default::default(),
+            details_top: Default::default(),
             row_rects: Vec::new(),
             sugg_press: None,
             cc_press: false,
@@ -223,7 +242,7 @@ impl PlayerScreen {
             return;
         };
         match q.step(&self.video_id, dir, false) {
-            Some(v) => go_to(v.clone(), q.playlist_id.clone(), fx),
+            Some(v) => go_to(v.clone(), q.playlist_id.clone(), cx, fx),
             None => fx.push(Fx::App(YtFx::Toast(if dir < 0 { "This is the first video".into() } else { "This is the last video".into() }))),
         }
     }
@@ -337,6 +356,15 @@ const OSD_DOWNLOAD: usize = 23;
 const OSD_QUEUE: usize = 24;
 /// A live stream's place: how far behind live it is, and back to live.
 const OSD_LIVE: usize = 25;
+
+/// What comes next peeking in at the foot of the controls: its top, and a card's width.
+const PEEK_Y: f32 = 1012.0;
+const PEEK_W: f32 = 320.0;
+/// A card's width in the rows, once they are up.
+const ROW_CARD_W: f32 = 400.0;
+const ROW_CARD_H: f32 = 225.0;
+/// From one of the rows to the next.
+const ROW_PITCH: f32 = 458.0;
 
 /// YouTube's "most replayed" graph, a soft curve standing on the seek bar (`bar`), at most
 /// `height` tall. Over a SponsorBlock segment marked on the bar it takes the segment's colour,
@@ -460,7 +488,10 @@ pub fn dark() -> bool {
 }
 
 /// The player moves on to another video (replacing itself).
-fn go_to(video_id: String, playlist: Option<String>, fx: &mut Effects<'_, YtHost>) {
+fn go_to(video_id: String, playlist: Option<String>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+    if let Some(thumb) = thumb_of(&video_id, cx) {
+        crate::opening::follow(&video_id, &thumb);
+    }
     MOVED_ON.with(|m| m.set(true));
     carry_dim(&video_id, ui::player_dim());
     fx.push(Fx::Nav(NavOp::Replace(YtArg::Player { video_id, playlist })));
@@ -573,7 +604,7 @@ impl PlayerScreen {
     /// else the one played before this, else the previous one in the opened list.
     fn prev(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         match previous_video(cx.views.store, cx.views.player, &self.video_id) {
-            Some((v, pl)) => go_to(v, pl, fx),
+            Some((v, pl)) => go_to(v, pl, cx, fx),
             None if playing_list(cx, &self.video_id).is_some() => fx.push(Fx::App(YtFx::Toast("This is the first video".into()))),
             // Says why there is none.
             None => self.step_queue(-1, cx, fx),
@@ -588,12 +619,12 @@ impl PlayerScreen {
             EndAction::Queued(v) => {
                 // The playlist goes on from this video once the queued ones are done.
                 fx.push(Fx::App(YtFx::QueueResume(self.video_id.clone())));
-                go_to(v, None, fx);
+                go_to(v, None, cx, fx);
             }
-            EndAction::Go(v, pl) => go_to(v, pl, fx),
+            EndAction::Go(v, pl) => go_to(v, pl, cx, fx),
             EndAction::Shuffled(order, v, pl) => {
                 fx.push(Fx::App(YtFx::SetQueueOrder(order)));
-                go_to(v, pl, fx);
+                go_to(v, pl, cx, fx);
             }
             EndAction::Close => {
                 crate::opening::leave(cx.views.player);
@@ -616,6 +647,15 @@ impl PlayerScreen {
     /// a mix or playlist suggestion as that playlist.
     fn open_tile(&mut self, kind: RowKind, col: usize, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let kind = rows(cx, &self.video_id).contains(&kind).then_some(kind);
+        // Its picture grows out of the card, as from the lists.
+        if let Some(Tile::Video(it)) = kind.and_then(|k| tile(k, cx, &self.video_id, col)) {
+            let id = video_of(&it);
+            let card = self.row_rects.iter().find(|(k, _)| Some(k.0) == kind && k.1 == col);
+            if let (Some((_, r)), true) = (card, id != self.video_id) {
+                // (The caption belongs to the card's place too.)
+                crate::opening::begin_from(id, it.thumbnail.as_deref().unwrap_or(""), Rect::new(r.x, r.y, r.w, r.w - ROW_CARD_W + ROW_CARD_H));
+            }
+        }
         match (kind, kind.and_then(|k| tile(k, cx, &self.video_id, col))) {
             (_, Some(Tile::Shuffle(on))) => fx.push(Fx::App(YtFx::ShuffleQueue(!on))),
             // A queued video plays now, as if the playing one had ended: a playlist goes on from
@@ -1792,6 +1832,7 @@ impl Screen<YtHost> for PlayerScreen {
                     Some(top) => (s.subtitle_bottom_offset as f32).max(1080.0 - top + 12.0),
                     None => s.subtitle_bottom_offset as f32,
                 };
+                let bottom = if p.is_recording() { bottom } else { self.sub_bottom.step([bottom], 0.5, false)[0] };
                 SUB_STYLE.with(|c| c.set(match s.subtitle_style.as_str() { "shadow" => 1, "box" => 2, _ => 0 }));
                 let face = match s.subtitle_font.as_str() { "sans" => 1, "serif" => 2, "mono" => 3, "roboto" => 4, _ => 0 };
                 // Bold faces are 1..4, regular ones 5..8; -1 is the app font's regular weight.
@@ -1810,6 +1851,7 @@ impl Screen<YtHost> for PlayerScreen {
         if self.details_shown(cx) && !ui::comments_open() {
             // Below the title while the controls are up.
             let top = if self.hud && self.sugg_sel.is_none() { 230.0 } else { 40.0 };
+            let top = if p.is_recording() { top } else { self.details_top.step([top], 0.5, false)[0] };
             crate::video_details::draw(p, f.measure, st, top, crate::video_details::drift(cx.views.now_ms as u64));
         }
         if dim_alpha > 0.0 {
@@ -1818,13 +1860,26 @@ impl Screen<YtHost> for PlayerScreen {
         if ui::comments_open() {
             return;
         }
+        // They fade in and out.
+        let shown = self.hud || matches!(st.phase, Phase::Failed(_));
+        let to = shown as u8 as f32;
+        let k = if p.is_recording() { to } else { self.shown.step([to], 0.01, false)[0].clamp(0.0, 1.0) };
         // Hidden controls stay hidden while the video loads too (a video that follows another
         // starts without them unless the setting asks for them); a failure brings them up.
-        if !self.hud && !matches!(st.phase, Phase::Failed(_)) {
+        if k <= 0.0 {
             common::toast(p, cx);
             return;
         }
-        self.draw_hud(p.alpha(crate::opening::controls_alpha()), f.measure, cx);
+        let p = p.alpha(crate::opening::controls_alpha() * k);
+        if shown {
+            self.draw_hud(p, f.measure, cx);
+            self.last_sel = self.osd_sel;
+        } else {
+            // On their way out they keep the look they had.
+            let now = std::mem::replace(&mut self.osd_sel, self.last_sel);
+            self.draw_hud(p, f.measure, cx);
+            self.osd_sel = now;
+        }
     }
     fn render(&self) -> RenderStrategy {
         RenderStrategy::VideoPlane
@@ -2244,6 +2299,26 @@ fn tile(kind: RowKind, cx: &Cx<'_, YtHost>, current: &str, col: usize) -> Option
     }
 }
 
+/// The video a card in the rows plays (a mix or playlist: its first).
+fn video_of(it: &yt_core::model::Item) -> &str {
+    match &it.endpoint {
+        Some(yt_core::model::Endpoint::Watch { video_id, .. }) if !video_id.is_empty() => video_id,
+        _ => &it.id,
+    }
+}
+
+/// The picture of video `id`, when the rows have it: near the playing video in a playlist (which
+/// may be long), or among the first of the others.
+fn thumb_of(id: &str, cx: &Cx<'_, YtHost>) -> Option<String> {
+    let current = &cx.views.player.video_id;
+    let near = playing_col(cx, current).map_or(0..0, |c| c.saturating_sub(1)..c + 2);
+    let listed = near.map(|c| tile(RowKind::Playlist, cx, current, c)).filter_map(|t| match t {
+        Some(Tile::Video(it)) => Some(it),
+        _ => None,
+    });
+    listed.chain(queued(cx, current)).chain(suggestions(cx)).find(|it| video_of(it) == id).and_then(|it| it.thumbnail)
+}
+
 /// The playing video's column in the playlist row.
 fn playing_col(cx: &Cx<'_, YtHost>, current: &str) -> Option<usize> {
     let q = playing_list(cx, current)?;
@@ -2345,27 +2420,45 @@ pub(crate) fn osd_name(i: usize) -> &'static str {
 
 impl PlayerScreen {
     /// The rows taking the screen: the title on top, then the rows with their headings, the one being
-    /// browsed in front.
-    fn draw_rows_full(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) {
+    /// browsed in front. `k`: how far they have come up, 0 (the first peeks in at the foot of the
+    /// screen, small) to 1.
+    fn draw_rows_full(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, k: f32) {
         let st = cx.views.player;
-        ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.82]);
+        let words = p.alpha(crate::motion::smooth((k - 0.25) / 0.6));
+        ui::fill(p.alpha(k.clamp(0.0, 1.0)), Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.82]);
         let all = rows(cx, &self.video_id);
         // Two rows: the title higher, so that each row's raised card and caption (347 px from its
         // top) stay clear of the next row's heading.
-        let (title_y, tops): (f32, &[f32]) = if all.len() > 1 { (56.0, &[250.0, 708.0]) } else { (90.0, &[560.0]) };
+        let (title_y, top) = if all.len() > 1 { (56.0, 250.0) } else { (90.0, 560.0) };
         // Three rows (Play next, the playlist, the suggestions): two at a time, the browsed one
         // and the one above it.
-        let first = self.sugg_row(cx).unwrap_or(0).saturating_sub(1).min(all.len().saturating_sub(2));
-        ui::glide(p, m, &st.title, 96.0, title_y, 1728.0, 48, ui::WHITE, true, ui::GLIDE_PLAYER_TITLE);
-        ui::text_raw(p, &st.author, 96.0, title_y + 66.0, 28, ui::DIM, ui::ALIGN_LEFT, false);
+        let first = self.sugg_row(cx).unwrap_or(0).saturating_sub(1).min(all.len().saturating_sub(2)) as f32;
+        let first = if p.is_recording() { first } else { self.top_row.step([first], 0.002, false)[0] };
+        let title = words.translate(0.0, 70.0 * (1.0 - k));
+        ui::glide(title, m, &st.title, 96.0, title_y, 1728.0, 48, ui::WHITE, true, ui::GLIDE_PLAYER_TITLE);
+        ui::text_raw(title, &st.author, 96.0, title_y + 66.0, 28, ui::DIM, ui::ALIGN_LEFT, false);
         self.row_rects.clear();
-        for ((r, kind), y) in all.iter().enumerate().skip(first).zip(tops) {
+        // Small and low at first, where the cards peeked in.
+        let small = PEEK_W / ROW_CARD_W;
+        let moved = p.translate(0.0, (PEEK_Y - top) * (1.0 - k));
+        let about = Rect::new(96.0, top, 1728.0, 1080.0);
+        let zoom = plx_gfx::gfx::Zoom::about(about, (0.0, 0.0), small + (1.0 - small) * k);
+        let moved = if k >= 1.0 { p } else { moved.zoomed(zoom) };
+        for (r, kind) in all.iter().enumerate() {
+            // A row past either end fades as it goes.
+            let at = r as f32 - first;
+            let a = (1.0 + at).min(2.0 - at).clamp(0.0, 1.0);
+            if a <= 0.0 {
+                continue;
+            }
+            let y = top + at * ROW_PITCH;
             let heading = row_heading(*kind, cx, &self.video_id);
             let on = *kind == self.sugg_kind;
-            ui::text_raw(p, &heading, 96.0, y - 74.0, if on { 36 } else { 30 }, if on { ui::WHITE } else { ui::DIM }, ui::ALIGN_LEFT, true);
-            self.draw_row(p, m, cx, r, self.sugg_sel.filter(|_| on), *y);
+            let p = if a < 1.0 { moved.alpha(a) } else { moved };
+            ui::text_raw(p.alpha(crate::motion::smooth((k - 0.25) / 0.6)), &heading, 96.0, y - 74.0, 34, if on { ui::WHITE } else { ui::DIM }, ui::ALIGN_LEFT, true);
+            self.draw_row(p, m, cx, r, self.sugg_sel.filter(|_| on), y);
         }
-        common::toast(p, cx);
+        common::toast(words, cx);
     }
 
     /// Row `r` of [`rows`] at `y`: `sel` is the selected column while it is browsed; otherwise a
@@ -2467,8 +2560,8 @@ fn draw_cards(
     y: f32,
     slot: usize,
 ) -> Vec<(usize, Rect)> {
-    const W: f32 = 400.0;
-    const H: f32 = 225.0;
+    const W: f32 = ROW_CARD_W;
+    const H: f32 = ROW_CARD_H;
     const GAP: f32 = 32.0;
     const PITCH: f32 = W + GAP;
     let mut out = Vec::new();
@@ -2490,7 +2583,8 @@ fn draw_cards(
         let now = std::time::Instant::now();
         let fresh = || {
             let mut pop = vec![0.0; n];
-            if let Some(v) = sel.and_then(|s| pop.get_mut(s)) {
+            // (Without motion it is there at once; else the selected card lifts as the row comes.)
+            if let Some(v) = sel.and_then(|s| pop.get_mut(s)).filter(|_| crate::motion::level() == crate::motion::Level::Still) {
                 *v = 1.0;
             }
             SuggMotion { key: key.clone(), scroll: target, pop, at: now }

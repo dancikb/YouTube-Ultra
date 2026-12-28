@@ -110,6 +110,14 @@ impl Layout {
     }
 }
 
+thread_local! {
+    /// A comment's replies are open: they take the place of the comments in the same panel.
+    static REPLIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How far the comments stand aside for a comment's replies, and where these come from.
+const ASIDE: f32 = 80.0;
+
 struct State(String);
 impl LogicalState for State {
     fn write(&self, c: &mut Canon) {
@@ -131,6 +139,10 @@ pub struct CommentsScreen {
     /// Scroll position in px: where the list is drawn (`scroll_at`, eased) and where it is going.
     scroll_at: crate::motion::Follow<1>,
     lens: crate::motion::Lens,
+    /// How far the comments have come in, once they are loaded.
+    came: crate::motion::Follow<1>,
+    /// How far this panel's page (the comments, or a comment's replies) is the one shown.
+    page: Option<crate::motion::Follow<1>>,
     scroll_to: f32,
     layout: std::cell::RefCell<Layout>,
     /// When the panel opened (it slides in from the right).
@@ -153,6 +165,8 @@ impl CommentsScreen {
             list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 108.0, PANEL.w - 58.0, 930.0), row_h: 192.0, text_size: TEXT, state: Default::default() },
             scroll_at: Default::default(),
             lens: Default::default(),
+            came: Default::default(),
+            page: None,
             scroll_to: 0.0,
             layout: Default::default(),
             opened_ms: 0,
@@ -171,6 +185,12 @@ impl CommentsScreen {
         ui::COMMENTS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         if !ui::comments_open() {
             fx.push(Fx::App(YtFx::VideoBeside(false)));
+        }
+    }
+    /// Replies that close give the panel back to the comments.
+    fn back_to_comments(&self) {
+        if self.replies_to.is_some() {
+            REPLIES.with(|r| r.set(false));
         }
     }
     fn max_scroll(&self) -> f32 {
@@ -226,6 +246,9 @@ impl Machine<YtHost> for CommentsScreen {
                     ui::COMMENTS_OPEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 self.opened_ms = cx.views.now_ms;
+                if self.replies_to.is_some() {
+                    REPLIES.with(|r| r.set(true));
+                }
             }
             ScreenEvent::Uncover => {
                 if !self.released {
@@ -233,12 +256,16 @@ impl Machine<YtHost> for CommentsScreen {
                 }
                 fx.invalidate(plx_machine::present::Provenance::Nav);
             }
-            ScreenEvent::Unmount => self.release(fx),
+            ScreenEvent::Unmount => {
+                self.back_to_comments();
+                self.release(fx)
+            }
             ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Back, edge: Edge::Down, .. }, .. }) => {
                 // Grow the video back and bring the player's captions at once; the panel's close
                 // fade runs alongside instead of before.
                 self.release(fx);
                 self.closing_at = Some(cx.views.now_ms);
+                self.back_to_comments();
                 fx.invalidate(plx_machine::present::Provenance::Input);
                 return Handled::No;
             }
@@ -358,25 +385,41 @@ impl Screen<YtHost> for CommentsScreen {
         let _dim = ui::HdrDim::begin(ui::hdr_playing(cx.views.player));
         // A panel on the right, sliding in with the video's zoom-out; the video, shrunk, plays on
         // the left (the UI plane is clear there).
-        // Replies open over the comments panel: no slide, so nothing shows through.
-        let opened = if self.replies_to.is_some() { cx.views.now_ms.wrapping_sub(10_000) } else { self.opened_ms };
-        // Closing: slide out quickly, then draw nothing while the overlay finishes its fade.
-        let Some(outside) = crate::motion::drawer(opened, self.closing_at, cx.views.now_ms) else { return };
-        let p = p.translate(PANEL.w * outside, 0.0);
-        crate::glass::side(p, PANEL);
+        // Replies open inside the comments' panel: it stays, and one page gives way to the other.
+        let p = if self.replies_to.is_some() {
+            p
+        } else {
+            // Closing: slide out quickly, then draw nothing while the overlay finishes its fade.
+            let Some(outside) = crate::motion::drawer(self.opened_ms, self.closing_at, cx.views.now_ms) else { return };
+            let p = p.translate(PANEL.w * outside, 0.0);
+            crate::glass::side(p, PANEL);
+            p
+        };
+        let shown = (REPLIES.with(|r| r.get()) == self.replies_to.is_some()) as u8 as f32;
+        // (Replies come in; the comments are there with their panel.)
+        let first = self.replies_to.is_none() as u8 as f32;
+        let page = if p.is_recording() { shown } else { self.page.get_or_insert_with(|| crate::motion::Follow::from([first])).step([shown], 0.01, false)[0].clamp(0.0, 1.0) };
+        if page <= 0.0 {
+            return;
+        }
+        let aside = if self.replies_to.is_some() { ASIDE } else { -ASIDE } * (1.0 - page);
+        // (Each is gone before the other's words are strong.)
+        let p = if page >= 1.0 { p } else { p.translate(aside, 0.0).alpha(crate::motion::smooth(page * 1.5 - 0.5)) };
         let title = match &self.replies_to {
             Some(a) => crate::i18n::tr("Replies to {}").replace("{}", a),
             None => crate::i18n::tr("Comments").to_string(),
         };
         ui::text_cut(p, f.measure, &title, PANEL.x + 40.0, 44.0, PANEL.w - 80.0, 34, ui::WHITE, ui::ALIGN_LEFT, true);
-        let Some(c) = cx.views.store.comments.get(&self.video_id) else {
-            ui::text(p, "Loading\u{2026}", PANEL.x + PANEL.w / 2.0, 500.0, 30, ui::DIM, ui::ALIGN_CENTER, false);
+        let c = cx.views.store.comments.get(&self.video_id);
+        let here = c.is_some_and(|c| !c.items.is_empty()) as u8 as f32;
+        let came = if p.is_recording() { here } else { self.came.step([here], 0.01, false)[0] };
+        let Some(c) = c.filter(|c| !c.loading || !c.items.is_empty()) else {
+            ui::spinner(p, cx.views.now_ms, PANEL.x + PANEL.w / 2.0, 520.0);
             return;
         };
         if c.items.is_empty() {
             // Network trouble in plain words.
             let msg = match c.error.as_deref() {
-                _ if c.loading => "Loading\u{2026}",
                 Some(e) if e.contains("comments are off") => "No comments",
                 Some(e) => crate::net::classify(e).map_or("Couldn't load comments", |n| n.title()),
                 None => "No comments",
@@ -384,6 +427,7 @@ impl Screen<YtHost> for CommentsScreen {
             ui::text_cut(p, f.measure, crate::i18n::tr(msg), PANEL.x + PANEL.w / 2.0, 500.0, PANEL.w - 80.0, 30, ui::DIM, ui::ALIGN_CENTER, false);
             return;
         }
+        let p = if came >= 1.0 { p } else { p.translate(0.0, 40.0 * (1.0 - came)).alpha(came) };
         // Lay out what arrived since the last frame.
         {
             let mut l = self.layout.borrow_mut();

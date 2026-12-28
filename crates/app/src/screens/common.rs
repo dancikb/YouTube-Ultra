@@ -240,6 +240,8 @@ fn toast_top(mini: bool, corner: u8, size: u8) -> f32 {
 thread_local! {
     /// The message shown last, and how far it is up.
     static TOAST: std::cell::RefCell<(String, crate::motion::Follow<1>)> = Default::default();
+    /// How far the download's note is up.
+    static NOTE: std::cell::RefCell<crate::motion::Follow<1>> = Default::default();
 }
 
 /// [`toast`] with its top at `y` (the player raises it above its controls).
@@ -259,6 +261,8 @@ pub fn toast_at(p: Painter, cx: &Cx<'_, YtHost>, y: f32) {
     if k <= 0.0 {
         return download_note(p, cx, y);
     }
+    // (A message takes the download's place, which rises again after it.)
+    NOTE.with(|n| *n.borrow_mut() = crate::motion::Follow::from([0.0]));
     let p = p.translate(0.0, 46.0 * (1.0 - k)).alpha(k.min(1.0));
     let msg = msg.as_str();
     let w = toast_width(crate::i18n::tr(msg));
@@ -271,7 +275,12 @@ pub fn toast_at(p: Painter, cx: &Cx<'_, YtHost>, y: f32) {
 /// share of it in red along the bottom.
 fn download_note(p: Painter, cx: &Cx<'_, YtHost>, y: f32) {
     let store = &cx.views.store;
-    let Some(j) = store.download_note.and(store.downloads.jobs.iter().find(|j| j.state == crate::downloads::JobState::Running)) else { return };
+    let running = store.downloads.jobs.iter().find(|j| j.state == crate::downloads::JobState::Running);
+    // It rises and sinks as the messages do.
+    let up = store.download_note.is_some() && running.is_some();
+    let k = NOTE.with(|n| n.borrow_mut().step([up as u8 as f32], 0.01, true)[0]);
+    let Some(j) = running.filter(|_| k > 0.0) else { return };
+    let p = p.translate(0.0, 46.0 * (1.0 - k)).alpha(k.min(1.0));
     let r = Rect::new((1920.0 - 760.0) / 2.0, y - 40.0, 760.0, 110.0);
     crate::glass::panel(p, r, 30.0);
     let pic = Rect::new(r.x + 14.0, r.y + 14.0, 146.0, 82.0);

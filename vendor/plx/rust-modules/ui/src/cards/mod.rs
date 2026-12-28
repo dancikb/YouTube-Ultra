@@ -246,6 +246,11 @@ pub trait CardSource<H: Host> {
         draw(&self.label(i))
     }
 
+    /// ytnative: card `i` is drawn as a circle in the middle of its cell (a channel's picture). The
+    /// focus, the pointer and [`overlay`](Self::overlay) stay with the whole cell.
+    fn round(&self, _i: usize) -> bool {
+        false
+    }
     /// The amber resume fraction of card `i`, if it is partly watched.
     fn progress(&self, _i: usize) -> Option<f32> {
         None
@@ -357,6 +362,11 @@ fn arriving(p: Painter, r: Rect) -> Painter {
         }
         None => p,
     }
+}
+
+/// ytnative: where the picture of card `i` is drawn in its cell, and its style.
+fn picture<H: Host, S: CardSource<H>>(src: &S, i: usize, cell: Rect, sty: &crate::card_row::RowStyle) -> (Rect, crate::card_row::RowStyle) {
+    if src.round(i) { crate::card_row::round_tile(cell, sty) } else { (cell, *sty) }
 }
 
 /// Where one card was drawn, handed to [`CardSource::overlay`].

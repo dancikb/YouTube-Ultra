@@ -377,18 +377,43 @@ impl PlayerScreen {
     pub(super) fn draw_hud(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) {
         self.cells.clear();
         self.row_rects.clear();
-        if self.sugg_sel.is_some() {
-            self.draw_rows_full(p, m, cx);
+        // Down from the controls the page moves up: they leave over the top, and what peeked in at
+        // the foot of the screen comes up and grows into the first row.
+        let browsing = self.sugg_sel.is_some();
+        let to = browsing as u8 as f32;
+        let k = if p.is_recording() { to } else { self.rise.step([to], 0.002, false)[0] };
+        if k > 0.0 {
+            self.draw_rows_full(p, m, cx, k);
+        }
+        if k >= 1.0 {
             return;
         }
+        let controls = if k > 0.0 { p.translate(0.0, -300.0 * k).alpha(1.0 - crate::motion::smooth(k * 1.7)) } else { p };
+        self.draw_controls(controls, m, cx, k > 0.0);
+        if browsing || !self.hud {
+            // On their way out: nothing to press.
+            self.cells.clear();
+        }
+        if !browsing {
+            self.row_rects.clear();
+        }
+    }
+
+    /// The title, the buttons, the time and the bar. `leaving`: the rows are on their way over them.
+    fn draw_controls(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, leaving: bool) {
         let compact = self.seeking_only();
-        if !compact {
+        // The buttons fade away while seeking from the bar, and come back.
+        let to = !compact as u8 as f32;
+        let full = if p.is_recording() { to } else { self.full.step([to], 0.01, false)[0] };
+        let whole = p;
+        let p = if full < 1.0 { p.alpha(full.clamp(0.0, 1.0)) } else { p };
+        if full > 0.0 {
             p.rect(Rect::new(0.0, 0.0, 1920.0, 300.0), 0.0, ui::dimmed([0.0, 0.0, 0.0, 0.78]), [0.0, 0.0, 0.0, 0.0], 0.0);
         }
-        p.rect(Rect::new(0.0, 640.0, 1920.0, 240.0), 0.0, [0.0, 0.0, 0.0, 0.0], ui::dimmed([0.0, 0.0, 0.0, 0.66]), 0.0);
-        p.rect(Rect::new(0.0, 880.0, 1920.0, 200.0), 0.0, ui::dimmed([0.0, 0.0, 0.0, 0.66]), ui::dimmed([0.0, 0.0, 0.0, 0.88]), 0.0);
+        whole.rect(Rect::new(0.0, 640.0, 1920.0, 240.0), 0.0, [0.0, 0.0, 0.0, 0.0], ui::dimmed([0.0, 0.0, 0.0, 0.66]), 0.0);
+        whole.rect(Rect::new(0.0, 880.0, 1920.0, 200.0), 0.0, ui::dimmed([0.0, 0.0, 0.0, 0.66]), ui::dimmed([0.0, 0.0, 0.0, 0.88]), 0.0);
         let mut free = RIGHT;
-        if !compact {
+        if full > 0.0 {
             // The buttons where they belong; drawn on the way there while one is moved.
             let cells = self.layout(cx);
             self.keep_selected(&cells);
@@ -432,16 +457,19 @@ impl PlayerScreen {
             if let Some(c) = &self.carry {
                 self.draw_hint(p.alpha(lift.clamp(0.0, 1.0)), m, cx, c);
             }
-            self.cells = cells;
+            if !compact {
+                self.cells = cells;
+            }
         } else {
             self.drawn.clear();
             carry::note_lifted(None);
         }
-        self.draw_time(p, m, cx, free, compact);
-        let seek_top = self.draw_bar(p, m, cx);
-        if !compact {
+        self.draw_time(whole, m, cx, if compact { RIGHT } else { free }, compact);
+        let seek_top = self.draw_bar(whole, m, cx);
+        if full > 0.0 && !leaving {
             self.draw_peek(p, m, cx);
         }
+        let p = whole;
         // Over the chapter's name and the frame while seeking.
         let toast_y = if compact { 760.0 } else if self.carry.is_some() { HINT_Y - 82.0 } else { 664.0 };
         common::toast_at(p, cx, seek_top.map_or(toast_y, |top| toast_y.min(top - 90.0)));
@@ -740,8 +768,8 @@ impl PlayerScreen {
     /// What is below the seek bar peeks in at the foot of the screen: the queue, the playlist
     /// from the playing video on, else the suggestions.
     fn draw_peek(&self, p: plx_ui::Painter, _m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) {
-        const W: f32 = 320.0;
-        const Y: f32 = 1012.0;
+        const W: f32 = PEEK_W;
+        const Y: f32 = PEEK_Y;
         let Some(&first) = rows(cx, &self.video_id).first() else { return };
         let skip = match first {
             RowKind::Playlist => playing_col(cx, &self.video_id).unwrap_or(0),
