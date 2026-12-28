@@ -54,7 +54,10 @@ enum Act {
     /// A tab: its own name again.
     SectionResetName(String),
     /// A tab: one place up (-1) or down (1) among the shown sections.
-    SectionMove(String, i32),
+    /// The held tab goes along the bar.
+    TabCarry,
+    /// The tabs as they were before the last move.
+    TabsUndo,
     /// A tab: out of the bar (it stays in the "More" sheet).
     SectionHide(String),
     /// A local channel group: a new name (group id, current name).
@@ -207,7 +210,8 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::ReportAi(..) => K::Info,
         Act::SectionRefresh(_) | Act::SectionResetName(_) => K::Repeat,
         Act::SectionRename(..) | Act::GroupRename(..) | Act::RenameLocal(..) => K::Pencil,
-        Act::SectionMove(_, d) => if *d < 0 { K::ChevronLeft } else { K::ChevronRight },
+        Act::TabCarry => K::Swap,
+        Act::TabsUndo => K::Undo,
         Act::SectionHide(_) => K::Minus,
         Act::GroupDelete(..) | Act::DeleteLocal(..) => K::Trash,
         Act::MarkWatched(_, on) => if *on { K::Check } else { K::History },
@@ -271,6 +275,8 @@ pub struct MenuScreen {
     refocus: std::cell::Cell<Option<usize>>,
     /// The row of a "Delete" the first OK was pressed on (the second one deletes).
     armed: Option<usize>,
+    /// A held tab's: it hangs under the tab (its place on the bar), and Left and Right carry it.
+    tab: Option<Rect>,
     /// The sheet floats at the right, clear of the video, instead of in the middle of the page.
     side: bool,
     /// Opened over the player (a suggestion's menu): playing replaces the video that plays.
@@ -469,17 +475,6 @@ pub fn ask_download(w: crate::host::Wanted, cx: &Cx<'_, YtHost>, fx: &mut Effect
     }
 }
 
-/// Moves section `key` one place up (`d` < 0) or down among the tabs, past any
-/// key of a section this build does not have.
-pub fn move_section(sections: &mut Vec<String>, key: &str, d: i32, signed_in: bool, child: crate::approved::Child, kids: bool) {
-    let Some(i) = sections.iter().position(|k| k == key) else { return };
-    let real = |k: &String| shown_section(k, signed_in, child, kids);
-    let j = if d < 0 { (0..i).rev().find(|&j| real(&sections[j])) } else { (i + 1..sections.len()).find(|&j| real(&sections[j])) };
-    if let Some(j) = j {
-        sections.swap(i, j);
-    }
-}
-
 /// "Approve for child mode" (or the way back) for a channel: while "Approved channels only" is
 /// switched on and child mode is off, which only someone who can open Settings can bring about.
 fn approve_item(id: &str, name: &str, icon: Option<&str>, cx: &Cx<'_, YtHost>) -> Option<(String, Act)> {
@@ -534,6 +529,7 @@ impl MenuScreen {
             closed_row: std::cell::Cell::new(0),
             refocus: std::cell::Cell::new(None),
             armed: None,
+            tab: None,
             side: false,
             over_player: false,
             state: State(title.clone()),
@@ -551,6 +547,22 @@ impl MenuScreen {
         self
     }
 
+    /// The menu of a tab held on the bar. `acts`: what it does besides moving it.
+    fn of_tab(entry: EntryId, title: String, mut acts: Vec<(String, Act)>, cx: &Cx<'_, YtHost>) -> Self {
+        let store = &cx.views.store;
+        if crate::tabs::history().last(&store.settings.sections).is_some() {
+            acts.insert(0, (tr("Undo the last move").to_string(), Act::TabsUndo));
+        }
+        let moves = super::browse::tab_keys(store).len() > 1;
+        if moves {
+            acts.insert(0, (tr("Move").to_string(), Act::TabCarry));
+        }
+        let mut m = Self::make(entry, title, acts);
+        m.tab = super::browse::take_held_at().filter(|_| moves);
+        m.fit();
+        m
+    }
+
     /// The room of the rows of a sheet with `n` of them.
     fn rows_rect(n: usize, side: bool) -> Rect {
         let w = if side { 600.0 } else { 700.0 };
@@ -562,6 +574,11 @@ impl MenuScreen {
     /// The sheet follows the number of its rows.
     fn fit(&mut self) {
         self.list.rect = Self::rows_rect(self.acts.len(), self.side);
+        if let Some(tab) = self.tab {
+            let r = &mut self.list.rect;
+            r.x = (tab.x + (tab.w - r.w) / 2.0).clamp(84.0, 1836.0 - r.w);
+            r.y = super::browse::UNDER_BAR + HEAD;
+        }
     }
 
     fn sheet(&self) -> Rect {
@@ -581,7 +598,7 @@ impl MenuScreen {
         Self::make(entry, tr("More").to_string(), acts)
     }
 
-    /// A tab's menu: refresh, rename, move up / down, hide.
+    /// A tab's menu: move, refresh, rename, hide.
     pub fn section(entry: EntryId, key: &str, cx: &Cx<'_, YtHost>) -> Self {
         let s = &cx.views.store.settings;
         if key == crate::length::MENU {
@@ -599,18 +616,11 @@ impl MenuScreen {
         }
         let signed_in = cx.views.store.signed_in;
         let shown: Vec<&String> = s.sections.iter().filter(|k| shown_section(k, signed_in, crate::approved::child(s), cx.views.store.kids)).collect();
-        let at = shown.iter().position(|k| *k == key);
-        if at.is_some_and(|i| i > 0) {
-            acts.push((tr("Move left").to_string(), Act::SectionMove(key.to_string(), -1)));
-        }
-        if at.is_some_and(|i| i + 1 < shown.len()) {
-            acts.push((tr("Move right").to_string(), Act::SectionMove(key.to_string(), 1)));
-        }
         if shown.len() > 1 {
             acts.push((tr("Hide from the tab bar").to_string(), Act::SectionHide(key.to_string())));
         }
         acts.push((tr("Close").to_string(), Act::Close));
-        Self::make(entry, crate::i18n::tr(&name).to_string(), acts)
+        Self::of_tab(entry, crate::i18n::tr(&name).to_string(), acts, cx)
     }
 
     /// A local channel group's menu: rename, delete (#45).
@@ -632,7 +642,7 @@ impl MenuScreen {
     pub fn pinned(entry: EntryId, id: &str, cx: &Cx<'_, YtHost>) -> Self {
         let title = cx.views.store.settings.pinned.iter().find(|p| p.1 == id).map_or_else(|| tr("Options").to_string(), |p| p.0.clone());
         let acts = vec![(tr("Unpin from the tab bar").to_string(), Act::Unpin(id.to_string())), (tr("Close").to_string(), Act::Close)];
-        let mut m = Self::make(entry, title, acts);
+        let mut m = Self::of_tab(entry, title, acts, cx);
         m.state = State(format!("pinned {id}"));
         m
     }
@@ -1231,6 +1241,9 @@ impl MenuScreen {
     }
 
     fn value(&self, act: &Act, cx: &Cx<'_, YtHost>) -> Option<String> {
+        if matches!(act, Act::TabCarry) {
+            return self.tab.map(|_| tr("Left or Right").to_string());
+        }
         let s = &cx.views.store.settings;
         Some(match act {
             Act::Filter(i) => {
@@ -1472,17 +1485,27 @@ impl MenuScreen {
                 fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.section_names.retain(|(k, _)| *k != key)))));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
-            Act::SectionMove(key, d) => {
-                let (key, d, signed_in, kids) = (key.clone(), *d, cx.views.store.signed_in, cx.views.store.kids);
-                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
-                    let child = crate::approved::child(s);
-                    move_section(&mut s.sections, &key, d, signed_in, child, kids)
+            Act::TabCarry => {
+                super::browse::carry(0);
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::TabsUndo => {
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(|s| {
+                    let mut h = crate::tabs::history();
+                    if let Some(before) = h.last(&s.sections).cloned() {
+                        s.sections = before;
+                        h.undone();
+                    }
                 }))));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::SectionHide(key) => {
                 let key = key.clone();
-                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.sections.retain(|k| *k != key)))));
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
+                    let before = s.sections.clone();
+                    s.sections.retain(|k| *k != key);
+                    crate::tabs::history().note(before, s.sections.clone());
+                }))));
                 fx.push(Fx::App(YtFx::Toast(tr("Hidden (Settings \u{203A} Tabs brings it back)").to_string())));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
@@ -1961,12 +1984,18 @@ impl Machine<YtHost> for MenuScreen {
             ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: key @ (Key::Left | Key::Right), edge: edge @ (Edge::Down | Edge::Repeat), .. }, .. }) if self.choice.is_none() => {
                 if let Some(i) = self.list.focused(cx, n) {
                     let act = self.acts[i].1.clone();
-                    if self.value(&act, cx).is_some() {
+                    if !matches!(act, Act::TabCarry) && self.value(&act, cx).is_some() {
                         if *edge == Edge::Down || repeats(&act) {
                             self.run(&act, if *key == Key::Left { -1 } else { 1 }, cx, fx);
                         }
                         return Handled::Yes;
                     }
+                }
+                // A held tab goes where the arrow points, and its menu away.
+                if self.tab.is_some() {
+                    super::browse::carry(if *key == Key::Left { -1 } else { 1 });
+                    fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+                    return Handled::Yes;
                 }
                 // Left on a row without a value closes the menu, as BACK does (#35); a value row
                 // keeps Left for stepping its value.
@@ -2048,6 +2077,9 @@ impl Screen<YtHost> for MenuScreen {
         let crate::motion::Drawn { glass: (gp, gr, gs), inside, dim } = self.grow.draw(p, sheet, f.page_alpha, cx.views.now_ms);
         if !self.side {
             glass::scrim(p, 0.42 * dim);
+        }
+        if self.tab.is_some() {
+            super::browse::draw_lifted(p, f.measure);
         }
         glass::panel(gp, gr, 44.0 * gs);
         ui::text_cut(inside, f.measure, &self.title, sheet.x + sheet.w / 2.0, sheet.y + 32.0, sheet.w - 96.0, 29, ui::WHITE, ui::ALIGN_CENTER, true);

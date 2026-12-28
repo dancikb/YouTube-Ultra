@@ -180,11 +180,10 @@ impl Order {
     fn set(self, s: &mut Settings, mut g: Vec<Vec<String>>) {
         match self {
             Order::Tabs => {
-                let bell = s.sections.iter().any(|k| k == BELL);
-                s.sections = std::mem::take(&mut g[0]);
-                if bell {
-                    s.sections.push(BELL.into());
-                }
+                // The bell, and the pinned pages moved among the tabs, are not in these lists.
+                let on = std::mem::take(&mut g[0]);
+                s.sections.retain(|k| on.contains(k) || k == BELL || crate::tabs::pinned_id(k).is_some());
+                s.sections = crate::tabs::arranged(&s.sections, &on);
             }
             Order::Buttons => {
                 s.player_top = std::mem::take(&mut g[0]);
@@ -2102,6 +2101,16 @@ mod search_tests {
         let mut k = String::from("mini player");
         cycle_key(&mut k, 1, false);
         assert_eq!(k, "search");
+    }
+
+    #[test]
+    fn ordering_the_tabs_here_leaves_the_pins_among_them_in_place() {
+        let mut s = Settings { sections: ["home", "pin:UC1", "shorts", "library", "notifications"].map(String::from).to_vec(), ..Default::default() };
+        Order::Tabs.step(&mut s, "library", -1);
+        assert_eq!(s.sections, ["home", "pin:UC1", "library", "notifications", "shorts"]);
+        // Hidden: the pin behind it stays.
+        Order::Tabs.turn(&mut s, "home");
+        assert_eq!(s.sections, ["pin:UC1", "library", "notifications", "shorts"]);
     }
 
     #[test]

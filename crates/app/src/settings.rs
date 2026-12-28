@@ -1042,6 +1042,7 @@ impl Settings {
 
     pub fn unpin(&mut self, browse_id: &str) {
         self.pinned.retain(|p| p.1 != browse_id);
+        self.sections.retain(|k| crate::tabs::pinned_id(k) != Some(browse_id));
         self.pinned_accounts.retain(|(id, _)| id != browse_id);
         // The app no longer starts in it.
         if self.boot_section.strip_prefix(BOOT_PIN) == Some(browse_id) {
@@ -1118,7 +1119,7 @@ impl Settings {
         }
         // Sections YouTube took away (Trending: its browse id answers HTTP 400 to every client since
         // 2025) leave the sidebar and the start choice.
-        self.sections.retain(|k| crate::store::Section::from_key(k).is_some());
+        self.sections.retain(|k| crate::tabs::pinned_id(k).is_some() || crate::store::Section::from_key(k).is_some());
         if crate::store::Section::from_key(&self.boot_section).is_none() && self.boot_pin().is_none() {
             self.boot_section = "home".into();
         }
@@ -1204,6 +1205,14 @@ mod tests {
         assert_eq!(s.controls_time, ControlsTime::Off);
         let s = Settings::from_json(Some(serde_json::json!({"playback_mode": "Shuffle", "repeat": "One"})));
         assert_eq!(s.playback_mode, PlaybackMode::Shuffle);
+    }
+
+    #[test]
+    fn a_pin_among_the_tabs_keeps_its_place_until_it_is_unpinned() {
+        let mut s = Settings::from_json(Some(serde_json::json!({"sections": ["home", "pin:UC1", "trending", "shorts"], "pinned": [["One", "UC1", null]], "notifications_offered": true})));
+        assert_eq!(s.sections, ["home", "pin:UC1", "shorts"]);
+        s.unpin("UC1");
+        assert_eq!(s.sections, ["home", "shorts"]);
     }
 
     #[test]

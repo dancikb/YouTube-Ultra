@@ -62,6 +62,7 @@ mod signin;
 #[cfg(feature = "sim")]
 mod sim;
 mod store;
+mod tabs;
 mod textin;
 mod tvhealth;
 mod ui;

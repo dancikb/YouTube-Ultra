@@ -1585,6 +1585,8 @@ pub mod icon {
 
     const CHEV_UP: &str = r##"<path d="m5 15 7-7 7 7"/>"##;
     const CHEV_DOWN: &str = r##"<path d="m5 9 7 7 7-7"/>"##;
+    const SWAP: &str = r#"<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>"#;
+    const UNDO: &str = r#"<path d="M4 9h10a5.5 5.5 0 0 1 0 11H8M8 5L4 9l4 4"/>"#;
     const CHEV_LEFT: &str = r##"<path d="m15 5-7 7 7 7"/>"##;
     const CHEV_RIGHT: &str = r##"<path d="m9 5 7 7-7 7"/>"##;
     const SHARE: &str = r##"<path d="M12 15V3"/><path d="m7.500 7.500 4.500-4.500 4.500 4.500"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>"##;
@@ -1687,6 +1689,9 @@ pub mod icon {
         Pencil,
         Block,
         Sparkles,
+        /// Moving a tab left and right, and taking the move back.
+        Swap,
+        Undo,
     }
 
     fn svg(k: Kind, filled: bool) -> &'static str {
@@ -1698,7 +1703,7 @@ pub mod icon {
                 THUMB_UP, THUMB_DOWN, CHAT, GEAR, PLAY, PAUSE, PREV, NEXT, LIST, HOME, FLAME, SUBS, USERS, HISTORY, LIBRARY, MUSIC, GAMEPAD,
                 NEWS, MIC, LIVE, FILM, TROPHY, TRENDING, SEARCH, USER, STAR, FOLDER, REPEAT, REPEAT1, AUTOPLAY, PAUSE_END, GAUGE,
                 LIST_PLUS, BELL, INFO, SHIELD, SCREEN_OFF, CLOCK, LIST_END, SHUFFLE, LIST_REVERSE, LEAVE, CIRCLE_PLAY, CAPTIONS, FILTER,
-                MONITOR, CAST, CHEVRON, CLOSE, EXPAND, PIN, HD, GRID, DOWNLOAD, MOON, BACK10, FWD10, CHECK, TRASH, MINUS, PLUS, DOTS, SLIDERS, SHORTS, PALETTE, SPEAKER, CHEV_UP, CHEV_DOWN, CHEV_LEFT, CHEV_RIGHT, SHARE, PENCIL, BLOCK, SPARKLES,
+                MONITOR, CAST, CHEVRON, CLOSE, EXPAND, PIN, HD, GRID, DOWNLOAD, MOON, BACK10, FWD10, CHECK, TRASH, MINUS, PLUS, DOTS, SLIDERS, SHORTS, PALETTE, SPEAKER, CHEV_UP, CHEV_DOWN, CHEV_LEFT, CHEV_RIGHT, SHARE, PENCIL, BLOCK, SPARKLES, SWAP, UNDO,
             ] {
                 v.push(format!("{HEAD}{body}</svg>"));
                 v.push(format!("{}{body}</svg>", HEAD.replace(r##"fill="none""##, r##"fill="#ffffff""##)));
@@ -1780,6 +1785,8 @@ pub mod icon {
             Kind::Pencil => 142,
             Kind::Block => 144,
             Kind::Sparkles => 146,
+            Kind::Swap => 148,
+            Kind::Undo => 150,
         };
         &all[i + filled as usize]
     }

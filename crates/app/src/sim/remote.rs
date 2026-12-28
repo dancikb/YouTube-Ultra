@@ -30,7 +30,7 @@ enum Step {
     Key(u32, u32),
     /// A key held down for this long (ms), then released: "okhold" (a card's menu).
     Hold(u32, u32, u32),
-    /// An arrow held down with the remote's auto-repeat (`downhold:<ms>`, `uphold:<ms>`): a
+    /// An arrow held down with the remote's auto-repeat (`downhold:<ms>`, `uphold:`, `lefthold:`, `righthold:`): a
     /// first repeat after `REPEAT_DELAY_MS`, then one every `REPEAT_MS`, until this time is up.
     Repeat(u32, u32),
     Move(f32, f32),
@@ -95,6 +95,8 @@ fn parse(tok: &str) -> Option<Step> {
         "okhold" => Step::Hold(13, 0, 1000),
         t if t.starts_with("downhold:") => Step::Repeat(81 | ARROW, t[9..].parse().ok()?),
         t if t.starts_with("uphold:") => Step::Repeat(82 | ARROW, t[7..].parse().ok()?),
+        t if t.starts_with("lefthold:") => Step::Repeat(80 | ARROW, t[9..].parse().ok()?),
+        t if t.starts_with("righthold:") => Step::Repeat(79 | ARROW, t[10..].parse().ok()?),
         "back" => Step::Key(0, 482),
         // Any remote key by its webOS code, e.g. wcode:261 (play/pause).
         t if t.starts_with("wcode:") => Step::Key(0, t[6..].parse().ok()?),

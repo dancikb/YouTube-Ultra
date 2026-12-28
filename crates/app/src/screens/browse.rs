@@ -2,7 +2,8 @@
 //! tabs in its middle pill and search, notifications, the account and settings in a second one at
 //! the right. Up from the first row (or BACK) goes to the bar; resting on a tab switches to it
 //! (`NAV_SETTLE_MS`), so Down goes straight into its cards; OK on it reloads it. Holding OK on a
-//! tab or a card opens its menu; the grid pages in more cards as you scroll. The sections that are
+//! tab lifts it off the bar with its menu under it: Left and Right carry it along the bar, OK drops
+//! it and BACK takes it back (`tabs.rs`). Holding OK on a card opens its menu; the grid pages in more cards as you scroll. The sections that are
 //! not tabs are in the "More" sheet.
 
 use super::common;
@@ -10,6 +11,7 @@ use crate::host::{YtArg, YtFx, YtHost, YtMsg};
 use crate::store::{FeedKey, Section};
 use crate::glass::{self, Look};
 use crate::motion;
+use crate::tabs::Carry;
 use crate::ui::{self, icon, CardsSrc};
 use plx_machine::machine::{Canon, Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, LogicalState, Machine, NavOp, ScreenEvent};
 use plx_ui::card_row::RowStyle;
@@ -52,6 +54,90 @@ static PICKED: std::sync::Mutex<Option<Section>> = std::sync::Mutex::new(None);
 /// Shows `s` on the root screen once the sheet over it is gone.
 pub fn pick(s: Section) {
     *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+}
+
+/// What the held tab's menu asks for, taken by the next event this screen gets: the tab is to be
+/// carried, by so many places at once (-1, 0, 1).
+static CARRY: std::sync::Mutex<Option<i32>> = std::sync::Mutex::new(None);
+
+pub fn carry(dir: i32) {
+    *CARRY.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
+}
+
+/// How much larger a lifted tab is, and how far it hangs from the bar.
+const LIFT_GROW: f32 = 0.12;
+const LIFT_DROP: f32 = 14.0;
+/// Where a held tab's menu, and the line that says how to carry it, begin.
+pub const UNDER_BAR: f32 = BAR_Y + BAR_H + 32.0;
+
+/// A lifted tab as it was drawn in this frame.
+#[derive(Clone)]
+struct Lifted {
+    /// Its place on the bar.
+    r: Rect,
+    kind: icon::Kind,
+    /// Empty: the icon alone.
+    label: String,
+    /// 0 on the bar, 1 lifted.
+    k: f32,
+}
+
+thread_local! {
+    static LIFTED: std::cell::RefCell<Option<Lifted>> = const { std::cell::RefCell::new(None) };
+    /// The cell of the tab whose menu is about to open.
+    static HELD_AT: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+}
+
+impl Lifted {
+    fn draw(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure) {
+        let (r, k) = (self.r, self.k);
+        let p = p.translate(0.0, LIFT_DROP * k);
+        let s = 1.0 + LIFT_GROW * k;
+        let p = if s == 1.0 { p } else { p.zoomed(plx_gfx::gfx::Zoom::about(r, (0.5, 0.5), s)) };
+        ui::fill(p, Rect::new(r.x - 8.0, r.y + 4.0, r.w + 16.0, r.h + 14.0), r.h / 2.0 + 8.0, [0.0, 0.0, 0.0, 0.22 * k.clamp(0.0, 1.0)]);
+        glass::lens(p, r, r.h / 2.0);
+        tab_face(p, m, r, self.kind, &self.label, glass::LENS_INK, glass::LENS_INK);
+    }
+}
+
+/// The held tab's place on the bar, once: for its menu.
+pub fn take_held_at() -> Option<Rect> {
+    HELD_AT.with(std::cell::Cell::take)
+}
+
+/// The lifted tab again, over the shade its menu lays on the page.
+pub fn draw_lifted(p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure) {
+    if let Some(l) = LIFTED.with(|l| l.borrow().clone()) {
+        l.draw(p, m);
+    }
+}
+
+/// What stands on a tab: its icon, and its words unless it is an icon alone.
+fn tab_face(p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, r: Rect, kind: icon::Kind, label: &str, ink: [f32; 4], tint: [f32; 4]) {
+    let ix = if label.is_empty() { r.x + (r.w - TAB_ICON) / 2.0 } else { r.x + 20.0 };
+    icon::draw(p, kind, Rect::new(ix, r.y + (r.h - TAB_ICON) / 2.0, TAB_ICON, TAB_ICON), tint, false);
+    if !label.is_empty() {
+        let tx = ix + TAB_ICON + 11.0;
+        let ty = r.y + (r.h - TAB_TEXT as f32 * 1.3) / 2.0;
+        ui::text_cut(p, m, label, tx, ty, r.x + r.w - 18.0 - tx, TAB_TEXT, ink, ui::ALIGN_LEFT, true);
+    }
+}
+
+/// The keys of the tabs on the bar, in order, without "More".
+pub fn tab_keys(store: &crate::store::Store) -> Vec<String> {
+    let s = &store.settings;
+    // A YouTube Kids profile: no pinned pages or channel groups (they load as signed out, not
+    // through YouTube Kids).
+    let account = store.account_id();
+    let pins: Vec<&str> = s
+        .pinned
+        .iter()
+        .map(|p| p.1.as_str())
+        .filter(|id| !store.kids && s.pin_shown_for(id, &account) && (!crate::approved::on(s) || crate::approved::contains(&s.approved_channels, id)))
+        .collect();
+    // The inbox has the bell.
+    let can = |k: &str| Section::from_key(k).is_some_and(|x| x != Section::Notifications && x.allowed(store.signed_in, crate::approved::child(s), store.kids));
+    crate::tabs::on_bar(&s.sections, &pins, can)
 }
 
 /// The sections that can be opened but are not tabs, for the "More" sheet.
@@ -192,6 +278,15 @@ impl NavItem {
     fn is_tab(&self) -> bool {
         matches!(self, NavItem::Section(_) | NavItem::Pinned(..) | NavItem::More)
     }
+
+    /// A tab's name in the order of the tabs (`tabs.rs`).
+    fn key(&self) -> String {
+        match self {
+            NavItem::Section(s) => s.key().into(),
+            NavItem::Pinned(_, id, _) => crate::tabs::pin_key(id),
+            _ => String::new(),
+        }
+    }
 }
 
 /// Where the bar's items are drawn this frame.
@@ -258,7 +353,24 @@ pub struct BrowseScreen {
     /// The cards coming in, and the tab they take the place of on its way out.
     arrival: motion::Arrival,
     leaving: Option<Leaving>,
+    /// The tab whose menu is up: off the bar already.
+    held: Option<NavItem>,
+    /// The tab on its way along the bar.
+    carry: Option<Carry<NavItem>>,
+    /// The tab drawn lifted (until it is back on the bar), and how far it is.
+    lifted: Option<NavItem>,
+    lift: motion::Follow<1>,
+    /// Items before the tabs (Search), when the tab was last carried.
+    lead: std::cell::Cell<usize>,
+    /// The tabs and their pill on the way to their places, by their keys, while they are being put
+    /// in order; where they were drawn last, for the way's beginning.
+    slots: std::collections::HashMap<String, motion::Follow<2>>,
+    sliding: bool,
+    drawn: std::collections::HashMap<String, [f32; 2]>,
 }
+
+/// The pill the tabs stand in, among [`BrowseScreen::slots`].
+const PILL: &str = "pill";
 
 /// The page of the tab just left.
 struct Leaving {
@@ -277,23 +389,10 @@ fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
     if !s.child_mode {
         v.push(NavItem::Search);
     }
-    let lead = v.len();
-    v.extend(s
-        .sections
-        .iter()
-        .filter_map(|k| Section::from_key(k))
-        // The inbox has the bell.
-        .filter(|sec| *sec != Section::Notifications && sec.allowed(store.signed_in, crate::approved::child(s), store.kids))
-        .map(NavItem::Section));
-    if v.len() == lead {
-        v.push(NavItem::Section(Section::Home));
-    }
-    // A YouTube Kids profile: no pinned pages or channel groups (they load as signed out, not
-    // through YouTube Kids).
-    if !store.kids {
-        let account = store.account_id();
-        v.extend(s.pinned.iter().filter(|p| s.pin_shown_for(&p.1, &account) && (!crate::approved::on(s) || crate::approved::contains(&s.approved_channels, &p.1))).map(|(t, id, p)| NavItem::Pinned(t.clone(), id.clone(), p.clone())));
-    }
+    v.extend(tab_keys(store).iter().filter_map(|k| match crate::tabs::pinned_id(k) {
+        Some(id) => s.pinned.iter().find(|p| p.1 == id).map(|(t, id, p)| NavItem::Pinned(t.clone(), id.clone(), p.clone())),
+        None => Section::from_key(k).map(NavItem::Section),
+    }));
     v.push(NavItem::More);
     if !store.play_next.is_empty() {
         v.push(NavItem::Queue);
@@ -311,6 +410,11 @@ fn nav_items(cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
         v.push(NavItem::News);
     }
     v
+}
+
+/// Where the tabs ("More" the last) stand among the bar's items: the first, and how many.
+fn tab_range(items: &[NavItem]) -> (usize, usize) {
+    (items.iter().position(NavItem::is_tab).unwrap_or(0), items.iter().filter(|i| i.is_tab()).count())
 }
 
 fn nav_index(e: u32, items: &[NavItem]) -> Option<usize> {
@@ -352,6 +456,144 @@ impl BrowseScreen {
             groups_rev_seen: store.groups_rev,
             arrival: Default::default(),
             leaving: None,
+            held: None,
+            carry: None,
+            lifted: None,
+            lift: Default::default(),
+            lead: std::cell::Cell::new(0),
+            slots: Default::default(),
+            sliding: false,
+            drawn: Default::default(),
+        }
+    }
+
+    /// The bar's items as they stand now: with a tab carried, in the order it has them.
+    fn items(&self, cx: &Cx<'_, YtHost>) -> Vec<NavItem> {
+        let mut v = nav_items(cx);
+        if let Some(c) = &self.carry {
+            let (lead, n) = tab_range(&v);
+            v.splice(lead..lead + n, c.order().iter().cloned());
+        }
+        v
+    }
+
+    /// The tab off the bar, in `items`.
+    fn off_bar(&self, items: &[NavItem]) -> Option<usize> {
+        match &self.carry {
+            Some(c) => Some(tab_range(items).0 + c.at()),
+            None => self.held.as_ref().and_then(|h| items.iter().position(|i| i == h)),
+        }
+    }
+
+    /// The tab whose menu was up goes along the bar.
+    fn take_up(&mut self, dir: i32, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+        let items = nav_items(cx);
+        let (lead, n) = tab_range(&items);
+        let tabs = items[lead..lead + n].to_vec();
+        let Some(at) = self.held.take().and_then(|h| tabs.iter().position(|t| *t == h)) else { return };
+        // A pinned page is not under "More", and one section stays on the bar.
+        let sections = tabs.iter().filter(|t| matches!(t, NavItem::Section(_))).count();
+        let may_leave = matches!(tabs[at], NavItem::Section(_)) && sections > 1;
+        let mut c = Carry::lift(tabs, NavItem::More, at, may_leave);
+        c.step(dir);
+        self.carry = Some(c);
+        self.sliding = true;
+        self.lead.set(lead);
+        self.nav_open.set(true);
+        fx.push(Fx::CancelTimer(T_NAV));
+        self.follow_carry();
+        fx.invalidate(plx_machine::present::Provenance::Input);
+    }
+
+    /// The focus stays on the carried tab.
+    fn follow_carry(&self) {
+        if let Some(c) = &self.carry {
+            let lead = self.lead.get();
+            self.focus_req.set(Some(NAV_BASE + (lead + c.at()) as u32));
+        }
+    }
+
+    /// The carried tab stays where it is now.
+    fn drop_tab(&mut self, fx: &mut Effects<'_, YtHost>) {
+        let Some(c) = self.carry.take() else { return };
+        fx.invalidate(plx_machine::present::Provenance::Input);
+        let lead = self.lead.get();
+        let away = c.away().then(|| c.order()[c.at()].key());
+        let at = if away.is_some() { c.kept().len() } else { c.at() };
+        self.focus_req.set(Some(NAV_BASE + (lead + at) as u32));
+        if away.is_some() {
+            // Under "More": nothing of it lands on the bar.
+            self.lifted = None;
+            self.lift = Default::default();
+            fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Hidden (Settings \u{203A} Tabs brings it back)").to_string())));
+        }
+        if c.moved() {
+            let shown: Vec<String> = c.kept().iter().map(NavItem::key).collect();
+            fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
+                let order = crate::tabs::dropped(&s.sections, &shown, away.as_deref());
+                let before = std::mem::replace(&mut s.sections, order);
+                crate::tabs::history().note(before, s.sections.clone());
+            }))));
+        }
+    }
+
+    /// The carried tab goes back to where it was.
+    fn put_back(&mut self, fx: &mut Effects<'_, YtHost>) {
+        if let Some(c) = self.carry.take() {
+            self.focus_req.set(Some(NAV_BASE + (self.lead.get() + c.from()) as u32));
+            fx.invalidate(plx_machine::present::Provenance::Input);
+        }
+    }
+
+    /// What a tab being carried does with an event; `None`: nothing of its own.
+    fn carry_step(&mut self, ev: &ScreenEvent<YtHost>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Option<Handled> {
+        use plx_machine::machine::{Edge, InputEvent, InputKind, Key};
+        let items = nav_items(cx);
+        let (lead, n) = tab_range(&items);
+        self.lead.set(lead);
+        // Another account, a pin that went: there is another bar now.
+        if !self.carry.as_ref()?.fits(&items[lead..lead + n]) {
+            self.carry = None;
+            self.lifted = None;
+            return None;
+        }
+        match ev {
+            // Another page came over it.
+            ScreenEvent::Cover => {
+                self.put_back(fx);
+                None
+            }
+            ScreenEvent::Input(InputEvent { kind: InputKind::Key { key, edge, sym, wcode, .. }, .. }) => {
+                // (The wheel and a pointer resting at the screen's edge send arrows without a code.)
+                let real = *sym != 0 || *wcode != 0;
+                match (key, edge) {
+                    (Key::Left | Key::Right, Edge::Down | Edge::Repeat) if real => {
+                        if self.carry.as_mut()?.step(if *key == Key::Left { -1 } else { 1 }) {
+                            self.follow_carry();
+                            fx.invalidate(plx_machine::present::Provenance::Input);
+                        }
+                    }
+                    (Key::Ok, Edge::Down) => self.drop_tab(fx),
+                    (Key::Back, Edge::Down) => self.put_back(fx),
+                    (Key::Left | Key::Right | Key::Up | Key::Down | Key::Ok | Key::Back, _) => {}
+                    _ => return None,
+                }
+                Some(Handled::Yes)
+            }
+            // A click: on a tab's place it goes there, anywhere else it stays where it is.
+            ScreenEvent::PressCommit(_) | ScreenEvent::Activate(_) => {
+                let e = match ev {
+                    ScreenEvent::Activate(e) => Some(*e),
+                    _ => cx.focus.current.map(|k| k.elem),
+                };
+                if let Some(to) = e.and_then(|e| e.checked_sub(NAV_BASE)).and_then(|i| (i as usize).checked_sub(lead)).filter(|i| *i < n) {
+                    self.carry.as_mut()?.go(to);
+                }
+                self.drop_tab(fx);
+                Some(Handled::Yes)
+            }
+            ScreenEvent::PressHold(_) | ScreenEvent::Timer(T_NAV) | ScreenEvent::FocusMoved { .. } => Some(Handled::Yes),
+            _ => None,
         }
     }
 
@@ -432,7 +674,8 @@ impl BrowseScreen {
         let strip = Rect::new(x + lead_w, BAR_Y, w - lead_w, BAR_H);
         let room = strip.w - 2.0 * CELL_PAD;
         // Scrolled so the focused tab (else the one on screen) is in the middle.
-        let at = cx.focus.current.filter(|k| k.entry == self.entry).and_then(|k| nav_index(k.elem, items)).filter(|i| items.get(*i).is_some_and(NavItem::is_tab)).unwrap_or(shown).clamp(lead, lead + n_tabs - 1) - lead;
+        let focus = || cx.focus.current.filter(|k| k.entry == self.entry).and_then(|k| nav_index(k.elem, items));
+        let at = self.off_bar(items).or_else(focus).filter(|i| items.get(*i).is_some_and(NavItem::is_tab)).unwrap_or(shown).clamp(lead, lead + n_tabs - 1) - lead;
         let total: f32 = widths.iter().sum();
         let mid: f32 = widths[..at].iter().sum::<f32>() + widths[at] / 2.0;
         let scroll = (mid - room / 2.0).clamp(0.0, (total - room).max(0.0));
@@ -710,17 +953,55 @@ impl BrowseScreen {
         ui::stop(f, key, r, r);
     }
 
+    /// While the tabs are being put in order, they and their pill are drawn on the way to their
+    /// places instead of in them.
+    fn slide_tabs(&mut self, items: &[NavItem], bar: &mut Bar) {
+        let (lead, n) = tab_range(items);
+        if self.sliding {
+            let (slots, drawn) = (&mut self.slots, &self.drawn);
+            let mut there = true;
+            let mut on = |key: String, to: [f32; 2]| {
+                let from = drawn.get(&key).copied().unwrap_or(to);
+                let now = slots.entry(key).or_insert_with(|| motion::Follow::from(from)).step(to, 0.5, true);
+                there &= now == to;
+                now
+            };
+            let [x, w] = on(PILL.into(), [bar.tabs.x, bar.tabs.w]);
+            let (dx, dw) = (x - bar.tabs.x, w - bar.tabs.w);
+            bar.tabs = Rect::new(x, bar.tabs.y, w, bar.tabs.h);
+            bar.strip = Rect::new(bar.strip.x + dx, bar.strip.y, bar.strip.w + dw, bar.strip.h);
+            for c in &mut bar.cells[..lead] {
+                c.x += dx;
+            }
+            for (item, c) in items[lead..].iter().zip(&mut bar.cells[lead..lead + n]) {
+                let [x, w] = on(item.key(), [c.x, c.w]);
+                *c = Rect::new(x, c.y, w, c.h);
+            }
+            if there && self.carry.is_none() {
+                self.sliding = false;
+                self.slots.clear();
+            }
+        }
+        self.drawn.clear();
+        self.drawn.insert(PILL.into(), [bar.tabs.x, bar.tabs.w]);
+        self.drawn.extend(items[lead..].iter().zip(&bar.cells[lead..lead + n]).map(|(i, c)| (i.key(), [c.x, c.w])));
+    }
+
     fn draw_bar(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let (p, cx) = (f.painter, f.cx);
-        let items = nav_items(cx);
-        let bar = self.bar(&items, cx);
+        let items = self.items(cx);
+        let mut bar = self.bar(&items, cx);
+        self.slide_tabs(&items, &mut bar);
+        let off = self.off_bar(&items);
         glass::panel(p, bar.tabs, BAR_H / 2.0);
         glass::panel(p, bar.buttons, BAR_H / 2.0);
         let shown = self.shown_index(&items);
         let focus = cx.focus.current.filter(|_| self.on_nav(cx)).and_then(|k| nav_index(k.elem, &items));
         // One lens for the whole bar: white where the focus is, else resting on the tab on screen.
         // It glides from cell to cell inside a pill, and is at once in the other one.
-        let at = focus.unwrap_or(shown);
+        // With a tab carried it lies, pale, where the tab would land.
+        let focus = focus.filter(|_| self.carry.is_none());
+        let at = off.filter(|_| self.carry.is_some()).or(focus).unwrap_or(shown);
         let (to, white) = (bar.cells[at], if focus.is_some() { 1.0 } else { 0.0 });
         let now = cx.views.now_ms;
         let dt = now.wrapping_sub(self.lens_ms).min(50) as f32;
@@ -738,7 +1019,18 @@ impl BrowseScreen {
         } else {
             ui::animating();
         }
+        if self.sliding {
+            // Its cell is on its own way.
+            lens[0] = plx_ui::Spring::at(goal[0]);
+            lens[1] = plx_ui::Spring::at(goal[1]);
+        }
         self.lens = Some(lens);
+        let up = self.lifted.is_some() && off.is_some();
+        let lift = self.lift.step([if up { 1.0 } else { 0.0 }], 0.01, true)[0];
+        if !up && lift == 0.0 {
+            self.lifted = None;
+        }
+        let mut lifted = None;
         let (x, w, a) = (lens[0].pos, lens[1].pos.max(0.0), lens[2].pos.clamp(0.0, 1.0));
         {
             let clip = Rect::new(bar.strip.x + 4.0, 0.0, bar.strip.w - 8.0, 200.0);
@@ -752,11 +1044,13 @@ impl BrowseScreen {
                     glass::lens(p.alpha(a), lens, lens.h / 2.0);
                 }
             };
-            if !bar.scrolls || !items[at].is_tab() {
+            // Under a lifted tab its place is empty.
+            let empty = up && off == Some(at);
+            if !empty && (!bar.scrolls || !items[at].is_tab()) {
                 draw_lens();
             }
             let _clip = bar.scrolls.then(|| plx_ui::screen::ClipScope::open_in(p, clip));
-            if bar.scrolls && items[at].is_tab() {
+            if !empty && bar.scrolls && items[at].is_tab() {
                 draw_lens();
             }
             for (i, item) in items.iter().enumerate().filter(|(_, i)| i.is_tab()) {
@@ -769,16 +1063,14 @@ impl BrowseScreen {
                 };
                 // Ink turns dark as the lens arrives under it.
                 let inked = focus == Some(i) && a > 0.5;
+                let label = if !cx.views.store.settings.hide_tab_labels || i == shown { self.tab_label(item, cx) } else { String::new() };
+                if self.lifted.as_ref() == Some(item) {
+                    lifted = Some(Lifted { r, kind, label, k: lift });
+                    continue;
+                }
                 let ink = if inked { glass::LENS_INK } else { ui::WHITE };
                 let tint = if inked { ink } else if i == shown { ui::accent() } else { ink };
-                let label = !cx.views.store.settings.hide_tab_labels || i == shown;
-                let ix = if label { r.x + 20.0 } else { r.x + (r.w - TAB_ICON) / 2.0 };
-                icon::draw(p, kind, Rect::new(ix, r.y + (r.h - TAB_ICON) / 2.0, TAB_ICON, TAB_ICON), tint, false);
-                if label {
-                    let tx = ix + TAB_ICON + 11.0;
-                    let ty = r.y + (r.h - TAB_TEXT as f32 * 1.3) / 2.0;
-                    ui::text_cut(p, f.measure, &self.tab_label(item, cx), tx, ty, r.x + r.w - 18.0 - tx, TAB_TEXT, ink, ui::ALIGN_LEFT, true);
-                }
+                tab_face(p, f.measure, r, kind, &label, ink, tint);
             }
         }
         for (i, item) in items.iter().enumerate().filter(|(_, i)| !i.is_tab()) {
@@ -834,6 +1126,20 @@ impl BrowseScreen {
                 ui::text_raw(p, &name, tip.x + 18.0, tip.y + 6.0, 21, ui::WHITE, ui::ALIGN_LEFT, true);
             }
         }
+        // Off the bar, so over all that stands on it.
+        if let Some(l) = &lifted {
+            l.draw(p, f.measure);
+        }
+        LIFTED.with(|l| l.replace(lifted));
+        if let Some(c) = &self.carry {
+            let hint = if c.away() { "OK puts it away under More. Left brings it back." } else { "Left and Right move the tab. OK drops it, Back puts it back." };
+            let hint = crate::i18n::tr(hint);
+            let w = ui::text_width(f.measure, hint, 25, true) + 64.0;
+            let r = Rect::new(960.0 - w / 2.0, UNDER_BAR, w, 60.0);
+            let p = p.alpha(lift.clamp(0.0, 1.0));
+            glass::panel(p, r, 30.0);
+            ui::text_raw(p, hint, r.x + 32.0, r.y + 14.0, 25, ui::WHITE, ui::ALIGN_LEFT, true);
+        }
         for (i, item) in items.iter().enumerate() {
             let clip = if item.is_tab() { bar.strip } else if *item == NavItem::Search { bar.tabs } else { bar.buttons };
             ui::stop(f, self.nav_key(i), bar.cells[i], clip);
@@ -847,6 +1153,18 @@ impl BrowseScreen {
 impl Machine<YtHost> for BrowseScreen {
     type Ev = ScreenEvent<YtHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Handled {
+        let asked = CARRY.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match asked {
+            Some(dir) => self.take_up(dir, cx, fx),
+            // Its menu is gone, and the tab was not taken along.
+            None if matches!(ev, ScreenEvent::Uncover) => self.held = None,
+            None => {}
+        }
+        if self.carry.is_some() {
+            if let Some(h) = self.carry_step(ev, cx, fx) {
+                return h;
+            }
+        }
         if let Some(a) = common::press_commit_as_activate(ev, cx, |e| e >= NAV_BASE) {
             return self.step(&a, cx, fx);
         }
@@ -855,7 +1173,7 @@ impl Machine<YtHost> for BrowseScreen {
             self.open_elem(e, cx, fx);
             return Handled::Yes;
         }
-        let items = nav_items(cx);
+        let items = self.items(cx);
         self.apply_subs_seek(cx, fx);
         self.reload_group_channels(cx, fx);
         // Picked in the "More" sheet: shown, with the focus in its cards.
@@ -959,7 +1277,7 @@ impl Machine<YtHost> for BrowseScreen {
             ScreenEvent::Uncover | ScreenEvent::Async(_, YtMsg::Account) => {
                 // Another account can have other tabs: the focus stays on the account button.
                 if matches!(ev, ScreenEvent::Async(..)) && self.on_nav(cx) {
-                    self.focus_req.set(nav_items(cx).iter().position(|i| *i == NavItem::Account).map(|i| NAV_BASE + i as u32));
+                    self.focus_req.set(self.items(cx).iter().position(|i| *i == NavItem::Account).map(|i| NAV_BASE + i as u32));
                 }
                 self.leave_missing_section(cx, fx);
                 // The rows changed while covered (a playlist on this TV made, renamed or copied
@@ -1026,10 +1344,16 @@ impl Machine<YtHost> for BrowseScreen {
                 self.back_at = 0;
                 return Handled::Yes;
             }
-            // Hold OK on a section: its menu (refresh, rename, move, hide).
+            // Hold OK on a tab: it comes off the bar, its menu under it.
             ScreenEvent::PressHold(_) if cx.focus.current.is_some_and(|k| k.entry == self.entry && k.elem >= NAV_BASE) => {
                 let e = cx.focus.current.unwrap().elem;
-                match nav_index(e, &items).map(|i| items[i].clone()) {
+                let item = nav_index(e, &items).map(|i| items[i].clone());
+                if let Some(tab @ (NavItem::Section(_) | NavItem::Pinned(..))) = &item {
+                    self.held = Some(tab.clone());
+                    self.lifted = self.held.clone();
+                    HELD_AT.with(|h| h.set(self.drawn.get(&tab.key()).map(|[x, w]| Rect::new(*x, BAR_Y + CELL_PAD, *w, CELL_H))));
+                }
+                match item {
                     Some(NavItem::Section(s)) => fx.push(Fx::Nav(NavOp::Present(YtArg::SectionMenu(s.key().to_string())))),
                     // A pinned channel or playlist: unpin it from here (#78).
                     Some(NavItem::Pinned(_, id, _)) => fx.push(Fx::Nav(NavOp::Present(YtArg::PinnedMenu(id)))),
@@ -1117,7 +1441,7 @@ impl Focusable<YtHost> for BrowseScreen {
     fn groups(&self, cx: &Cx<'_, YtHost>, out: &mut Vec<GroupSpec>) {
         // The bar is entered by `neighbour` and BACK only: it lies over the page, and the geometric
         // search for Up from a row scrolled under it would find it before the row above.
-        let items = nav_items(cx);
+        let items = self.items(cx);
         let bar = self.bar(&items, cx);
         out.push(GroupSpec {
             id: G_NAV,
@@ -1146,7 +1470,7 @@ impl Focusable<YtHost> for BrowseScreen {
         Some(G_GRID)
     }
     fn neighbour(&self, key: FocusKey<u32>, dir: Dir, cx: &Cx<'_, YtHost>) -> Step<u32> {
-        let items = nav_items(cx);
+        let items = self.items(cx);
         let to_bar = || {
             self.nav_open.set(true);
             Step::Move(self.nav_key(self.shown_index(&items)))
@@ -1183,7 +1507,7 @@ impl Focusable<YtHost> for BrowseScreen {
     }
     fn place(&self, key: &u32, cx: &Cx<'_, YtHost>, at: At) -> Option<Placed> {
         if *key >= NAV_BASE {
-            let items = nav_items(cx);
+            let items = self.items(cx);
             let i = nav_index(*key, &items)?;
             let bar = self.bar(&items, cx);
             let r = bar.cells[i];
@@ -1195,7 +1519,7 @@ impl Focusable<YtHost> for BrowseScreen {
         self.grid.place(cx, &self.src(cx), key, at)
     }
     fn reconcile(&self, want: FocusKey<u32>, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
-        let items = nav_items(cx);
+        let items = self.items(cx);
         // A focus the screen asked for, when it is still there (the card Down returns
         // to may belong to a section switched away from meanwhile: then the usual rules apply).
         let want = match self.focus_req.take() {
@@ -1234,7 +1558,7 @@ impl Focusable<YtHost> for BrowseScreen {
         }
         match src.cards.first() {
             Some(c) if g == G_GRID => FocusKey { entry: self.entry, elem: c.elem },
-            _ => self.nav_key(self.shown_index(&nav_items(cx))),
+            _ => self.nav_key(self.shown_index(&self.items(cx))),
         }
     }
 }
