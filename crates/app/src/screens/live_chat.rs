@@ -324,6 +324,8 @@ impl Screen<YtHost> for LiveChatScreen {
 
 impl LiveChatScreen {
     fn draw_panel(&mut self, f: &mut DrawFrame<'_, '_, YtHost>, p: plx_ui::Painter) {
+        // (Its authors' colours are made for a dark panel, also beside the mini player.)
+        let _dark = crate::looks::on_video();
         let cx = f.cx;
         // The fixed title and notes: faint after a few seconds (they would stay put for hours).
         let calm = cx.views.now_ms.wrapping_sub(self.opened_ms) >= BRIGHT_MS;

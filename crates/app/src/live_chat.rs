@@ -259,6 +259,10 @@ pub fn may_poll(screen_shown: bool, chat_video: &str, player_video: &str, phase:
 /// video has no live chat. The session is held only to borrow its connection and configuration,
 /// not across the requests.
 pub fn run(session: &Mutex<Option<yt_core::session::Session>>, poll: Poll) -> Result<Option<LiveChatPage>, String> {
+    #[cfg(feature = "sim")]
+    if crate::sim::demo::on() {
+        return Ok(Some(crate::sim::demo::chat()));
+    }
     let given_up = || poll.current.load(Ordering::Relaxed) != poll.gen;
     let until = std::time::Instant::now() + std::time::Duration::from_millis(poll.delay_ms);
     while std::time::Instant::now() < until {
