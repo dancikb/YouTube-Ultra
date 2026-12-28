@@ -10,3 +10,4 @@
 - Changed: the setting for switching accounts with one press now says that holding OK opens the list
 - Changed: channel pages have a new look, with the banner, the round profile picture, the name, handle, subscribers, number of videos and description, and tabs for Home, Videos, Shorts, Live and Playlists
 - Fixed: a playlist opened from a channel shows its name
+- Fixed: with "Approved channels only", Home goes on past the newest videos, also with a single approved channel

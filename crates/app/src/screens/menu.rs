@@ -162,7 +162,6 @@ enum Act {
     RepeatMode,
     /// Sound alone over a black screen (it restarts the video at the same position).
     AudioOnly,
-    ClearVoices,
     /// The "Video details" panel on / off.
     VideoDetails,
     /// The playing playlist's shuffle on / off.
@@ -235,7 +234,6 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::Speed => K::Gauge,
         Act::AudioTrack => K::Speaker,
         Act::AudioOnly => K::Music,
-        Act::ClearVoices => K::Mic,
         Act::ZoomMode => K::Expand,
         Act::Sleep => K::Moon,
         Act::Quality | Act::MaxQuality => K::Hd,
@@ -419,7 +417,7 @@ fn step_setting(act: &Act, s: &mut crate::settings::Settings, dir: i32) {
 fn repeats(act: &Act) -> bool {
     !matches!(
         act,
-        Act::AudioOnly | Act::ClearVoices | Act::VideoDetails | Act::Bell | Act::ShufflePlaylist | Act::Reshuffle | Act::SubBold | Act::SbChannel(_) | Act::Subtitles | Act::Filter(4..=6)
+        Act::AudioOnly | Act::VideoDetails | Act::Bell | Act::ShufflePlaylist | Act::Reshuffle | Act::SubBold | Act::SbChannel(_) | Act::Subtitles | Act::Filter(4..=6)
     )
 }
 
@@ -1049,9 +1047,8 @@ impl MenuScreen {
     pub fn question(entry: EntryId, q: &crate::host::Question, cx: &Cx<'_, YtHost>) -> Self {
         use crate::host::Question;
         if matches!(q, Question::TimeUp) {
-            let mut acts: Vec<(String, Act)> =
-                crate::watch_limit::EXTRA.iter().map(|&m| (tr("{} more").replace("{}", &crate::watch_limit::label(m)), Act::MoreTime(m))).collect();
-            acts.push((tr("No limit today").to_string(), Act::MoreTime(0)));
+            let more = |m: u32| if m == 0 { tr("No limit today").to_string() } else { tr("{} more").replace("{}", &crate::watch_limit::label(m)) };
+            let mut acts: Vec<(String, Act)> = crate::watch_limit::extra(cx.views.store.for_a_child()).iter().map(|&m| (more(m), Act::MoreTime(m))).collect();
             acts.push((tr("Close").to_string(), Act::Close));
             let m = Self::make(entry, tr("Today's watching time is up").to_string(), acts);
             m.refocus.set(Some(m.acts.len() - 1));
@@ -1203,7 +1200,6 @@ impl MenuScreen {
             (tr("Playback speed").to_string(), Act::Speed),
             (tr("Audio language").to_string(), Act::AudioTrack),
             (tr("Audio only").to_string(), Act::AudioOnly),
-            (tr("Clear voices").to_string(), Act::ClearVoices),
             (tr("Video zoom").to_string(), Act::ZoomMode),
             (tr("Sleep timer").to_string(), Act::Sleep),
             (tr("Quality").to_string(), Act::Quality),
@@ -1326,11 +1322,6 @@ impl MenuScreen {
                 _ => "Smallest file",
             })
             .to_string(),
-            Act::ClearVoices => format!("{}  \u{203A}", tr(match (s.clear_voices, cx.views.player.voice_boost) {
-                (false, _) => "Off",
-                (true, true) => "On",
-                (true, false) => "Not in this video",
-            })),
             Act::AudioOnly => format!("{}  \u{203A}", crate::i18n::tr(if cx.views.player.audio_only { "On" } else { "Off" })),
             Act::Length => format!("{}  \u{203A}", tr(crate::length::label(&s.video_length))),
             Act::SubSize => format!("{}  \u{203A}", s.subtitle_size),
@@ -1556,7 +1547,6 @@ impl MenuScreen {
                     fx.push(Fx::App(YtFx::SetAudioTrack(next)));
                 }
             }
-            Act::ClearVoices => fx.push(Fx::App(YtFx::SetClearVoices(!cx.views.store.settings.clear_voices))),
             Act::AudioOnly => fx.push(Fx::App(YtFx::SetAudioOnly(!cx.views.player.audio_only))),
             Act::Bell => {
                 let st = cx.views.player;

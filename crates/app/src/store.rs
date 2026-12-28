@@ -544,6 +544,11 @@ impl Store {
         self.signed_in && !self.kids
     }
 
+    /// Child mode, or a YouTube Kids profile.
+    pub fn for_a_child(&self) -> bool {
+        self.settings.child_mode || self.kids
+    }
+
     /// The id of the account in use ("" signed out).
     pub fn account_id(&self) -> String {
         if !self.signed_in {
