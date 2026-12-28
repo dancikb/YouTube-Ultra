@@ -1,4 +1,4 @@
-//! "Daily watch limit" (Settings > Content filters): how many minutes the TV plays videos in a
+//! "Daily watch limit" (Settings > Accounts & child mode): how many minutes the TV plays videos in a
 //! day. Five minutes before the end it says so; then the video closes, and no other starts until
 //! midnight or until someone adds time (with the settings PIN, when there is one). In child mode and
 //! on a YouTube Kids profile no time can be added.

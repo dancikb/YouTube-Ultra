@@ -1,5 +1,5 @@
 //! Keeping YouTube's "Watch later" list tidy: what happens to a video of it that was watched to
-//! its end (Settings > Content filters), and the page's "Remove watched" button. Both change the
+//! its end (Settings > Playback), and the page's "Remove watched" button. Both change the
 //! list on the account, so the first is off until chosen and the second asks first.
 
 use yt_core::actions::WATCH_LATER;

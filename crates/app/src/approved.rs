@@ -1,4 +1,4 @@
-//! "Approved channels only" (Settings > Content filters): in child mode, only the videos of the
+//! "Approved channels only" (Settings > Accounts & child mode): in child mode, only the videos of the
 //! channels on the list can be found and played. Home is their newest videos.
 //!
 //! The list decides twice. What the pages, suggestions and the autoplay pick show is filtered by

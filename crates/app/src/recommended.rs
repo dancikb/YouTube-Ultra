@@ -6,7 +6,7 @@
 //! `deeplink` in `main.rs` already opens (`https://www.youtube.com/tv?v=<id>`). Nothing here goes
 //! through LG's servers or the viewer's account.
 //!
-//! Off by default (Settings › Interface › "Recommendations on the TV's Home"). While it is on,
+//! Off by default (Settings › Home & tabs › "Recommendations on the TV's Home"). While it is on,
 //! the feed picked in "The TV Home row shows" — the Subscriptions feed (the default; Home's first
 //! row when signed out), YouTube's recommended page, or a channel — is published a minute after a
 //! start and then every 30 minutes; switched off, the cards are removed again.

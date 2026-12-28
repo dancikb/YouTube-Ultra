@@ -1,4 +1,4 @@
-//! Video previews on focus (Settings > Home & feed): when the focus rests on a video
+//! Video previews on focus (Settings > Home & tabs): when the focus rests on a video
 //! card for a moment, the video plays muted inside the card's thumbnail.
 //!
 //! It is engine A's path (`player.rs`) in miniature: a DASH manifest handed to the TV's media

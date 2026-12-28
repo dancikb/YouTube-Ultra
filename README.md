@@ -25,7 +25,7 @@ code as the TV build.
 ## What is new here
 
 - **Glass tab bar** instead of a sidebar. Hold OK on a tab to move, rename or hide it, or arrange
-  them all in Settings > Tabs. Pinned playlists and channels can be tabs too.
+  them all in Settings > Home & tabs > Tabs. Pinned playlists and channels can be tabs too.
 - **Player** with centre controls, a red seek bar and Up next below it. Choose which buttons it
   shows and in what order (Settings > Player > Player buttons).
 - **Downloads**: a video, a Short, a whole playlist or the sound alone, up to 4K, with subtitles, on
@@ -36,7 +36,7 @@ code as the TV build.
 - **Motion**: videos open out of their card, pages slide, menus grow out of what you pressed. Still,
   calm, lively or bouncy, in Settings > Appearance.
 - **Aura**: a slowly moving background in the colours of the focused video.
-- **Settings** in eleven plain pages, with search.
+- **Settings** in twelve plain categories, with search; options that belong together open in place.
 - **Updates** that install themselves after you leave the app.
 
 ## Install
@@ -78,7 +78,7 @@ in the Developer Mode app from time to time.
 
 YouTube Ultra looks for a new version about once a day. With Homebrew Channel on the TV it installs
 the version after you leave the app, never while you watch. Afterwards a small popup under the tab
-bar leads to what changed. **Settings > Account & about** has the switch (Update automatically; off,
+bar leads to what changed. **Settings > TV & app > Updates** has the switch (Update automatically; off,
 the app asks first), a check by hand and the list of changes.
 
 Without Homebrew Channel, install the new `.ipk` over the old one. Your settings and sign-in stay.
@@ -100,7 +100,7 @@ Updates after that install themselves as before.
 ### Coming from YTNative
 
 YouTube Ultra installs beside YTNative. Back up the settings there, restore them here (Settings >
-Account & about, on a USB drive), and sign in.
+TV & app > Backup, on a USB drive), and sign in.
 
 ### Requirements
 
@@ -124,7 +124,7 @@ Account & about, on a USB drive), and sign in.
     [issue #8](https://github.com/danzig666/ytnative/issues/8).
 - Any GPU: the app links only the generic `libGLESv2`, loads EGL at runtime and falls back where
   an extension or shader precision is missing (developed on Mali; other GPUs are untested).
-- A Google account is optional: sign in with a code from **Settings > Account & about** to get
+- A Google account is optional: sign in with a code from **Settings > Accounts & child mode** to get
   your Home, Subscriptions, History, playlists and notifications. Without one, "Use without an
   account" stops the sign-in screen at start, channel groups (RSS) give a subscription feed, and
   Channels lists the groups' channels one by one.
@@ -135,14 +135,14 @@ Account & about, on a USB drive), and sign in.
 - Home, Subscriptions, Shorts, Channels, History, Library/playlists, My videos, Notifications,
   Music, Gaming, News, Podcasts, Live, Movies, Sports, Kids (YouTube Kids), pinned
   playlists/channels, channel groups and search (suggestions, filters, search history; typed on
-  the TV's own keyboard or on YouTube Ultra's, Settings > Appearance > Search keyboard). Each can be a tab or stay under More.
+  the TV's own keyboard or on YouTube Ultra's, Settings > TV & app > Search keyboard). Each can be a tab or stay under More.
 - Mark as watched (a video, or a channel's loaded videos), Share as a QR code, original
   (untranslated) titles.
 - BACK goes up to the tab bar; a double BACK exits.
 - Notifications: the newest videos of the channels whose bell is set to All videos.
 - Titles under thumbnails, configurable card size, OLED black background, accent colours,
   optional clock on the video lists.
-- Video previews: a muted preview plays in the card the focus rests on (Settings > Home & feed
+- Video previews: a muted preview plays in the card the focus rests on (Settings > Home & tabs
   switches it off; not on webOS 4).
 - Content filters: hide Shorts, watched videos, upcoming streams, mixes, per section; block
   channels.
@@ -193,7 +193,7 @@ Account & about, on a USB drive), and sign in.
 **Extras**
 - **SponsorBlock** (per-category skip / ask / off, segment markers on the seek bar),
   **DeArrow** titles and thumbnails, **Return YouTube Dislike**.
-- Cast from your phone: link with a TV code (Settings > Remote control), or, while the app is
+- Cast from your phone: link with a TV code (Settings > Remote & phone), or, while the app is
   open, pick the TV from the YouTube app's cast menu (DIAL).
 - Remote colour buttons can be mapped to actions; Magic Remote pointer, wheel and edge scrolling
   everywhere.
@@ -203,12 +203,12 @@ Account & about, on a USB drive), and sign in.
 - Interface in 46 languages (texts new in YouTube Ultra are in English for now), following the TV's language; YouTube is asked in
   the same language, so titles and dates come as youtube.com shows them there.
 - Settings backup and restore (USB or app storage).
-- **Filtered networks:** DNS over HTTPS and a proxy for the app's own traffic (Settings > Remote
-  control): `http://`, `socks5://` or `socks5h://host:port`, where `socks5h` lets the proxy look
+- **Filtered networks:** DNS over HTTPS and a proxy for the app's own traffic (Settings > TV &
+  app > Network): `http://`, `socks5://` or `socks5h://host:port`, where `socks5h` lets the proxy look
   up the names too, which also gets around DNS filtering. When a network blocks the addresses of YouTube's image servers,
   thumbnails are fetched through another Google server instead. Video is fetched by the TV's
   player directly, without the proxy.
-- **Problem report** (Settings > Account & about): the app's logs on screen, and a QR code to
+- **Problem report** (Settings > TV & app): the app's logs on screen, and a QR code to
   download them on a phone on the same Wi-Fi, with sign-in tokens and stream addresses removed.
   Attach the report when you open an issue.
 

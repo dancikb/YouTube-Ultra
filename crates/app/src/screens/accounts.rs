@@ -52,13 +52,13 @@ fn rows_of(cx: &Cx<'_, YtHost>, manage: bool) -> Vec<(Row, RowAct)> {
         v.push((row, RowAct::Guest));
     }
     if manage {
-        v.push((Row::new("+  Add an account").icon(crate::ui::icon::Kind::User), RowAct::Add));
+        v.push((Row::new("+  Add an account").icon(crate::ui::icon::Kind::Plus), RowAct::Add));
         for a in &cx.views.store.accounts {
-            v.push((Row::new(crate::i18n::tr("Remove {}").replace("{}", &a.name)).raw(), RowAct::Remove(a.id.clone(), a.name.clone())));
+            v.push((Row::new(crate::i18n::tr("Remove {}").replace("{}", &a.name)).raw().icon(crate::ui::icon::Kind::Trash), RowAct::Remove(a.id.clone(), a.name.clone())));
         }
     } else if v.is_empty() {
         // The drop-down with nobody signed in: the way to one is still there.
-        v.push((Row::new("+  Add an account").icon(crate::ui::icon::Kind::User), RowAct::Add));
+        v.push((Row::new("+  Add an account").icon(crate::ui::icon::Kind::Plus), RowAct::Add));
     } else {
         v.push((Row::new("Add or remove accounts").icon(crate::ui::icon::Kind::Gear), RowAct::Manage));
     }

@@ -410,7 +410,7 @@ pub struct Settings {
     pub bar_edge: String,
     /// The order of the bar's round buttons (`layout::BUTTONS`).
     pub bar_buttons: Vec<String>,
-    /// The account's button is off the bar (Settings > Account & about has the accounts).
+    /// The account's button is off the bar (Settings > Accounts & child mode has the accounts).
     pub hide_account: bool,
     /// The rows of Home the viewer arranged, in their order.
     pub home_rows: Vec<crate::layout::HomeRow>,

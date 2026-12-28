@@ -1,7 +1,7 @@
 //! "What's new" after an update: at the first start of a new version the bar gets a button with a
 //! small popup under it for a few seconds; it opens the release notes of every version since the
 //! one last seen. Nothing opens by itself. Settings has the notes too, and can switch the popup off
-//! (Settings → Account & about → Show what's new after an update).
+//! (Settings → TV & app → Updates → Show what's new after an update).
 //!
 //! The notes come from the GitHub releases (they cover versions that were skipped); without
 //! network, from the notes built into this version (`docs/release-notes.md` at its release

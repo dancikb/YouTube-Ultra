@@ -5,6 +5,9 @@
 - New: move the rows of Home, make them bigger or smaller, or hide them
 - New: move or hide the clock, the bell and the account button. Settings always stays on the bar
 - New: Look and Motion can be tried on in Edit screen, Undo takes back up to 20 changes, and Start over puts everything back as the app comes
+- New: Settings are tidied up. Twelve categories in place of eleven, each option with its icon; long runs of options are in groups that open in place, and an option that needs another one stands under it and shows only while that one is on. Search settings still finds all of them
+- Changed in Settings: Picture & sound and Accounts & child mode are categories of their own, the tabs are in Home & tabs, and the screen, network, backups and updates are in TV & app. What you had set stays as it was
+- Changed in Settings: lists of values always read in the same order, Up on the first row goes to the last, and signing out, restoring a backup, clearing the search history and the resets ask first
 - New: move a tab right in the bar. Hold OK on it, carry it with Left and Right, and press OK to drop it; Back puts it back where it was
 - New: carry a tab past More to put it away, and "Undo the last change" in the menu of any tab takes it back
 - New: pinned channels and playlists can stand anywhere among the tabs

@@ -1,4 +1,4 @@
-//! Problem report (Settings > Account & about): the app version, the TV and the end of the app's
+//! Problem report (Settings > TV & app): the app version, the TV and the end of the app's
 //! logs, scrolled with Up / Down or the wheel, and a QR code a phone on the same network scans to
 //! download the same report as a text file. The report is served only while this screen is open
 //! (`crate::problem_report`).

@@ -118,7 +118,7 @@ GL/EGL lists take the `gl*`/`egl*` exports of the Mali driver). Do it when linki
 
 ## Problem report on the TV
 
-Settings > Account & about > Problem report shows the app version, the TV model and webOS version
+Settings > TV & app > Problem report shows the app version, the TV model and webOS version
 and the end of every log above (plus plx's `plxnative-events.log`, `plxnative-crash.log` and
 `plxnative-stderr.log` in the runtime folder), with a QR code: a phone on the same network
 downloads the same text from `http://<tv>:8090/problem-report/<token>`. The token is new each

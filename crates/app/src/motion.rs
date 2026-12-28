@@ -1,4 +1,4 @@
-//! How things move ("Motion" in Settings > Look): one feel for the whole app. The curves, the way
+//! How things move ("Motion" in Settings > Appearance): one feel for the whole app. The curves, the way
 //! a page's cards come in, and the way a sheet grows out of what opened it. Everything here runs
 //! only after a press or when a page's cards arrive, and ends: at rest nothing asks for frames.
 
@@ -346,7 +346,7 @@ pub struct Marks(std::collections::HashMap<u64, (u64, Follow<1>)>);
 
 impl Marks {
     /// The things seen in a list and no longer drawn are few; past this many they go.
-    const KEEP: usize = 300;
+    const KEEP: usize = 900;
 
     fn entry(&mut self, key: &str, kind: u8) -> &mut (u64, Follow<1>) {
         if self.0.len() > Self::KEEP {
@@ -368,6 +368,17 @@ impl Marks {
             *k = Follow::from([0.0]);
         }
         k.step([1.0], 0.01, false)[0].clamp(0.0, 1.0)
+    }
+
+    /// [`place`](Self::place), and how much of the row is there (0 to 1). `from`: it was not there
+    /// before, and comes out of the row there, clearer the further it has come.
+    pub fn place_from(&mut self, key: &str, i: usize, from: Option<usize>) -> (f32, f32) {
+        if let Some(at) = from {
+            self.entry(key, 2).1 = Follow::from([at as f32]);
+            self.entry(key, 3).1 = Follow::from([0.0]);
+        }
+        let there = self.entry(key, 3).1.step([1.0], 0.01, false)[0].clamp(0.0, 1.0);
+        (self.place(key, i), there * there * there)
     }
 
     /// The place (in rows) of the row named `key`, which belongs at `i`.

@@ -1,14 +1,17 @@
 //! Settings in two panes: the categories down the left, the focused category's options on the
 //! right. Up / Down on a category shows its options at once; Right or OK goes into them, and
-//! Left or BACK comes back out. Each option row shows its value: an on / off switch, which OK (or
-//! a click) flips, or the value, where OK opens the list of values to pick from.
-//! A row that opens a page (blocked channels, segment markers) opens it in the right pane, the
-//! category staying selected on the left. Changes are saved immediately.
+//! Left or BACK comes back out. An option row ends in what it does: an on / off switch, which OK
+//! (or a click) flips; a value with a double arrow, where OK opens the list of values; an arrow
+//! down, where OK opens a group of options in place ([`Item::Fold`]); an arrow right, where OK
+//! opens a page in the right pane, the category staying selected on the left. Options that only
+//! mean something while another is on stand under it, indented, and are there only then
+//! ([`Node`]). What erases something asks first ([`Item::Ask`]). Changes are saved immediately.
 //!
 //! "Search settings" heads the left pane: OK opens the on-screen keyboard, and the options found
-//! ([`super::settings_search`]) are listed on the right like a category's, each with its category
-//! dimmed after it. OK on one goes to the option in its category, focused (a sub-page's option
-//! opens the sub-page). Left and BACK in the results come back to "Search settings".
+//! ([`super::settings_search`]) are listed on the right like a category's, each with its place
+//! dimmed after it, those in a closed group or under an option that is off included. OK on one
+//! goes to the option in its category, focused, opening what it is in; to the option it depends
+//! on, if that is off. Left and BACK in the results come back to "Search settings".
 
 use crate::host::{SettingsPage, YtArg, YtFx, YtHost};
 use crate::settings::{secs_label, Codec, ControlsTime, KeyPair, OkAction, PlaybackMode, RememberSpeed, SbAction, Settings, SPEEDS};
@@ -32,27 +35,29 @@ const LEFT_BASE: u32 = 0x3000_0000;
 const RIGHT_BASE: u32 = 0x3100_0000;
 
 /// The categories down the left pane, with their icons and what is in them.
-const CATS: [(SettingsPage, ui::icon::Kind, &str); 11] = [
-    (SettingsPage::Player, ui::icon::Kind::CirclePlay, "Buttons, seeking, screen dimming"),
-    (SettingsPage::Playback, ui::icon::Kind::Hd, "Quality, speed, sound, resuming"),
-    (SettingsPage::Subtitles, ui::icon::Kind::Captions, "Language, size, colour"),
-    (SettingsPage::SponsorBlock, ui::icon::Kind::Shield, "Skipping, colours, titles"),
-    (SettingsPage::Downloads, ui::icon::Kind::Download, "Quality, space on the TV"),
-    (SettingsPage::Feed, ui::icon::Kind::Home, "Cards, previews, card menu"),
-    (SettingsPage::Tabs, ui::icon::Kind::Grid, "Which tabs, and their order"),
-    (SettingsPage::Interface, ui::icon::Kind::Palette, "Glass, colours, language, clock"),
-    (SettingsPage::Content, ui::icon::Kind::Filter, "Shorts, watched videos, child mode"),
-    (SettingsPage::Remote, ui::icon::Kind::Cast, "Buttons, casting, network"),
-    (SettingsPage::About, ui::icon::Kind::User, "Sign-in, backup, updates"),
+const CATS: [(SettingsPage, ui::icon::Kind, &str); 12] = [
+    (SettingsPage::Interface, ui::icon::Kind::Palette, "Look, motion, language, clock"),
+    (SettingsPage::Feed, ui::icon::Kind::Home, "Tabs, Home rows, video cards"),
+    (SettingsPage::Player, ui::icon::Kind::CirclePlay, "Buttons, seeking, mini player"),
+    (SettingsPage::Playback, ui::icon::Kind::Autoplay, "What plays next, speed, resuming"),
+    (SettingsPage::Quality, ui::icon::Kind::Hd, "Quality, HDR, language, volume"),
+    (SettingsPage::Subtitles, ui::icon::Kind::Captions, "Languages, size, colour"),
+    (SettingsPage::SponsorBlock, ui::icon::Kind::Shield, "Skipping, titles, dislikes"),
+    (SettingsPage::Content, ui::icon::Kind::Filter, "Shorts, watched videos, history"),
+    (SettingsPage::Downloads, ui::icon::Kind::Download, "Quality, new videos, space"),
+    (SettingsPage::Accounts, ui::icon::Kind::Users, "Sign-in, child mode, limit, PIN"),
+    (SettingsPage::Remote, ui::icon::Kind::Cast, "Buttons, casting from a phone"),
+    (SettingsPage::About, ui::icon::Kind::Monitor, "Screen, network, backup, updates"),
 ];
 
 /// The category a page is shown under (a sub-page under the category that opens it).
 fn category_of(page: SettingsPage) -> usize {
     let p = match page {
         SettingsPage::AutoDownload => SettingsPage::Downloads,
-        SettingsPage::Blocked | SettingsPage::Words | SettingsPage::Approved => SettingsPage::Content,
+        SettingsPage::Blocked | SettingsPage::Words => SettingsPage::Content,
+        SettingsPage::Approved => SettingsPage::Accounts,
         SettingsPage::Markers | SettingsPage::Excluded => SettingsPage::SponsorBlock,
-        SettingsPage::CardMenu => SettingsPage::Feed,
+        SettingsPage::CardMenu | SettingsPage::Tabs => SettingsPage::Feed,
         SettingsPage::Buttons => SettingsPage::Player,
         p => p,
     };
@@ -79,59 +84,102 @@ fn row_of_slot(slot: usize) -> usize {
 
 /// The pages a settings search looks through, in the order their results are listed (a sub-page
 /// right after the category that opens it). The blocked channels are content, not options.
-const SEARCHED: [SettingsPage; 17] = [
+const SEARCHED: [SettingsPage; 19] = [
+    SettingsPage::Interface,
+    SettingsPage::Feed,
+    SettingsPage::Tabs,
+    SettingsPage::CardMenu,
     SettingsPage::Player,
     SettingsPage::Buttons,
     SettingsPage::Playback,
+    SettingsPage::Quality,
     SettingsPage::Subtitles,
     SettingsPage::SponsorBlock,
     SettingsPage::Markers,
-    SettingsPage::Downloads,
-    SettingsPage::Feed,
-    SettingsPage::CardMenu,
-    SettingsPage::Tabs,
-    SettingsPage::Interface,
     SettingsPage::Content,
     SettingsPage::Words,
-    SettingsPage::Approved,
+    SettingsPage::Downloads,
     SettingsPage::AutoDownload,
+    SettingsPage::Accounts,
+    SettingsPage::Approved,
     SettingsPage::Remote,
     SettingsPage::About,
 ];
 
-/// A search result: the option's page, its row there and its label.
-type Hit = (SettingsPage, usize, &'static str);
+/// A search result: an option by its page and label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Hit {
+    page: SettingsPage,
+    label: &'static str,
+    /// The group or the option it stands under.
+    under: Option<&'static str>,
+}
 
-/// The options whose label, as shown or in English, holds every word of `query`.
+/// The options whose label, as shown or in English, holds every word of `query`, also those that
+/// are not on screen: in a closed group, or under an option that is off.
 fn find(query: &str, s: &Settings) -> Vec<Hit> {
+    fn look(nodes: Vec<Node>, page: SettingsPage, under: Option<&'static str>, words: &[String], s: &Settings, out: &mut Vec<Hit>) {
+        for n in nodes.into_iter().filter(|n| offered(&n.item, s)) {
+            let label = label_of(&n.item, s);
+            if let Some(label) = label.filter(|l| super::settings_search::matches(words, &hit_name(l), l)) {
+                out.push(Hit { page, label, under });
+            }
+            let under = if matches!(n.item, Item::Fold(..)) { label } else { under.or(label) };
+            look(n.kids, page, under, words, s, out);
+        }
+    }
     let words = super::settings_search::words(query);
     let mut out = Vec::new();
     for page in SEARCHED {
-        for (i, it) in items(page, s).iter().enumerate() {
-            let Some(l) = label_of(it, s) else { continue };
-            if super::settings_search::matches(&words, &hit_name(l), l) {
-                out.push((page, i, l));
-            }
-        }
+        look(tree(page, s), page, None, &words, s, &mut out);
     }
     out
 }
 
-/// The category a result is under, as its row names it (a sub-page after its category).
-fn hit_place(page: SettingsPage) -> String {
-    let top = CATS[category_of(page)].0;
-    if top == page {
-        crate::i18n::tr(title(page)).to_string()
-    } else {
-        format!("{} \u{203A} {}", crate::i18n::tr(title(top)), crate::i18n::tr(title(page)))
+/// Where a result is, as its row names it: the category, then the sub-page or what it is under.
+fn hit_place(h: &Hit) -> String {
+    let top = CATS[category_of(h.page)].0;
+    let mut place = crate::i18n::tr(title(top)).to_string();
+    let further = if top == h.page { h.under } else { Some(title(h.page)) };
+    if let Some(f) = further {
+        place = format!("{place} \u{203A} {}", crate::i18n::tr(f));
     }
+    place
+}
+
+/// The way to an option: the groups to open on it, and the first option above it that is off, if
+/// one is (what is asked for is not there then).
+fn way_to(page: SettingsPage, s: &Settings, is: &dyn Fn(&Item) -> bool) -> Option<(Vec<&'static str>, Option<&'static str>)> {
+    fn look(nodes: Vec<Node>, s: &Settings, is: &dyn Fn(&Item) -> bool, way: &mut Vec<&'static str>, off: Option<&'static str>) -> Option<Option<&'static str>> {
+        for n in nodes.into_iter().filter(|n| offered(&n.item, s)) {
+            if is(&n.item) {
+                return Some(off);
+            }
+            let fold = match n.item {
+                Item::Fold(l, _) => Some(l),
+                _ => None,
+            };
+            let off = off.or_else(|| label_of(&n.item, s).filter(|_| fold.is_none() && !n.shown));
+            way.extend(fold);
+            if let Some(found) = look(n.kids, s, is, way, off) {
+                return Some(found);
+            }
+            if fold.is_some() {
+                way.pop();
+            }
+        }
+        None
+    }
+    let mut way = Vec::new();
+    let off = look(tree(page, s), s, is, &mut way, None)?;
+    Some((way, off))
 }
 
 // Layout (the 1920 x 1080 frame).
 const LEFT_X: f32 = 72.0;
 const LEFT_W: f32 = 500.0;
 const LEFT_Y: f32 = 158.0;
-const LEFT_ROW_H: f32 = 72.0;
+const LEFT_ROW_H: f32 = 66.0;
 const RIGHT_X: f32 = 652.0;
 const RIGHT_W: f32 = 1172.0;
 const LIST_Y: f32 = 158.0;
@@ -140,6 +188,9 @@ const RIGHT_ROWS: f32 = 12.0;
 const TEXT: i32 = 28;
 const SWITCH_W: f32 = 70.0;
 const SWITCH_H: f32 = 38.0;
+/// An option's icon with the gap after it, and how much further in one under another starts.
+const ICON_ROOM: f32 = 52.0;
+const SUB_INDENT: f32 = 40.0;
 /// A pane's glass stands this far around its rows.
 const PANE_PAD: f32 = 14.0;
 /// The line under the options: what the focused one does.
@@ -255,6 +306,10 @@ type Change = fn(&mut Settings, i32);
 enum Item {
     Page(&'static str, SettingsPage),
     Opt(&'static str, Get, Change),
+    /// A group of options: OK opens and closes it in place. What it says at its end while closed.
+    Fold(&'static str, Get),
+    /// An action that cannot be taken back: OK asks, with "Cancel" and this for a yes.
+    Ask(&'static str, &'static str, fn(&mut Effects<'_, YtHost>)),
     Action(&'static str, fn(&mut Effects<'_, YtHost>)),
     Info(&'static str, fn(&Cx<'_, YtHost>) -> String),
     /// A typed value: shown like an option's; OK opens the keyboard on it, the purpose (made
@@ -268,26 +323,119 @@ enum Item {
     Approved(usize),
     /// A channel whose new videos are downloaded: OK takes it off the list.
     AutoChannel(usize),
-    /// A settings search result ([`Hit`]): OK goes to the option.
-    Hit(SettingsPage, usize, &'static str),
+    /// A settings search result: OK goes to the option.
+    Hit(Hit),
     /// A card-menu item (by its place in `Settings::card_menu`): OK shows or hides it, Right
     /// picks it up to move with Up / Down.
     CardItem(usize),
     /// An item of an [`Order`], counted through its places.
     Placed(Order, usize),
-    /// Puts something back as it was at first.
+    /// Puts something back as it was at first, once asked.
     Reset(&'static str, fn(&mut Settings)),
     /// A channel without SponsorBlock (by index in the settings): OK skips there again.
     Excluded(usize),
 }
 
+/// An option with those under it.
+struct Node {
+    item: Item,
+    kids: Vec<Node>,
+    /// The options under it apply (for a [`Item::Fold`], whether it is open says it).
+    shown: bool,
+}
+
+impl From<Item> for Node {
+    fn from(item: Item) -> Node {
+        Node { item, kids: Vec::new(), shown: true }
+    }
+}
+
+impl Item {
+    /// With options that mean something only while `on`.
+    fn with(self, on: bool, kids: Vec<Node>) -> Node {
+        Node { item: self, kids, shown: on }
+    }
+    /// A group with its options.
+    fn open_with(self, kids: Vec<Node>) -> Node {
+        self.with(true, kids)
+    }
+}
+
+macro_rules! nodes {
+    ($($x:expr),* $(,)?) => { vec![$(Node::from($x)),*] };
+}
+
+/// A row of a page: its option, and how far in it stands.
+struct Line {
+    item: Item,
+    depth: usize,
+}
+
+/// The labels of the groups that are open.
+type Open = std::collections::HashSet<&'static str>;
+
+/// The rows of `page` on this TV with these groups open.
+fn lines(page: SettingsPage, s: &Settings, open: &Open) -> Vec<Line> {
+    fn add(nodes: Vec<Node>, depth: usize, s: &Settings, open: &Open, out: &mut Vec<Line>) {
+        for n in nodes.into_iter().filter(|n| offered(&n.item, s)) {
+            let shown = match n.item {
+                Item::Fold(l, _) => open.contains(l),
+                _ => n.shown,
+            };
+            out.push(Line { item: n.item, depth });
+            if shown {
+                add(n.kids, depth + 1, s, open, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    add(tree(page, s), 0, s, open, &mut out);
+    out
+}
+
+/// How many options stand open under row `i`.
+fn under_row(rows: &[Line], i: usize) -> usize {
+    rows.get(i).map_or(0, |l| rows[i + 1..].iter().take_while(|k| k.depth > l.depth).count())
+}
+
+/// "2 on" for a group of switches, nothing while all are off.
+fn switched_on(on: &[bool]) -> String {
+    match on.iter().filter(|b| **b).count() {
+        0 => String::new(),
+        n => format!("{n} {}", crate::i18n::tr("on")),
+    }
+}
+
+/// Changes the settings; what is part of the layout can be taken back with its Undo.
+fn edit(fx: &mut Effects<'_, YtHost>, f: impl FnOnce(&mut Settings) + Send + 'static) {
+    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| crate::layout::change(s, f)))));
+    fx.invalidate(plx_machine::present::Provenance::Input);
+}
+
+/// Where the right pane's rows are in a frame ([`SettingsScreen::stand`]).
+struct Stand {
+    slot: usize,
+    /// Each row's place, and how much of it is there.
+    places: Vec<(f32, f32)>,
+    keys: Vec<Option<String>>,
+}
+
+/// What a row is known by while it moves about: its item's name, or its label.
+fn key_of(it: &Item, s: &Settings) -> Option<String> {
+    match it {
+        Item::CardItem(c) => s.card_menu.get(*c).cloned(),
+        Item::Placed(o, k) => o.at(s, *k).map(|(_, key)| key),
+        _ => label_of(it, s).map(String::from),
+    }
+}
+
 /// The label a row is found by (in a settings search, and again when going to it).
 fn label_of(it: &Item, s: &Settings) -> Option<&'static str> {
     match it {
-        Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Reset(l, _) => Some(*l),
+        Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Reset(l, _) | Item::Fold(l, _) | Item::Ask(l, ..) => Some(*l),
         Item::CardItem(i) => s.card_menu.get(*i).and_then(|k| card_label(k)),
         Item::Placed(o, i) => o.at(s, *i).and_then(|(_, k)| o.label(&k)),
-        Item::Blocked(_) | Item::Word(_) | Item::Approved(_) | Item::AutoChannel(_) | Item::Excluded(_) | Item::Hit(..) => None,
+        Item::Blocked(_) | Item::Word(_) | Item::Approved(_) | Item::AutoChannel(_) | Item::Excluded(_) | Item::Hit(_) => None,
     }
 }
 
@@ -408,74 +556,64 @@ fn sb(a: SbAction) -> String {
 }
 const SB: &[SbAction] = &[SbAction::Off, SbAction::Skip, SbAction::SkipWithToast, SbAction::Ask];
 
-/// A page's rows on this TV.
-fn items(page: SettingsPage, s: &Settings) -> Vec<Item> {
-    let mut v = all_items(page, s);
-    // Not where the picture cannot be placed in a window (webOS 4): BACK stops the video there.
-    if !crate::mini::available() {
-        v.retain(|it| !matches!(it, Item::Opt("Mini player", ..)));
+/// The option is there on this TV and in this look.
+fn offered(it: &Item, s: &Settings) -> bool {
+    match it {
+        // Not where the picture cannot be placed in a window (webOS 4): BACK stops the video there.
+        Item::Opt("Mini player", ..) => crate::mini::available(),
+        // What the look decides itself; both are as they were with "glass" again.
+        Item::Opt(BACKGROUND, ..) => crate::looks::own_background(&s.look),
+        Item::Opt("Liquid Glass", ..) => crate::looks::has_glass(&s.look),
+        // Only the way to take the PIN off, once there is one.
+        Item::Opt("Settings PIN", ..) => !s.settings_pin.is_empty(),
+        // "Accounts" has the way to add another one.
+        Item::Action("Sign in with a code", _) => s.settings_of.as_deref().is_none_or(|a| a == crate::account_settings::GUEST),
+        Item::Ask("Sign out", ..) => s.settings_of.as_deref().is_some_and(|a| a != crate::account_settings::GUEST),
+        _ => true,
     }
-    // What the look decides itself; both are as they were with "glass" again.
-    if !crate::looks::own_background(&s.look) {
-        v.retain(|it| !matches!(it, Item::Opt(BACKGROUND, ..)));
-    }
-    if !crate::looks::has_glass(&s.look) {
-        v.retain(|it| !matches!(it, Item::Opt("Liquid Glass", ..)));
-    }
-    v
 }
 
-fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
+/// A page's options as a tree: a setting with those that depend on it, and the groups that open in
+/// place. What does not apply on this TV or in this look is left out by [`offered`].
+fn tree(page: SettingsPage, s: &Settings) -> Vec<Node> {
     use Item::*;
     match page {
-        SettingsPage::Blocked if s.blocked_channels.is_empty() && s.ai_reported.is_empty() => vec![Info("No blocked channels", |_| String::new())],
-        SettingsPage::Blocked => (0..s.blocked_channels.len() + s.ai_reported.len()).map(Blocked).collect(),
+        SettingsPage::Root => Vec::new(),
+        SettingsPage::Blocked if s.blocked_channels.is_empty() && s.ai_reported.is_empty() => nodes![Info("No blocked channels", |_| String::new())],
+        SettingsPage::Blocked => (0..s.blocked_channels.len() + s.ai_reported.len()).map(|i| Blocked(i).into()).collect(),
         SettingsPage::Words => {
-            let mut v = vec![Text("Add a word or phrase", |_| String::new(), |_| crate::host::NamePurpose::BlockWord)];
-            v.extend((0..s.blocked_words.len()).map(Word));
+            let mut v = nodes![Text("Add a word or phrase", |_| String::new(), |_| crate::host::NamePurpose::BlockWord)];
+            v.extend((0..s.blocked_words.len()).map(|i| Word(i).into()));
             v
         }
-        SettingsPage::AutoDownload if s.auto_channels.is_empty() => vec![Info("No channels yet", |_| String::new())],
-        SettingsPage::AutoDownload => (0..s.auto_channels.len()).map(AutoChannel).collect(),
-        SettingsPage::Approved if s.approved_channels.is_empty() => vec![Info("No approved channels yet", |_| String::new())],
-        SettingsPage::Approved => (0..s.approved_channels.len()).map(Approved).collect(),
+        SettingsPage::AutoDownload if s.auto_channels.is_empty() => nodes![Info("No channels yet", |_| String::new())],
+        SettingsPage::AutoDownload => (0..s.auto_channels.len()).map(|i| AutoChannel(i).into()).collect(),
+        SettingsPage::Approved if s.approved_channels.is_empty() => nodes![Info("No approved channels yet", |_| String::new())],
+        SettingsPage::Approved => (0..s.approved_channels.len()).map(|i| Approved(i).into()).collect(),
+        SettingsPage::Excluded if s.sb_excluded_channels.is_empty() => nodes![Info("SponsorBlock is on for every channel", |_| String::new())],
+        SettingsPage::Excluded => (0..s.sb_excluded_channels.len()).map(|i| Excluded(i).into()).collect(),
         SettingsPage::CardMenu => {
-            let mut v: Vec<Item> = (0..s.card_menu.len()).map(CardItem).collect();
+            let mut v: Vec<Node> = (0..s.card_menu.len()).map(|i| CardItem(i).into()).collect();
             v.push(Reset("Reset the card menu", |s| {
                 let d = Settings::default();
                 s.card_menu = d.card_menu;
                 s.card_menu_hidden = d.card_menu_hidden;
-            }));
+            }).into());
             v
         }
         SettingsPage::Tabs => {
             let n = Order::Tabs.groups(s).iter().map(Vec::len).sum();
-            let mut v: Vec<Item> = (0..n).map(|i| Placed(Order::Tabs, i)).collect();
-            v.extend([
-                Opt("Start in", |s| s.boot_label(), |s, d| s.step_boot(d)),
-                Opt("Notifications bell", |s| on_off(s.sections.iter().any(|k| k == BELL)), |s, _| {
-                    if let Some(i) = s.sections.iter().position(|k| k == BELL) {
-                        s.sections.remove(i);
-                    } else {
-                        s.sections.push(BELL.into());
-                    }
-                }),
-                Opt("Hide tab labels", |s| on_off(s.hide_tab_labels), |s, _| s.hide_tab_labels = !s.hide_tab_labels),
-                Action("Edit screen", |fx| {
-                    super::browse::edit::ask(None);
-                    fx.push(Fx::Nav(NavOp::PopToArg(YtArg::Browse)));
-                }),
-                Reset("Reset the tabs", |s| s.sections = Settings::default().sections),
-            ]);
+            let mut v: Vec<Node> = (0..n).map(|i| Placed(Order::Tabs, i).into()).collect();
+            v.push(Reset("Reset the tabs", |s| s.sections = Settings::default().sections).into());
             v
         }
         SettingsPage::Buttons => {
             let n = Order::Buttons.groups(s).iter().map(Vec::len).sum();
-            let mut v: Vec<Item> = (0..n).map(|i| Placed(Order::Buttons, i)).collect();
+            let mut v: Vec<Node> = (0..n).map(|i| Placed(Order::Buttons, i).into()).collect();
             v.push(Reset("Reset the player buttons", |s| {
                 s.player_top = crate::settings::player_top_default();
                 s.player_bar = crate::settings::player_bar_default();
-            }));
+            }).into());
             v
         }
         SettingsPage::Markers => {
@@ -490,110 +628,175 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                     })
                 };
             }
-            vec![
-                Opt("Segment markers on the seek bar", |s| on_off(s.sb_markers), |s, _| s.sb_markers = !s.sb_markers),
-                marker!("Sponsor", "sponsor"),
-                marker!("Self-promotion", "selfpromo"),
-                marker!("Interaction reminder", "interaction"),
-                marker!("Intro", "intro"),
-                marker!("Outro / endcards", "outro"),
-                marker!("Preview / recap", "preview"),
-                marker!("Non-music section", "music_offtopic"),
-                marker!("Filler", "filler"),
-                marker!("Highlight", "poi_highlight"),
+            nodes![
+                Opt("Segment markers on the seek bar", |s| on_off(s.sb_markers), |s, _| s.sb_markers = !s.sb_markers).with(s.sb_markers, nodes![
+                    marker!("Sponsor", "sponsor"),
+                    marker!("Self-promotion", "selfpromo"),
+                    marker!("Interaction reminder", "interaction"),
+                    marker!("Intro", "intro"),
+                    marker!("Outro / endcards", "outro"),
+                    marker!("Preview / recap", "preview"),
+                    marker!("Non-music section", "music_offtopic"),
+                    marker!("Filler", "filler"),
+                    marker!("Highlight", "poi_highlight"),
+                ]),
             ]
         }
-        SettingsPage::Root => Vec::new(),
-        SettingsPage::Excluded if s.sb_excluded_channels.is_empty() => vec![Info("SponsorBlock is on for every channel", |_| String::new())],
-        SettingsPage::Excluded => (0..s.sb_excluded_channels.len()).map(Excluded).collect(),
-        SettingsPage::Downloads => vec![
-            Opt("Download quality", |s| if s.download_quality == 0 { "Ask each time".into() } else { format!("{}p", s.download_quality) }, |s, d| {
-                let all: Vec<u32> = std::iter::once(0).chain(crate::downloads::QUALITIES.into_iter().filter(|q| *q <= crate::downloads::max_height())).collect();
-                s.download_quality = cycle(&all, s.download_quality, d)
+        SettingsPage::Interface => nodes![
+            Opt(LOOK, |s| s.look.clone(), |s, d| cycle_str(crate::looks::LOOKS, &mut s.look, d)),
+            Opt(ACCENT, |s| s.accent.clone(), |s, d| {
+                const C: &[&str] = &["red", "blue", "green", "purple", "orange"];
+                let i = C.iter().position(|c| *c == s.accent).unwrap_or(0) as i32;
+                s.accent = C[((i + d).rem_euclid(C.len() as i32)) as usize].into();
             }),
-            Opt("Save downloads on", |s| if s.download_usb { "USB drive".into() } else { "This TV".into() }, |s, _| s.download_usb = !s.download_usb),
-            Opt("Download while watching", |s| on_off(s.download_while_watching), |s, _| s.download_while_watching = !s.download_while_watching),
-            Page("Download new videos of", SettingsPage::AutoDownload),
-            Opt("Quality of new videos", |s| format!("{}p", s.auto_quality), |s, d| {
-                let all: Vec<u32> = crate::downloads::QUALITIES.into_iter().filter(|q| *q <= crate::downloads::max_height()).collect();
-                s.auto_quality = cycle(&all, s.auto_quality, d)
+            Opt(BACKGROUND, |s| s.background_name().into(), |s, d| {
+                let mut name = s.background_name().to_string();
+                cycle_str(&ui::BACKGROUNDS.map(|b| b.0), &mut name, d);
+                s.set_background_name(&name);
             }),
-            Opt("Kept of each channel", |s| s.auto_keep.to_string(), |s, d| s.auto_keep = cycle(crate::auto_download::KEEP, s.auto_keep, d)),
-            Info("Used by downloads", |cx| yt_core::downloads::size_text(cx.views.store.downloads.bytes())),
-            Info("Free for downloads", |cx| {
-                let usb = cx.views.store.settings.download_usb;
-                crate::downloads::free(usb).map_or_else(|| crate::i18n::tr(if usb { "No USB drive" } else { "Unknown" }).to_string(), yt_core::downloads::size_text)
+            Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
+            Opt("Motion", |s| s.motion.clone(), |s, d| cycle_str(crate::motion::LEVELS, &mut s.motion, d)),
+            Action("Edit screen", |fx| {
+                super::browse::edit::ask(None);
+                fx.push(Fx::Nav(NavOp::PopToArg(YtArg::Browse)));
             }),
-            Action("Delete all downloads", |fx| fx.push(Fx::Nav(NavOp::Present(YtArg::DownloadsClear)))),
+            Opt("Interface language", |s| language_name(&s.ui_language), |s, d| {
+                let l = crate::i18n::picker_languages();
+                let i = l.iter().position(|x| *x == s.ui_language).unwrap_or(0) as i32;
+                s.ui_language = l[((i + d).rem_euclid(l.len() as i32)) as usize].into();
+            }),
+            Opt("Content country", |s| crate::settings::country_name(&s.content_country), |s, d| {
+                cycle_str(&country_codes(), &mut s.content_country, d);
+            }),
+            Opt("Clock on the home screen", |s| on_off(s.clock_on_pages), |s, _| s.clock_on_pages = !s.clock_on_pages),
+            Opt("24-hour clock", |s| on_off(s.time_24h), |s, _| s.time_24h = !s.time_24h),
+            Opt("Festive logos", |s| on_off(s.festive_logos), |s, _| s.festive_logos = !s.festive_logos),
         ],
-        SettingsPage::Player => vec![
+        SettingsPage::Feed => nodes![
+            Action("Edit screen", |fx| {
+                super::browse::edit::ask(None);
+                fx.push(Fx::Nav(NavOp::PopToArg(YtArg::Browse)));
+            }),
+            Page("Tabs", SettingsPage::Tabs),
+            Opt("Start in", |s| s.boot_label(), |s, d| s.step_boot(d)),
+            Opt("Hide tab labels", |s| on_off(s.hide_tab_labels), |s, _| s.hide_tab_labels = !s.hide_tab_labels),
+            Opt("Notifications bell", |s| on_off(s.sections.iter().any(|k| k == BELL)), |s, _| {
+                if let Some(i) = s.sections.iter().position(|k| k == BELL) {
+                    s.sections.remove(i);
+                } else {
+                    s.sections.push(BELL.into());
+                }
+            }),
+            Opt("Continue watching on Home", |s| on_off(s.continue_watching_home), |s, _| s.continue_watching_home = !s.continue_watching_home),
+            Opt("Play a preview of the focused video", |s| on_off(s.video_previews), |s, _| s.video_previews = !s.video_previews),
+            Fold("Video cards", |_| String::new()).open_with(nodes![
+                Opt("Card size", |s| match s.card_columns { 3 => "large".into(), 5 => "small".into(), _ => "medium".into() }, |s, d| {
+                    s.card_columns = cycle(&[3u8, 4, 5], s.card_columns, d)
+                }),
+                Opt("Titles under thumbnails", |s| on_off(s.titles_under), |s, _| s.titles_under = !s.titles_under),
+                Opt("Thumbnail picture", |s| crate::settings::thumbnail_frame_label(&s.thumbnail_frame).into(), |s, d| {
+                    cycle_str(crate::settings::THUMBNAIL_FRAMES, &mut s.thumbnail_frame, d)
+                }),
+                Opt("Original video titles", |s| on_off(s.original_titles), |s, _| s.original_titles = !s.original_titles),
+            ]),
+            Page("Card menu", SettingsPage::CardMenu),
+            Fold("Lists of videos", |_| String::new()).open_with(nodes![
+                Opt("Video length on Home and Subscriptions", |s| crate::length::label(&s.video_length).into(), |s, d| cycle_str(crate::length::ALL, &mut s.video_length, d)),
+                Opt("Remember position in Subscriptions", |s| on_off(s.remember_subs_position), |s, _| s.remember_subs_position = !s.remember_subs_position),
+                Opt("Channels sorting", |s| (if s.channels_alphabetical { "Alphabetically" } else { "Last viewed" }).into(), |s, _| {
+                    s.channels_alphabetical = !s.channels_alphabetical
+                }),
+            ]),
+            Opt("Recommendations on the TV's Home", |s| on_off(s.home_recommendations), |s, _| {
+                s.home_recommendations = !s.home_recommendations
+            }).with(s.home_recommendations, nodes![
+                Opt("The TV Home row shows", |s| s.home_row_label(), |s, d| s.step_home_row_source(d)),
+            ]),
+        ],
+        SettingsPage::Player => nodes![
             Page("Player buttons", SettingsPage::Buttons),
             Opt("OK button during playback", |s| s.ok_action.label().into(), |s, d| s.ok_action = cycle(OkAction::ALL, s.ok_action, d)),
-            Opt("Hide controls after", |s| if s.hud_timeout_secs == 0 { "Never".into() } else { secs_label(s.hud_timeout_secs) }, |s, d| {
-                s.hud_timeout_secs = cycle(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], s.hud_timeout_secs, d)
-            }),
-            Opt("Seek step", |s| secs_label(s.seek_step_secs), |s, d| s.seek_step_secs = cycle(&[1, 2, 3, 5, 7, 10, 15, 20, 30, 60], s.seek_step_secs, d)),
-            Opt("Confirm seeking with OK", |s| on_off(s.seek_confirm), |s, _| s.seek_confirm = !s.seek_confirm),
-            Opt("Seek with number keys", |s| on_off(s.seek_number_keys), |s, _| s.seek_number_keys = !s.seek_number_keys),
-            Opt("Time in the controls", |s| s.controls_time.label().into(), |s, d| s.controls_time = cycle(ControlsTime::ALL, s.controls_time, d)),
-            Opt("Clock in player", |s| on_off(s.show_clock), |s, _| s.show_clock = !s.show_clock),
-            Opt("Most replayed graph above the seek bar", |s| on_off(s.most_replayed), |s, _| s.most_replayed = !s.most_replayed),
-            Opt("Show the chapter's name", |s| on_off(s.chapter_notification), |s, _| s.chapter_notification = !s.chapter_notification),
-            Opt("Show the controls when the next video starts", |s| on_off(s.hud_on_next_video), |s, _| s.hud_on_next_video = !s.hud_on_next_video),
-            Opt("Leave the player with a double BACK", |s| on_off(s.double_back_exit), |s, _| s.double_back_exit = !s.double_back_exit),
+            Fold("Seeking", |s| secs_label(s.seek_step_secs)).open_with(nodes![
+                Opt("Seek step", |s| secs_label(s.seek_step_secs), |s, d| s.seek_step_secs = cycle(&[1, 2, 3, 5, 7, 10, 15, 20, 30, 60], s.seek_step_secs, d)),
+                Opt("Confirm seeking with OK", |s| on_off(s.seek_confirm), |s, _| s.seek_confirm = !s.seek_confirm),
+                Opt("Seek with number keys", |s| on_off(s.seek_number_keys), |s, _| s.seek_number_keys = !s.seek_number_keys),
+                Opt("Most replayed graph", |s| on_off(s.most_replayed), |s, _| s.most_replayed = !s.most_replayed),
+            ]),
+            Fold("On the player's screen", |_| String::new()).open_with(nodes![
+                Opt("Hide controls after", |s| if s.hud_timeout_secs == 0 { "Never".into() } else { secs_label(s.hud_timeout_secs) }, |s, d| {
+                    s.hud_timeout_secs = cycle(&[0, 1, 2, 3, 4, 5, 7, 10, 15], s.hud_timeout_secs, d)
+                }),
+                Opt("Show the controls when the next video starts", |s| on_off(s.hud_on_next_video), |s, _| s.hud_on_next_video = !s.hud_on_next_video),
+                Opt("Time in the controls", |s| s.controls_time.label().into(), |s, d| s.controls_time = cycle(ControlsTime::ALL, s.controls_time, d)),
+                Opt("Clock in player", |s| on_off(s.show_clock), |s, _| s.show_clock = !s.show_clock),
+                Opt("Show the chapter's name", |s| on_off(s.chapter_notification), |s, _| s.chapter_notification = !s.chapter_notification),
+                Opt("Video details", |s| on_off(s.video_details), |s, _| s.video_details = !s.video_details),
+            ]),
             Opt("Mini player", |s| on_off(s.mini_player), |s, _| s.mini_player = !s.mini_player),
             Opt("Live chat in live streams", |s| on_off(s.live_chat), |s, _| s.live_chat = !s.live_chat),
             Opt("Ambient mode", |s| on_off(s.ambient_mode), |s, _| s.ambient_mode = !s.ambient_mode),
-            Opt("Screen dimming amount", |s| format!("{} %", s.screen_off_dimming), |s, d| {
-                s.screen_off_dimming = cycle(crate::settings::DIM_PERCENTS, s.screen_off_dimming, d)
-            }),
-            Opt("Screen dimming timeout", |s| crate::settings::dim_timeout_label(s.screen_off_timeout_secs), |s, d| {
-                s.screen_off_timeout_secs = cycle(crate::settings::DIM_TIMEOUTS, s.screen_off_timeout_secs, d)
-            }),
-            Opt("Video details", |s| on_off(s.video_details), |s, _| s.video_details = !s.video_details),
+            Fold("Screen dimming", |s| format!("{} %", s.screen_off_dimming)).open_with(nodes![
+                Opt("Screen dimming amount", |s| format!("{} %", s.screen_off_dimming), |s, d| {
+                    s.screen_off_dimming = cycle(crate::settings::DIM_PERCENTS, s.screen_off_dimming, d)
+                }),
+                Opt("Screen dimming timeout", |s| crate::settings::dim_timeout_label(s.screen_off_timeout_secs), |s, d| {
+                    s.screen_off_timeout_secs = cycle(crate::settings::DIM_TIMEOUTS, s.screen_off_timeout_secs, d)
+                }),
+            ]),
+            Opt("Leave the player with a double BACK", |s| on_off(s.double_back_exit), |s, _| s.double_back_exit = !s.double_back_exit),
         ],
-        SettingsPage::Playback => vec![
-            Opt("Maximum quality", |s| format!("{}p", s.max_height), |s, d| s.max_height = cycle(&[480, 720, 1080, 1440, 2160], s.max_height, d)),
-            Opt("Start quality (minimum)", |s| format!("{}p", s.min_height), |s, d| s.min_height = cycle(&[144, 360, 480, 720, 1080], s.min_height, d)),
-            Opt(
-                "Preferred codec",
-                |s| match s.codec {
-                    Codec::Avc => "H.264 (AVC)".into(),
-                    Codec::Vp9 => "VP9".into(),
-                    Codec::Av1 => "AV1".into(),
-                },
-                |s, d| s.codec = cycle(&[Codec::Avc, Codec::Vp9, Codec::Av1], s.codec, d),
-            ),
-            Opt("HDR", |s| on_off(s.hdr), |s, _| s.hdr = !s.hdr),
-            Opt("Fast video start", |s| on_off(s.fast_start), |s, _| s.fast_start = !s.fast_start),
-            Opt("Playback engine", |s| if s.engine == "auto" { "4K / VP9 / AV1 (engine B)".into() } else { "System player".into() }, |s, _| {
-                s.engine = if s.engine == "auto" { "system".into() } else { "auto".into() }
-            }),
+        SettingsPage::Playback => nodes![
             Opt("When a video ends", |s| s.playback_mode.label().into(), |s, d| s.playback_mode = cycle(PlaybackMode::ALL, s.playback_mode, d)),
+            Opt("When a Watch later video ends", |s| match s.watch_later_ended.as_str() {
+                crate::watch_later::ASK => "Ask".into(),
+                crate::watch_later::REMOVE => "Remove it".into(),
+                _ => "Keep it".into(),
+            }, |s, d| cycle_str(crate::watch_later::CHOICES, &mut s.watch_later_ended, d)),
             Opt("Default speed", |s| format!("{}x", s.speed), |s, d| {
                 let i = crate::settings::speed_index(s.speed) as i32;
                 s.speed = SPEEDS[((i + d).rem_euclid(SPEEDS.len() as i32)) as usize];
             }),
             Opt("Remember speed", |s| s.remember_speed.label().into(), |s, d| s.remember_speed = cycle(RememberSpeed::ALL, s.remember_speed, d)),
-            Opt("Resume where you left off", |s| on_off(s.resume_playback), |s, _| s.resume_playback = !s.resume_playback),
-            Opt("Resume short videos (under 5 minutes)", |s| on_off(s.resume_short_videos), |s, _| s.resume_short_videos = !s.resume_short_videos),
-            Opt("Remember live stream position", |s| on_off(s.resume_live), |s, _| s.resume_live = !s.resume_live),
+            Opt("Resume where you left off", |s| on_off(s.resume_playback), |s, _| s.resume_playback = !s.resume_playback).with(s.resume_playback, nodes![
+                Opt("Resume short videos (under 5 minutes)", |s| on_off(s.resume_short_videos), |s, _| s.resume_short_videos = !s.resume_short_videos),
+                Opt("Remember live stream position", |s| on_off(s.resume_live), |s, _| s.resume_live = !s.resume_live),
+            ]),
             Opt("Keep up with live", |s| on_off(s.keep_live), |s, _| s.keep_live = !s.keep_live),
             Opt("Loop Shorts", |s| on_off(s.loop_shorts), |s, _| s.loop_shorts = !s.loop_shorts),
             Opt("Keep Play next after closing", |s| on_off(s.keep_play_next), |s, _| s.keep_play_next = !s.keep_play_next),
+        ],
+        SettingsPage::Quality => nodes![
+            Opt("Maximum quality", |s| format!("{}p", s.max_height), |s, d| s.max_height = cycle(&[480, 720, 1080, 1440, 2160], s.max_height, d)),
+            Opt("Lowest quality at the start", |s| format!("{}p", s.min_height), |s, d| s.min_height = cycle(&[144, 360, 480, 720, 1080], s.min_height, d)),
+            Opt("Fast video start", |s| on_off(s.fast_start), |s, _| s.fast_start = !s.fast_start),
+            Opt("HDR", |s| on_off(s.hdr), |s, _| s.hdr = !s.hdr),
             Opt("Preferred audio language", |s| if s.audio_language.is_empty() { "Original".into() } else { language_name(&s.audio_language) }, |s, d| {
                 let mut l = vec![""];
                 l.extend(language_codes());
                 cycle_lang(&l, &mut s.audio_language, d);
             }),
-            Opt("Audio only", |s| on_off(s.audio_only), |s, _| s.audio_only = !s.audio_only),
             Opt("Same volume for every video", |s| on_off(s.same_volume), |s, _| s.same_volume = !s.same_volume),
+            Opt("Audio only", |s| on_off(s.audio_only), |s, _| s.audio_only = !s.audio_only),
             Opt("Audio delay", |s| format!("{:+} ms", s.audio_delay_ms).replace("+0 ms", "0 ms"), |s, d| {
                 let steps: Vec<i32> = (-10..=10).map(|i| i * 50).collect();
                 s.audio_delay_ms = cycle(&steps, s.audio_delay_ms, d)
             }),
+            Fold("If videos stutter or do not play", |_| String::new()).open_with(nodes![
+                Opt("Playback engine", |s| if s.engine == "auto" { "Automatic".into() } else { "The TV's own player".into() }, |s, _| {
+                    s.engine = if s.engine == "auto" { "system".into() } else { "auto".into() }
+                }),
+                Opt(
+                    "Preferred codec",
+                    |s| match s.codec {
+                        Codec::Avc => "H.264 (AVC)".into(),
+                        Codec::Vp9 => "VP9".into(),
+                        Codec::Av1 => "AV1".into(),
+                    },
+                    |s, d| s.codec = cycle(&[Codec::Avc, Codec::Vp9, Codec::Av1], s.codec, d),
+                ),
+            ]),
         ],
-        SettingsPage::Subtitles => vec![
+        SettingsPage::Subtitles => nodes![
             Opt("Subtitles", |s| on_off(s.subtitles), |s, _| s.subtitles = !s.subtitles),
             Opt(
                 "Language",
@@ -605,171 +808,277 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                 l.extend(language_codes());
                 cycle_lang(&l, &mut s.subtitle_second, d);
             }),
-            Opt("Hold OK on the player's Subtitles button for the languages", |s| on_off(s.subtitle_hold), |s, _| s.subtitle_hold = !s.subtitle_hold),
-            Opt("Subtitles per channel", |s| on_off(s.subtitles_per_channel), |s, _| s.subtitles_per_channel = !s.subtitles_per_channel),
             Opt("Auto-translate when missing", |s| on_off(s.subtitle_auto_translate), |s, _| s.subtitle_auto_translate = !s.subtitle_auto_translate),
-            Opt("Size", |s| s.subtitle_size.to_string(), |s, d| s.subtitle_size = cycle(&[32, 38, 44, 52, 60, 72], s.subtitle_size, d)),
-            Opt(SUBTITLE_COLOUR, |s| s.subtitle_color.clone(), |s, d| {
-                const C: &[&str] = &["white", "light gray", "gray", "dark gray", "yellow", "light yellow", "cyan", "green", "orange", "pink"];
-                let i = C.iter().position(|c| *c == s.subtitle_color).unwrap_or(0) as i32;
-                s.subtitle_color = C[((i + d).rem_euclid(C.len() as i32)) as usize].into();
-            }),
-            Opt("Font", |s| s.subtitle_font.clone(), |s, d| {
-                const F: &[&str] = &["default", "sans", "serif", "mono", "roboto"];
-                let i = F.iter().position(|x| *x == s.subtitle_font).unwrap_or(0) as i32;
-                s.subtitle_font = F[((i + d).rem_euclid(F.len() as i32)) as usize].into();
-            }),
-            Opt("Bold", |s| on_off(s.subtitle_bold), |s, _| s.subtitle_bold = !s.subtitle_bold),
-            Opt("Style", |s| s.subtitle_style.clone(), |s, d| {
-                const T: &[&str] = &["outline", "shadow", "box"];
-                let i = T.iter().position(|x| *x == s.subtitle_style).unwrap_or(0) as i32;
-                s.subtitle_style = T[((i + d).rem_euclid(T.len() as i32)) as usize].into();
-            }),
-            Opt("Position from bottom", |s| format!("{} {}", s.subtitle_bottom_offset, crate::i18n::tr("pixels")), |s, d| s.subtitle_bottom_offset = cycle(&[40, 90, 140, 200], s.subtitle_bottom_offset, d)),
+            Opt("Subtitles per channel", |s| on_off(s.subtitles_per_channel), |s, _| s.subtitles_per_channel = !s.subtitles_per_channel),
+            Fold("How subtitles look", |_| String::new()).open_with(nodes![
+                Opt("Size", |s| s.subtitle_size.to_string(), |s, d| s.subtitle_size = cycle(&[32, 38, 44, 52, 60, 72], s.subtitle_size, d)),
+                Opt(SUBTITLE_COLOUR, |s| s.subtitle_color.clone(), |s, d| {
+                    const C: &[&str] = &["white", "light gray", "gray", "dark gray", "yellow", "light yellow", "cyan", "green", "orange", "pink"];
+                    let i = C.iter().position(|c| *c == s.subtitle_color).unwrap_or(0) as i32;
+                    s.subtitle_color = C[((i + d).rem_euclid(C.len() as i32)) as usize].into();
+                }),
+                Opt("Font", |s| s.subtitle_font.clone(), |s, d| {
+                    const F: &[&str] = &["default", "sans", "serif", "mono", "roboto"];
+                    let i = F.iter().position(|x| *x == s.subtitle_font).unwrap_or(0) as i32;
+                    s.subtitle_font = F[((i + d).rem_euclid(F.len() as i32)) as usize].into();
+                }),
+                Opt("Bold", |s| on_off(s.subtitle_bold), |s, _| s.subtitle_bold = !s.subtitle_bold),
+                Opt("Style", |s| s.subtitle_style.clone(), |s, d| {
+                    const T: &[&str] = &["outline", "shadow", "box"];
+                    let i = T.iter().position(|x| *x == s.subtitle_style).unwrap_or(0) as i32;
+                    s.subtitle_style = T[((i + d).rem_euclid(T.len() as i32)) as usize].into();
+                }),
+                Opt("Position from bottom", |s| format!("{} {}", s.subtitle_bottom_offset, crate::i18n::tr("pixels")), |s, d| s.subtitle_bottom_offset = cycle(&[40, 90, 140, 200], s.subtitle_bottom_offset, d)),
+            ]),
+            Opt("Hold OK on Subtitles for the languages", |s| on_off(s.subtitle_hold), |s, _| s.subtitle_hold = !s.subtitle_hold),
         ],
-        SettingsPage::SponsorBlock => vec![
-            Opt("SponsorBlock", |s| on_off(s.sponsorblock), |s, _| s.sponsorblock = !s.sponsorblock),
-            Opt("Sponsor", |s| sb(s.sb_sponsor), |s, d| s.sb_sponsor = cycle(SB, s.sb_sponsor, d)),
-            Opt("Self-promotion", |s| sb(s.sb_selfpromo), |s, d| s.sb_selfpromo = cycle(SB, s.sb_selfpromo, d)),
-            Opt("Interaction reminder", |s| sb(s.sb_interaction), |s, d| s.sb_interaction = cycle(SB, s.sb_interaction, d)),
-            Opt("Intro", |s| sb(s.sb_intro), |s, d| s.sb_intro = cycle(SB, s.sb_intro, d)),
-            Opt("Outro / endcards", |s| sb(s.sb_outro), |s, d| s.sb_outro = cycle(SB, s.sb_outro, d)),
-            Opt("Preview / recap", |s| sb(s.sb_preview), |s, d| s.sb_preview = cycle(SB, s.sb_preview, d)),
-            Opt("Non-music section", |s| sb(s.sb_music_offtopic), |s, d| s.sb_music_offtopic = cycle(SB, s.sb_music_offtopic, d)),
-            Opt("Filler", |s| sb(s.sb_filler), |s, d| s.sb_filler = cycle(SB, s.sb_filler, d)),
-            Opt("Highlight", |s| sb(s.sb_highlight), |s, d| s.sb_highlight = cycle(SB, s.sb_highlight, d)),
-            Page("Colours on the seek bar", SettingsPage::Markers),
-            Page("Channels without SponsorBlock", SettingsPage::Excluded),
-            Opt("Skip message stays for", |s| secs_label(s.sb_notice_secs), |s, d| s.sb_notice_secs = cycle(&[2, 3, 4, 5, 6, 8, 10, 15], s.sb_notice_secs, d)),
-            Opt("Go back with OK after a skip", |s| on_off(s.sb_unskip), |s, _| s.sb_unskip = !s.sb_unskip),
-            Opt("Skip each segment only once", |s| on_off(s.sb_skip_once), |s, _| s.sb_skip_once = !s.sb_skip_once),
-            Opt("Ignore short segments", |s| crate::settings::ms_label(s.sb_min_segment_ms), |s, d| {
-                let l: Vec<u32> = (0..=40).map(|i| i * 500).collect();
-                s.sb_min_segment_ms = cycle(&l, s.sb_min_segment_ms, d);
-            }),
-            Opt("Use the alternative server", |s| on_off(s.sb_alt_server), |s, _| s.sb_alt_server = !s.sb_alt_server),
+        SettingsPage::SponsorBlock => nodes![
+            Opt("SponsorBlock", |s| on_off(s.sponsorblock), |s, _| s.sponsorblock = !s.sponsorblock).with(s.sponsorblock, nodes![
+                Fold("What to skip", |s| {
+                    let all = [s.sb_sponsor, s.sb_selfpromo, s.sb_interaction, s.sb_intro, s.sb_outro, s.sb_preview, s.sb_music_offtopic, s.sb_filler, s.sb_highlight];
+                    switched_on(&all.map(|a| a != SbAction::Off))
+                }).open_with(nodes![
+                    Opt("Sponsor", |s| sb(s.sb_sponsor), |s, d| s.sb_sponsor = cycle(SB, s.sb_sponsor, d)),
+                    Opt("Self-promotion", |s| sb(s.sb_selfpromo), |s, d| s.sb_selfpromo = cycle(SB, s.sb_selfpromo, d)),
+                    Opt("Interaction reminder", |s| sb(s.sb_interaction), |s, d| s.sb_interaction = cycle(SB, s.sb_interaction, d)),
+                    Opt("Intro", |s| sb(s.sb_intro), |s, d| s.sb_intro = cycle(SB, s.sb_intro, d)),
+                    Opt("Outro / endcards", |s| sb(s.sb_outro), |s, d| s.sb_outro = cycle(SB, s.sb_outro, d)),
+                    Opt("Preview / recap", |s| sb(s.sb_preview), |s, d| s.sb_preview = cycle(SB, s.sb_preview, d)),
+                    Opt("Non-music section", |s| sb(s.sb_music_offtopic), |s, d| s.sb_music_offtopic = cycle(SB, s.sb_music_offtopic, d)),
+                    Opt("Filler", |s| sb(s.sb_filler), |s, d| s.sb_filler = cycle(SB, s.sb_filler, d)),
+                    Opt("Highlight", |s| sb(s.sb_highlight), |s, d| s.sb_highlight = cycle(SB, s.sb_highlight, d)),
+                ]),
+                Fold("How it skips", |_| String::new()).open_with(nodes![
+                    Opt("Skip message stays for", |s| secs_label(s.sb_notice_secs), |s, d| s.sb_notice_secs = cycle(&[2, 3, 4, 5, 6, 8, 10, 15], s.sb_notice_secs, d)),
+                    Opt("Go back with OK after a skip", |s| on_off(s.sb_unskip), |s, _| s.sb_unskip = !s.sb_unskip),
+                    Opt("Skip each segment only once", |s| on_off(s.sb_skip_once), |s, _| s.sb_skip_once = !s.sb_skip_once),
+                    Opt("Ignore short segments", |s| crate::settings::ms_label(s.sb_min_segment_ms), |s, d| {
+                        let l = [0, 500, 1000, 1500, 2000, 3000, 4000, 5000, 7000, 10_000, 15_000, 20_000];
+                        s.sb_min_segment_ms = cycle(&l, s.sb_min_segment_ms, d);
+                    }),
+                    Opt("Use the alternative server", |s| on_off(s.sb_alt_server), |s, _| s.sb_alt_server = !s.sb_alt_server),
+                ]),
+                Page("Colours on the seek bar", SettingsPage::Markers),
+                Page("Channels without SponsorBlock", SettingsPage::Excluded),
+            ]),
             Opt("Paid promotion notice", |s| on_off(s.sb_paid_notice), |s, _| s.sb_paid_notice = !s.sb_paid_notice),
             Opt("DeArrow titles", |s| on_off(s.dearrow_titles), |s, _| s.dearrow_titles = !s.dearrow_titles),
-            Opt("DeArrow thumbnails", |s| on_off(s.dearrow_thumbnails), |s, _| s.dearrow_thumbnails = !s.dearrow_thumbnails),
-            Opt("Fallback thumbnail when DeArrow has none", |s| crate::settings::thumbnail_frame_label(&s.dearrow_fallback).into(), |s, d| {
-                cycle_str(crate::settings::THUMBNAIL_FRAMES, &mut s.dearrow_fallback, d)
-            }),
+            Opt("DeArrow thumbnails", |s| on_off(s.dearrow_thumbnails), |s, _| s.dearrow_thumbnails = !s.dearrow_thumbnails).with(s.dearrow_thumbnails, nodes![
+                Opt("Fallback thumbnail when DeArrow has none", |s| crate::settings::thumbnail_frame_label(&s.dearrow_fallback).into(), |s, d| {
+                    cycle_str(crate::settings::THUMBNAIL_FRAMES, &mut s.dearrow_fallback, d)
+                }),
+            ]),
             Opt("Return YouTube Dislike", |s| on_off(s.return_dislikes), |s, _| s.return_dislikes = !s.return_dislikes),
         ],
-        SettingsPage::Content => vec![
-            Opt("Hide AI channels (AiSList)", |s| on_off(s.hide_ai_channels), |s, _| s.hide_ai_channels = !s.hide_ai_channels),
-            Info("AI videos hidden so far", |_| ui::full_count(crate::ai_channels::hidden_count())),
-            Opt("Hide Shorts everywhere", |s| on_off(s.hide_shorts_everywhere), |s, _| s.hide_shorts_everywhere = !s.hide_shorts_everywhere),
-            Opt("Hide Shorts on Home", |s| on_off(s.hide_shorts_home), |s, _| s.hide_shorts_home = !s.hide_shorts_home),
-            Opt("Hide Shorts in Subscriptions", |s| on_off(s.hide_shorts_subscriptions), |s, _| s.hide_shorts_subscriptions = !s.hide_shorts_subscriptions),
-            Opt("Hide Shorts in Search", |s| on_off(s.hide_shorts_search), |s, _| s.hide_shorts_search = !s.hide_shorts_search),
-            Opt("Hide Shorts in History", |s| on_off(s.hide_shorts_history), |s, _| s.hide_shorts_history = !s.hide_shorts_history),
-            Opt("Hide Shorts on channel pages", |s| on_off(s.hide_shorts_channels), |s, _| s.hide_shorts_channels = !s.hide_shorts_channels),
-            Opt("Hide watched videos on Home", |s| on_off(s.hide_watched_home), |s, _| s.hide_watched_home = !s.hide_watched_home),
-            Opt("Hide watched videos in Subscriptions", |s| on_off(s.hide_watched_subscriptions), |s, _| {
-                s.hide_watched_subscriptions = !s.hide_watched_subscriptions
-            }),
-            Opt("Hide watched videos in Notifications", |s| on_off(s.hide_watched_notifications), |s, _| {
-                s.hide_watched_notifications = !s.hide_watched_notifications
-            }),
-            Opt("Hide watched videos in Watch later", |s| on_off(s.hide_watched_watch_later), |s, _| {
-                s.hide_watched_watch_later = !s.hide_watched_watch_later
-            }),
-            Opt("When a Watch later video ends", |s| match s.watch_later_ended.as_str() {
-                crate::watch_later::ASK => "Ask".into(),
-                crate::watch_later::REMOVE => "Remove it".into(),
-                _ => "Keep it".into(),
-            }, |s, d| cycle_str(crate::watch_later::CHOICES, &mut s.watch_later_ended, d)),
-            Opt("Hide upcoming streams on Home", |s| on_off(s.hide_upcoming_home), |s, _| s.hide_upcoming_home = !s.hide_upcoming_home),
-            Opt("Hide upcoming streams in Subscriptions", |s| on_off(s.hide_upcoming_subscriptions), |s, _| {
-                s.hide_upcoming_subscriptions = !s.hide_upcoming_subscriptions
-            }),
-            Opt("Hide upcoming streams on channel pages", |s| on_off(s.hide_upcoming_channels), |s, _| s.hide_upcoming_channels = !s.hide_upcoming_channels),
-            Opt("Hide streams in Subscriptions", |s| on_off(s.hide_streams_subscriptions), |s, _| s.hide_streams_subscriptions = !s.hide_streams_subscriptions),
+        SettingsPage::Content => nodes![
+            Fold("Hide Shorts", |s| {
+                if s.hide_shorts_everywhere {
+                    return "Everywhere".into();
+                }
+                switched_on(&[s.hide_shorts_home, s.hide_shorts_subscriptions, s.hide_shorts_search, s.hide_shorts_history, s.hide_shorts_channels])
+            }).open_with(nodes![
+                Opt("Hide Shorts everywhere", |s| on_off(s.hide_shorts_everywhere), |s, _| s.hide_shorts_everywhere = !s.hide_shorts_everywhere).with(!s.hide_shorts_everywhere, nodes![
+                    Opt("Hide Shorts on Home", |s| on_off(s.hide_shorts_home), |s, _| s.hide_shorts_home = !s.hide_shorts_home),
+                    Opt("Hide Shorts in Subscriptions", |s| on_off(s.hide_shorts_subscriptions), |s, _| s.hide_shorts_subscriptions = !s.hide_shorts_subscriptions),
+                    Opt("Hide Shorts in Search", |s| on_off(s.hide_shorts_search), |s, _| s.hide_shorts_search = !s.hide_shorts_search),
+                    Opt("Hide Shorts in History", |s| on_off(s.hide_shorts_history), |s, _| s.hide_shorts_history = !s.hide_shorts_history),
+                    Opt("Hide Shorts on channel pages", |s| on_off(s.hide_shorts_channels), |s, _| s.hide_shorts_channels = !s.hide_shorts_channels),
+                ]),
+            ]),
+            Fold("Hide watched videos", |s| {
+                switched_on(&[s.hide_watched_home, s.hide_watched_subscriptions, s.hide_watched_notifications, s.hide_watched_watch_later])
+            }).open_with(nodes![
+                Opt("Hide watched videos on Home", |s| on_off(s.hide_watched_home), |s, _| s.hide_watched_home = !s.hide_watched_home),
+                Opt("Hide watched videos in Subscriptions", |s| on_off(s.hide_watched_subscriptions), |s, _| {
+                    s.hide_watched_subscriptions = !s.hide_watched_subscriptions
+                }),
+                Opt("Hide watched videos in Notifications", |s| on_off(s.hide_watched_notifications), |s, _| {
+                    s.hide_watched_notifications = !s.hide_watched_notifications
+                }),
+                Opt("Hide watched videos in Watch later", |s| on_off(s.hide_watched_watch_later), |s, _| {
+                    s.hide_watched_watch_later = !s.hide_watched_watch_later
+                }),
+            ]),
+            Fold("Hide live streams", |s| {
+                switched_on(&[s.hide_upcoming_home, s.hide_upcoming_subscriptions, s.hide_upcoming_channels, s.hide_streams_subscriptions])
+            }).open_with(nodes![
+                Opt("Hide upcoming streams on Home", |s| on_off(s.hide_upcoming_home), |s, _| s.hide_upcoming_home = !s.hide_upcoming_home),
+                Opt("Hide upcoming streams in Subscriptions", |s| on_off(s.hide_upcoming_subscriptions), |s, _| {
+                    s.hide_upcoming_subscriptions = !s.hide_upcoming_subscriptions
+                }),
+                Opt("Hide upcoming streams on channel pages", |s| on_off(s.hide_upcoming_channels), |s, _| s.hide_upcoming_channels = !s.hide_upcoming_channels),
+                Opt("Hide streams in Subscriptions", |s| on_off(s.hide_streams_subscriptions), |s, _| s.hide_streams_subscriptions = !s.hide_streams_subscriptions),
+            ]),
             Opt("Hide mixes", |s| on_off(s.hide_mixes), |s, _| s.hide_mixes = !s.hide_mixes),
             Opt("Hide members-only videos", |s| on_off(s.hide_members_only), |s, _| s.hide_members_only = !s.hide_members_only),
+            Opt("Hide AI channels (AiSList)", |s| on_off(s.hide_ai_channels), |s, _| s.hide_ai_channels = !s.hide_ai_channels).with(s.hide_ai_channels, nodes![
+                Info("AI videos hidden so far", |_| ui::full_count(crate::ai_channels::hidden_count())),
+            ]),
             Page("Blocked channels", SettingsPage::Blocked),
             Page("Blocked words", SettingsPage::Words),
             Opt("Watch history", |s| match s.watch_history.as_str() { "on" => "On".into(), "off" => "Off".into(), _ => "Automatic".into() }, |s, d| {
                 cycle_str(&["auto", "on", "off"], &mut s.watch_history, d)
             }),
-            // Switched off, the searches made so far are forgotten (in the host, where the change
-            // is applied: an option's `change` must not do anything but change the settings, as
-            // this screen also runs it on copies to list the option's values).
-            Opt("Search history", |s| on_off(s.search_history), |s, _| s.search_history = !s.search_history),
-            Action("Clear search history", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::ClearSearchHistory)))),
-            Action("Import channel groups from USB", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::ImportGroups)))),
-            Opt("Child mode (no search, no comments)", |s| on_off(s.child_mode), |s, _| s.child_mode = !s.child_mode),
-            Opt("Approved channels only", |s| on_off(s.approved_only), |s, _| s.approved_only = !s.approved_only),
-            Page("Approved channels", SettingsPage::Approved),
-            Opt("Daily watch limit", |s| crate::watch_limit::label(s.watch_limit_mins), |s, d| s.watch_limit_mins = cycle(crate::watch_limit::CHOICES, s.watch_limit_mins, d)),
-            Info("Watched today", |cx| crate::i18n::tr("{} min").replace("{}", &cx.views.store.watched_today.to_string())),
-            Action("Set settings PIN", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::Pin(crate::host::PinPurpose::Set))))),
+            Opt("Search history", |s| on_off(s.search_history), |s, _| s.search_history = !s.search_history).with(s.search_history, nodes![
+                Ask("Clear search history", "Clear it", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::ClearSearchHistory)))),
+            ]),
+        ],
+        SettingsPage::Downloads => nodes![
+            Opt("Download quality", |s| if s.download_quality == 0 { "Ask each time".into() } else { format!("{}p", s.download_quality) }, |s, d| {
+                let all: Vec<u32> = std::iter::once(0).chain(crate::downloads::QUALITIES.into_iter().filter(|q| *q <= crate::downloads::max_height())).collect();
+                s.download_quality = cycle(&all, s.download_quality, d)
+            }),
+            Opt("Save downloads on", |s| if s.download_usb { "USB drive".into() } else { "This TV".into() }, |s, _| s.download_usb = !s.download_usb),
+            Opt("Download while watching", |s| on_off(s.download_while_watching), |s, _| s.download_while_watching = !s.download_while_watching),
+            // (The page stays without channels: it says how one gets there.)
+            Page("Download new videos of", SettingsPage::AutoDownload).with(!s.auto_channels.is_empty(), nodes![
+                Opt("Quality of new videos", |s| format!("{}p", s.auto_quality), |s, d| {
+                    let all: Vec<u32> = crate::downloads::QUALITIES.into_iter().filter(|q| *q <= crate::downloads::max_height()).collect();
+                    s.auto_quality = cycle(&all, s.auto_quality, d)
+                }),
+                Opt("Kept of each channel", |s| s.auto_keep.to_string(), |s, d| s.auto_keep = cycle(crate::auto_download::KEEP, s.auto_keep, d)),
+            ]),
+            Info("Used by downloads", |cx| yt_core::downloads::size_text(cx.views.store.downloads.bytes())),
+            Info("Free for downloads", |cx| {
+                let usb = cx.views.store.settings.download_usb;
+                crate::downloads::free(usb).map_or_else(|| crate::i18n::tr(if usb { "No USB drive" } else { "Unknown" }).to_string(), yt_core::downloads::size_text)
+            }),
+            Action("Delete all downloads", |fx| fx.push(Fx::Nav(NavOp::Present(YtArg::DownloadsClear)))),
+        ],
+        SettingsPage::Accounts => nodes![
+            Action("Accounts", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::Accounts)))),
+            Action("Sign in with a code", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::SignIn)))),
+            Fold("Starting and switching", |_| String::new()).open_with(nodes![
+                Opt("Ask to sign in at start", |s| on_off(s.ask_sign_in), |s, _| s.ask_sign_in = !s.ask_sign_in),
+                Opt("Ask who's watching at start", |s| on_off(s.ask_who_at_start), |s, _| s.ask_who_at_start = !s.ask_who_at_start),
+                Opt("Switch accounts with one press", |s| on_off(s.account_one_press), |s, _| s.account_one_press = !s.account_one_press),
+                Opt("Hide the guest in the account switcher", |s| on_off(s.hide_guest), |s, _| s.hide_guest = !s.hide_guest),
+            ]),
+            Opt("Child mode", |s| on_off(s.child_mode), |s, _| s.child_mode = !s.child_mode),
+            // Beside child mode, not under it: channels are approved while child mode is off.
+            Opt("Approved channels only", |s| on_off(s.approved_only), |s, _| s.approved_only = !s.approved_only).with(s.approved_only, nodes![
+                Page("Approved channels", SettingsPage::Approved),
+            ]),
+            Opt("Daily watch limit", |s| crate::watch_limit::label(s.watch_limit_mins), |s, d| s.watch_limit_mins = cycle(crate::watch_limit::CHOICES, s.watch_limit_mins, d)).with(s.watch_limit_mins > 0, nodes![
+                Info("Watched today", |cx| crate::i18n::tr("{} min").replace("{}", &cx.views.store.watched_today.to_string())),
+            ]),
+            // The way to take the PIN off comes first, and is gone once it is off: the focus is on
+            // the way to set one then.
             Opt("Settings PIN", |s| (if s.settings_pin.is_empty() { "Off" } else { "On" }).into(), |s, _| s.settings_pin.clear()),
-        ],
-        SettingsPage::Feed => vec![
-            Opt("Continue watching on Home", |s| on_off(s.continue_watching_home), |s, _| s.continue_watching_home = !s.continue_watching_home),
-            Opt("Video length on Home and Subscriptions", |s| crate::length::label(&s.video_length).into(), |s, d| cycle_str(crate::length::ALL, &mut s.video_length, d)),
-            Opt("Remember position in Subscriptions", |s| on_off(s.remember_subs_position), |s, _| s.remember_subs_position = !s.remember_subs_position),
-            Opt("Card size", |s| match s.card_columns { 3 => "large".into(), 5 => "small".into(), _ => "medium".into() }, |s, d| {
-                    s.card_columns = cycle(&[3u8, 4, 5], s.card_columns, d)
-                }),
-            Opt("Titles under thumbnails", |s| on_off(s.titles_under), |s, _| s.titles_under = !s.titles_under),
-            Opt("Original video titles", |s| on_off(s.original_titles), |s, _| s.original_titles = !s.original_titles),
-            Opt("Thumbnail picture", |s| crate::settings::thumbnail_frame_label(&s.thumbnail_frame).into(), |s, d| {
-                    cycle_str(crate::settings::THUMBNAIL_FRAMES, &mut s.thumbnail_frame, d)
-                }),
-            Opt("Play a preview of the focused video", |s| on_off(s.video_previews), |s, _| s.video_previews = !s.video_previews),
-            Page("Card menu", SettingsPage::CardMenu),
-            Opt("Channels sorting", |s| (if s.channels_alphabetical { "Alphabetically" } else { "Last viewed" }).into(), |s, _| {
-                    s.channels_alphabetical = !s.channels_alphabetical
-                }),
-            Opt("Recommendations on the TV's Home", |s| on_off(s.home_recommendations), |s, _| {
-                s.home_recommendations = !s.home_recommendations
+            Action(if s.settings_pin.is_empty() { "Set settings PIN" } else { CHANGE_PIN }, |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::Pin(crate::host::PinPurpose::Set))))),
+            Ask("Sign out", "Sign out", |fx| {
+                fx.push(Fx::App(YtFx::SignOut));
+                fx.push(Fx::App(YtFx::Toast("Signed out".into())));
             }),
-            Opt("The TV Home row shows", |s| s.home_row_label(), |s, d| s.step_home_row_source(d)),
         ],
-        SettingsPage::Interface => {
-            let mut v = vec![
-            Opt(LOOK, |s| s.look.clone(), |s, d| cycle_str(crate::looks::LOOKS, &mut s.look, d)),
-            Opt("Liquid Glass", |s| on_off(s.liquid_glass), |s, _| s.liquid_glass = !s.liquid_glass),
-            Opt("Motion", |s| s.motion.clone(), |s, d| cycle_str(crate::motion::LEVELS, &mut s.motion, d)),
-            Action("Edit screen", |fx| {
-                    super::browse::edit::ask(None);
-                    fx.push(Fx::Nav(NavOp::PopToArg(YtArg::Browse)));
+        SettingsPage::Remote => nodes![
+            Fold("Colour buttons", |_| String::new()).open_with(nodes![
+                Opt("Red button", |s| s.color_keys[0].clone(), |s, d| {
+                    let mini = mini_offered(s);
+                    cycle_key(&mut s.color_keys[0], d, mini)
                 }),
-            Opt("Festive logos", |s| on_off(s.festive_logos), |s, _| s.festive_logos = !s.festive_logos),
-            Opt(ACCENT, |s| s.accent.clone(), |s, d| {
-                const C: &[&str] = &["red", "blue", "green", "purple", "orange"];
-                let i = C.iter().position(|c| *c == s.accent).unwrap_or(0) as i32;
-                s.accent = C[((i + d).rem_euclid(C.len() as i32)) as usize].into();
-            }),
-            Opt(BACKGROUND, |s| s.background_name().into(), |s, d| {
-                    let mut name = s.background_name().to_string();
-                    cycle_str(&ui::BACKGROUNDS.map(|b| b.0), &mut name, d);
-                    s.set_background_name(&name);
+                Opt("Green button", |s| s.color_keys[1].clone(), |s, d| {
+                    let mini = mini_offered(s);
+                    cycle_key(&mut s.color_keys[1], d, mini)
                 }),
-            Opt("Screen size", |s| format!("{}%", s.ui_scale), |s, d| s.ui_scale = cycle(&[100u8, 97, 95, 92, 90], s.ui_scale, d)),
-            Opt("Interface language", |s| language_name(&s.ui_language), |s, d| {
-                    let l = crate::i18n::picker_languages();
-                    let i = l.iter().position(|x| *x == s.ui_language).unwrap_or(0) as i32;
-                    s.ui_language = l[((i + d).rem_euclid(l.len() as i32)) as usize].into();
+                Opt("Yellow button", |s| s.color_keys[2].clone(), |s, d| {
+                    let mini = mini_offered(s);
+                    cycle_key(&mut s.color_keys[2], d, mini)
                 }),
-            Opt("Content country", |s| crate::settings::country_name(&s.content_country), |s, d| {
-                    cycle_str(&country_codes(), &mut s.content_country, d);
+                Opt("Blue button", |s| s.color_keys[3].clone(), |s, d| {
+                    let mini = mini_offered(s);
+                    cycle_key(&mut s.color_keys[3], d, mini)
                 }),
-            Opt("24-hour clock", |s| on_off(s.time_24h), |s, _| s.time_24h = !s.time_24h),
-            Opt("Clock on video lists", |s| on_off(s.clock_on_pages), |s, _| s.clock_on_pages = !s.clock_on_pages),
-            Opt("Blank screen when idle (OLED)", |s| match s.idle_blank_secs {
+            ]),
+            Opt("CH+ / CH- buttons", |s| s.channel_keys.label().into(), |s, d| s.channel_keys = cycle(KeyPair::ALL, s.channel_keys, d)),
+            Opt("Fast-forward / rewind buttons", |s| s.ff_keys.label().into(), |s, d| s.ff_keys = cycle(KeyPair::ALL, s.ff_keys, d)),
+            Opt("Link with TV code (after restart)", |s| on_off(s.lounge_enabled), |s, _| s.lounge_enabled = !s.lounge_enabled).with(s.lounge_enabled, nodes![
+                Info("TV code", |cx| match &cx.views.store.lounge_code {
+                    Some(c) => c.clone(),
+                    None if cx.views.store.settings.lounge_enabled => crate::i18n::tr("getting a code\u{2026}").into(),
+                    None => crate::i18n::tr("off").into(),
+                }),
+                Info("On your phone", |_| crate::i18n::tr("YouTube \u{203A} Cast \u{203A} Link with TV code").into()),
+            ]),
+            Opt("Show in the phone's cast menu (after restart)", |s| on_off(s.dial_enabled), |s, _| s.dial_enabled = !s.dial_enabled),
+            Fold("While a phone is connected", |_| String::new()).open_with(nodes![
+                Opt("Show a message when a phone connects or disconnects", |s| on_off(s.lounge_connect_notice), |s, _| {
+                    s.lounge_connect_notice = !s.lounge_connect_notice
+                }),
+                Opt("Close the player when the phone disconnects", |s| on_off(s.lounge_close_on_disconnect), |s, _| {
+                    s.lounge_close_on_disconnect = !s.lounge_close_on_disconnect
+                }),
+                Opt("No watch history for videos started from the phone", |s| on_off(s.lounge_no_history), |s, _| s.lounge_no_history = !s.lounge_no_history),
+            ]),
+        ],
+        SettingsPage::About => {
+            let mut updates: Vec<Node> = Vec::new();
+            // The experimental app is updated by hand: a new package is installed over it.
+            if !crate::flavor::EXPERIMENTAL {
+                updates.extend(nodes![
+                    Info("Update", |_| update_text()),
+                    Action("Check for updates", |_| crate::update::check_now()),
+                    Opt("Update automatically", |s| on_off(s.auto_update), |s, _| s.auto_update = !s.auto_update),
+                ]);
+            }
+            updates.extend(nodes![
+                Action("What's new", |fx| {
+                    crate::whats_new::taken();
+                    fx.push(Fx::Nav(NavOp::Present(YtArg::WhatsNew)));
+                }),
+                Opt("Show what's new after an update", |s| on_off(s.show_whats_new), |s, _| s.show_whats_new = !s.show_whats_new),
+            ]);
+            let mut v = nodes![
+                Opt("Screen size", |s| format!("{}%", s.ui_scale), |s, d| s.ui_scale = cycle(&[100u8, 97, 95, 92, 90], s.ui_scale, d)),
+                Opt("Blank screen when idle (OLED)", |s| match s.idle_blank_secs {
                     0 => "Off".into(),
                     n if n < 60 => format!("{n} {}", crate::i18n::tr("seconds")),
                     n => format!("{} {}", n / 60, crate::i18n::tr("minutes")),
                 }, |s, d| s.idle_blank_secs = cycle(&[0u32, 30, 120, 300, 600, 1800], s.idle_blank_secs, d)),
-            Opt("Frame meter", |s| on_off(s.frame_meter), |s, _| s.frame_meter = !s.frame_meter),
-            Opt("TV temperature and CPU warnings", |s| on_off(s.tv_warnings), |s, _| s.tv_warnings = !s.tv_warnings),
             ];
-            if s.tv_warnings {
-                v.extend([
+            // Only where the TV has a keyboard to choose (`textin::possible`).
+            if crate::textin::possible() {
+                v.push(Opt("Search keyboard", |s| (if s.tv_keyboard { "The TV's keyboard" } else { "This app's keyboard" }).into(), |s, _| {
+                    s.tv_keyboard = !s.tv_keyboard
+                }).into());
+            }
+            v.extend(nodes![
+                Fold("Network", |_| String::new()).open_with(nodes![
+                    Opt("DNS over HTTPS (after restart)", |s| match s.doh.as_str() {
+                        "cloudflare" => "Cloudflare".into(),
+                        "google" => "Google".into(),
+                        // Quad9 is no longer offered: a saved choice means off.
+                        "quad9" => "off".into(),
+                        o => o.into(),
+                    }, |s, d| {
+                        const D: &[&str] = &["off", "cloudflare", "google"];
+                        let i = D.iter().position(|x| *x == s.doh).unwrap_or(0) as i32;
+                        s.doh = D[((i + d).rem_euclid(D.len() as i32)) as usize].into();
+                    }),
+                    Text("Proxy (after restart)", |s| if s.proxy_url.is_empty() { crate::i18n::tr("none").into() } else { s.proxy_url.clone() }, |s| {
+                        crate::host::NamePurpose::Proxy(s.proxy_url.clone())
+                    }),
+                ]),
+                Fold("Backup", |_| String::new()).open_with(nodes![
+                    Action("Back up settings", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::Backup)))),
+                    Ask("Restore latest backup", "Restore it", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::Restore)))),
+                    Action("Import channel groups from USB", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::ImportGroups)))),
+                    // Developer Mode on webOS 1-3 (or a package without its data folder): nothing the
+                    // app may write survives a restart, so say so instead of signing the viewer out
+                    // silently.
+                    Info("Sign-in and settings", |_| {
+                        crate::i18n::tr(if crate::DATA_TEMPORARY.load(std::sync::atomic::Ordering::Relaxed) { "Lost at every restart (no writable folder)" } else { "Kept across restarts" }).into()
+                    }),
+                ]),
+                Fold("Updates", |_| if crate::update::found() { update_text() } else { String::new() }).open_with(updates),
+            ]);
+            // Below "Updates", so the focus stays on "Check for updates" when this row appears.
+            if crate::update::found() {
+                v.push(Action("Install the update (closes the app)", |_| crate::update::install()).into());
+            }
+            v.extend(nodes![
+                Action("Problem report", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::ProblemReport)))),
+                Opt("TV temperature and CPU warnings", |s| on_off(s.tv_warnings), |s, _| s.tv_warnings = !s.tv_warnings).with(s.tv_warnings, nodes![
                     Opt("Warn above this temperature", |s| format!("{} °C", s.tv_warn_temp), |s, d| {
                         s.tv_warn_temp = cycle(&[60u32, 65, 70, 75, 80, 85, 90, 95, 100], s.tv_warn_temp, d)
                     }),
@@ -777,105 +1086,11 @@ fn all_items(page: SettingsPage, s: &Settings) -> Vec<Item> {
                         s.tv_warn_cpu = cycle(&[50u32, 60, 70, 80, 90, 95, 100], s.tv_warn_cpu, d)
                     }),
                     Info("Current reading", |_| crate::tvhealth::reading_text()),
-                ]);
-            }
-            // Only where the TV has a keyboard to choose (`textin::possible`).
-            if crate::textin::possible() {
-                v.push(Opt("Search keyboard", |s| (if s.tv_keyboard { "The TV's keyboard" } else { "This app's keyboard" }).into(), |s, _| {
-                    s.tv_keyboard = !s.tv_keyboard
-                }));
-            }
-            v
-        }
-        SettingsPage::Remote => vec![
-            Opt("CH+ / CH- buttons", |s| s.channel_keys.label().into(), |s, d| s.channel_keys = cycle(KeyPair::ALL, s.channel_keys, d)),
-            Opt("Fast-forward / rewind buttons", |s| s.ff_keys.label().into(), |s, d| s.ff_keys = cycle(KeyPair::ALL, s.ff_keys, d)),
-            Opt("Red button", |s| s.color_keys[0].clone(), |s, d| {
-                let mini = mini_offered(s);
-                cycle_key(&mut s.color_keys[0], d, mini)
-            }),
-            Opt("Green button", |s| s.color_keys[1].clone(), |s, d| {
-                let mini = mini_offered(s);
-                cycle_key(&mut s.color_keys[1], d, mini)
-            }),
-            Opt("Yellow button", |s| s.color_keys[2].clone(), |s, d| {
-                let mini = mini_offered(s);
-                cycle_key(&mut s.color_keys[2], d, mini)
-            }),
-            Opt("Blue button", |s| s.color_keys[3].clone(), |s, d| {
-                let mini = mini_offered(s);
-                cycle_key(&mut s.color_keys[3], d, mini)
-            }),
-            Opt("Link with TV code (after restart)", |s| on_off(s.lounge_enabled), |s, _| s.lounge_enabled = !s.lounge_enabled),
-            Opt("Show in the phone's cast menu (after restart)", |s| on_off(s.dial_enabled), |s, _| s.dial_enabled = !s.dial_enabled),
-            Info("TV code", |cx| match &cx.views.store.lounge_code {
-                Some(c) => c.clone(),
-                None if cx.views.store.settings.lounge_enabled => crate::i18n::tr("getting a code\u{2026}").into(),
-                None => crate::i18n::tr("off").into(),
-            }),
-            Info("On your phone", |_| crate::i18n::tr("YouTube \u{203A} Cast \u{203A} Link with TV code").into()),
-            Opt("Show a message when a phone connects or disconnects", |s| on_off(s.lounge_connect_notice), |s, _| {
-                s.lounge_connect_notice = !s.lounge_connect_notice
-            }),
-            Opt("Close the player when the phone disconnects", |s| on_off(s.lounge_close_on_disconnect), |s, _| {
-                s.lounge_close_on_disconnect = !s.lounge_close_on_disconnect
-            }),
-            Opt("No watch history for videos started from the phone", |s| on_off(s.lounge_no_history), |s, _| s.lounge_no_history = !s.lounge_no_history),
-            Opt("DNS over HTTPS (after restart)", |s| match s.doh.as_str() {
-                "cloudflare" => "Cloudflare".into(),
-                "google" => "Google".into(),
-                // Quad9 is no longer offered: a saved choice means off.
-                "quad9" => "off".into(),
-                o => o.into(),
-            }, |s, d| {
-                const D: &[&str] = &["off", "cloudflare", "google"];
-                let i = D.iter().position(|x| *x == s.doh).unwrap_or(0) as i32;
-                s.doh = D[((i + d).rem_euclid(D.len() as i32)) as usize].into();
-            }),
-            Text("Proxy (after restart)", |s| if s.proxy_url.is_empty() { crate::i18n::tr("none").into() } else { s.proxy_url.clone() }, |s| {
-                crate::host::NamePurpose::Proxy(s.proxy_url.clone())
-            }),
-        ],
-        SettingsPage::About => {
-            let mut v = vec![
-            Action("Accounts (switch, add, remove)", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::Accounts)))),
-            Action("Sign in with a code", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::SignIn)))),
-            Opt("Ask to sign in at start", |s| on_off(s.ask_sign_in), |s, _| s.ask_sign_in = !s.ask_sign_in),
-            Opt("Ask who's watching at start", |s| on_off(s.ask_who_at_start), |s, _| s.ask_who_at_start = !s.ask_who_at_start),
-            Opt("Switch to the next account with one press (hold OK for the list)", |s| on_off(s.account_one_press), |s, _| s.account_one_press = !s.account_one_press),
-            Opt("Hide the guest in the account switcher", |s| on_off(s.hide_guest), |s, _| s.hide_guest = !s.hide_guest),
-            Action("Sign out", |fx| {
-                fx.push(Fx::App(YtFx::SignOut));
-                fx.push(Fx::App(YtFx::Toast("Signed out".into())));
-            }),
-            Action("Back up settings (USB or app storage)", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::Backup)))),
-            Action("Restore latest backup", |fx| fx.push(Fx::App(YtFx::Act(crate::host::UserAction::Restore)))),
-            // Developer Mode on webOS 1-3 (or a package without its data folder): nothing the app
-            // may write survives a restart, so say so instead of signing the viewer out silently.
-            Info("Sign-in and settings", |_| {
-                crate::i18n::tr(if crate::DATA_TEMPORARY.load(std::sync::atomic::Ordering::Relaxed) { "Lost at every restart (no writable folder)" } else { "Kept across restarts" }).into()
-            }),
-            Action("Problem report", |fx| fx.push(Fx::Nav(NavOp::Push(YtArg::ProblemReport)))),
-            Info("Version", |_| app_version().into()),
-            Info("Update", |_| update_text()),
-            Opt("Update automatically", |s| on_off(s.auto_update), |s, _| s.auto_update = !s.auto_update),
-            Action("Check for updates", |_| crate::update::check_now()),
-            Action("What's new", |fx| {
-                crate::whats_new::taken();
-                fx.push(Fx::Nav(NavOp::Present(YtArg::WhatsNew)));
-            }),
-            Opt("Show what's new after an update", |s| on_off(s.show_whats_new), |s, _| s.show_whats_new = !s.show_whats_new),
-            Info("Source", |_| "github.com/dancikb/YouTube-Ultra".into()),
-            ];
-            // The experimental app is updated by hand: a new package is installed over it.
-            if crate::flavor::EXPERIMENTAL {
-                v.retain(|i| !matches!(i, Info("Update", _) | Opt("Update automatically", ..) | Action("Check for updates", _)));
-            }
-            // Below "Check for updates", so the focus stays on it when this row appears.
-            if crate::update::found() {
-                let at = v.len() - 1;
-                v.insert(at, Action("Install the update (closes the app)", |_| crate::update::install()));
-            }
+                ]),
+                Opt("Frame meter", |s| on_off(s.frame_meter), |s, _| s.frame_meter = !s.frame_meter),
+                Info("Version", |_| app_version().into()),
+                Info("Source", |_| "github.com/dancikb/YouTube-Ultra".into()),
+            ]);
             v
         }
     }
@@ -885,18 +1100,20 @@ fn title(page: SettingsPage) -> &'static str {
     match page {
         SettingsPage::Root => "Settings",
         SettingsPage::Playback => "Playback",
-        SettingsPage::Subtitles => "Captions",
+        SettingsPage::Subtitles => "Subtitles",
         SettingsPage::SponsorBlock => "SponsorBlock & DeArrow",
         SettingsPage::Content => "Content filters",
         SettingsPage::Interface => "Appearance",
         SettingsPage::Player => "Player",
         SettingsPage::Buttons => "Player buttons",
-        SettingsPage::Feed => "Home & feed",
+        SettingsPage::Feed => "Home & tabs",
+        SettingsPage::Quality => "Picture & sound",
+        SettingsPage::Accounts => "Accounts & child mode",
         SettingsPage::Tabs => "Tabs",
         SettingsPage::Downloads => "Downloads",
         SettingsPage::Excluded => "Channels without SponsorBlock",
         SettingsPage::Remote => "Remote & phone",
-        SettingsPage::About => "Account & about",
+        SettingsPage::About => "TV & app",
         SettingsPage::Blocked => "Blocked channels",
         SettingsPage::Words => "Blocked words",
         SettingsPage::Approved => "Approved channels",
@@ -945,6 +1162,10 @@ pub struct SettingsScreen {
     /// The words last looked for among the settings, and the options found.
     query: String,
     hits: Vec<Hit>,
+    /// The groups of options that are open.
+    open: std::cell::RefCell<Open>,
+    /// The rows drawn last: a new one comes out of the row above it.
+    seen: (usize, std::collections::HashSet<String>),
     /// The row that opened a sub-page for a search result: the focus returns to it, not to the
     /// result, when the sub-page closes (the result list is no longer shown then).
     back_to: std::cell::Cell<Option<usize>>,
@@ -994,6 +1215,8 @@ impl SettingsScreen {
             list,
             query: String::new(),
             hits: Vec::new(),
+            open: Default::default(),
+            seen: Default::default(),
             back_to: std::cell::Cell::new(None),
             start: start.unwrap_or(0),
             moving: None,
@@ -1029,40 +1252,94 @@ impl SettingsScreen {
         }
     }
 
-    fn rows(&self, cx: &Cx<'_, YtHost>) -> Vec<Item> {
+    fn rows(&self, cx: &Cx<'_, YtHost>) -> Vec<Line> {
         if self.root() && self.category(cx) == SEARCH {
-            return self.hits.iter().map(|&(p, i, l)| Item::Hit(p, i, l)).collect();
+            return self.hits.iter().map(|&h| Line { item: Item::Hit(h), depth: 0 }).collect();
         }
-        items(self.shown(cx), &cx.views.store.settings)
+        self.lines(self.shown(cx), &cx.views.store.settings)
+    }
+
+    fn lines(&self, page: SettingsPage, s: &Settings) -> Vec<Line> {
+        lines(page, s, &self.open.borrow())
     }
 
     /// The option row Right lands on in slot `c`: the one last focused there.
     fn right_key(&self, c: usize, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
-        let n = if c == SEARCH { self.hits.len() } else { items(CATS[c].0, &cx.views.store.settings).len() };
+        let n = if c == SEARCH { self.hits.len() } else { self.lines(CATS[c].0, &cx.views.store.settings).len() };
         self.list.key(self.right_last.get()[c].min(n.saturating_sub(1)))
     }
 
-    /// OK on a search result: the option in its category, with the focus on it. An option on a
-    /// sub-page opens that page focused on it, the row opening it focused beneath.
-    fn go_to(&self, page: SettingsPage, row: usize, label: &'static str, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+    /// OK on a search result: the option in its category, with the focus on it and the groups it is
+    /// in open. An option on a sub-page opens that page focused on it, the row opening it focused
+    /// beneath. One that depends on an option that is off is not there: the focus goes to that one.
+    fn go_to(&self, hit: Hit, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let s = &cx.views.store.settings;
-        // Found again by its label: rows may have come or gone since the search (an update found).
-        let row = items(page, s).iter().position(|it| label_of(it, s) == Some(label)).unwrap_or(row);
-        let c = category_of(page);
-        let target = if CATS[c].0 == page {
-            row
-        } else {
-            let opener = items(CATS[c].0, s).iter().position(|it| matches!(it, Item::Page(_, p) if *p == page)).unwrap_or(0);
-            super::settings_search::set_start(page, row);
-            self.back_to.set(Some(opener));
-            fx.push(Fx::Nav(NavOp::Push(YtArg::Settings(page))));
-            opener
+        let Hit { page, label, .. } = hit;
+        let named = |l: &'static str| move |it: &Item| label_of(it, s) == Some(l);
+        // The row of `page` that `is` finds, its groups open, or that of the option to switch on.
+        let seat = |page: SettingsPage, is: &dyn Fn(&Item) -> bool| -> Option<(usize, Option<&'static str>)> {
+            let (way, off) = way_to(page, s, is)?;
+            self.open.borrow_mut().extend(way);
+            let rows = self.lines(page, s);
+            let row = match off {
+                Some(l) => rows.iter().position(|r| named(l)(&r.item)),
+                None => rows.iter().position(|r| is(&r.item)),
+            };
+            Some((row?, off))
         };
+        let c = category_of(page);
+        let top = CATS[c].0;
+        let found = if top == page { seat(page, &named(label)) } else { seat(top, &|it| matches!(it, Item::Page(_, p) if *p == page)) };
+        // (Gone since the search: the category as it was left.)
+        let (target, mut off) = found.unwrap_or((self.right_last.get()[c], None));
+        if let Some(Item::Fold(l, _)) = self.lines(top, s).into_iter().nth(target).map(|r| r.item).filter(|_| top == page) {
+            self.open.borrow_mut().insert(l);
+        }
+        if top != page && off.is_none() {
+            let (row, needs) = way_to(page, s, &named(label)).map_or((0, None), |(_, off)| {
+                let l = off.unwrap_or(label);
+                (self.lines(page, s).iter().position(|r| named(l)(&r.item)).unwrap_or(0), off)
+            });
+            off = needs;
+            super::settings_search::set_start(page, row);
+            self.back_to.set(Some(target));
+            fx.push(Fx::Nav(NavOp::Push(YtArg::Settings(page))));
+        }
+        if let Some(l) = off {
+            let rows = self.lines(top, s).into_iter().chain(self.lines(page, s));
+            let say = match rows.map(|r| r.item).find(|it| label_of(it, s) == Some(l)) {
+                // ("Hide Shorts everywhere" covers the single pages.)
+                Some(Item::Opt(_, get, _)) if get(s) == "On" => "Switch off \u{201C}{}\u{201D} first",
+                Some(Item::Page(..)) => "\u{201C}{}\u{201D} has no channels yet",
+                _ => "Switch on \u{201C}{}\u{201D} first",
+            };
+            fx.push(Fx::App(YtFx::Toast(crate::i18n::tr(say).replace("{}", crate::i18n::tr(l)))));
+        }
         self.cat.set(c);
         let mut last = self.right_last.get();
         last[c] = target;
         self.right_last.set(last);
+        self.reveal(c, target, &self.lines(top, s));
         self.focus(self.list.elem(target), fx);
+    }
+
+    /// Scrolls slot `c` so that the options open under row `i` are in view with it.
+    fn reveal(&self, c: usize, i: usize, rows: &[Line]) {
+        let last = i + under_row(rows, i);
+        let mut tops = self.tops.get();
+        tops[c] = tops[c].max((last + 1).saturating_sub(self.list.rows_visible())).min(i);
+        self.tops.set(tops);
+    }
+
+    /// OK on a group: opens it in place, or closes it.
+    fn fold(&self, i: usize, label: &'static str, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+        let mut open = self.open.borrow_mut();
+        if !open.remove(label) {
+            open.insert(label);
+        }
+        drop(open);
+        self.reveal(self.category(cx), i, &self.rows(cx));
+        fx.invalidate(plx_machine::present::Provenance::Input);
     }
 
     /// The focus is on an option row (not a category, not an open drop-down).
@@ -1072,7 +1349,7 @@ impl SettingsScreen {
 
     /// The values option `i` can take and the current one's index.
     fn values(&self, i: usize, cx: &Cx<'_, YtHost>) -> Option<(Vec<String>, usize)> {
-        let Some(Item::Opt(label, get, change)) = self.rows(cx).into_iter().nth(i) else { return None };
+        let Some(Item::Opt(label, get, change)) = self.rows(cx).into_iter().nth(i).map(|l| l.item) else { return None };
         let (v, cur) = option_values(&cx.views.store.settings, get, change);
         let start = match label {
             "Interface language" => Some(language_name("system")),
@@ -1081,63 +1358,68 @@ impl SettingsScreen {
             "Content country" => Some(crate::settings::country_name("")),
             _ => None,
         };
+        // The languages this home uses come before the alphabet.
+        let near: Vec<String> = match label {
+            "Interface language" | "Preferred audio language" | "Language" => ["en", crate::i18n::current()].map(language_name).to_vec(),
+            _ => Vec::new(),
+        };
         Some(match start {
-            Some(st) if cur == 0 => (from_list_start(v, &st), 0),
-            _ => (v, cur),
+            // A long one: the current value first.
+            Some(st) => {
+                let mut v = v;
+                v.rotate_left(cur);
+                (nearest_first(from_list_start(v, &st), &st, &near), 0)
+            }
+            None => (v, cur),
         })
     }
 
     fn change(&self, i: usize, dir: i32, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let list = self.rows(cx);
-        match list.get(i) {
+        match list.get(i).map(|l| &l.item) {
             Some(Item::Blocked(b)) if dir >= 0 => {
                 if let Some(name) = cx.views.store.settings.blocked_channels.get(*b).cloned() {
                     fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("{} unblocked").replace("{}", &name))));
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.blocked_channels.retain(|c| *c != name)))));
-                    fx.invalidate(plx_machine::present::Provenance::Input);
+                    edit(fx, move |s| s.blocked_channels.retain(|c| *c != name));
                 } else if let Some(c) = reported_at(&cx.views.store.settings, *b).cloned() {
                     fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("{} unblocked").replace("{}", &c.name))));
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.ai_reported.retain(|x| *x != c)))));
-                    fx.invalidate(plx_machine::present::Provenance::Input);
+                    edit(fx, move |s| s.ai_reported.retain(|x| *x != c));
                 }
             }
             Some(Item::AutoChannel(a)) if dir >= 0 => {
                 if let Some(c) = cx.views.store.settings.auto_channels.get(*a).cloned() {
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.auto_channels.retain(|x| x.id != c.id)))));
-                    fx.invalidate(plx_machine::present::Provenance::Input);
+                    edit(fx, move |s| s.auto_channels.retain(|x| x.id != c.id));
                 }
             }
             Some(Item::Approved(a)) if dir >= 0 => {
                 if let Some(c) = cx.views.store.settings.approved_channels.get(*a).cloned() {
                     fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("{} not approved any more").replace("{}", &c.title))));
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| crate::approved::set(&mut s.approved_channels, c, false)))));
-                    fx.invalidate(plx_machine::present::Provenance::Input);
+                    edit(fx, move |s| crate::approved::set(&mut s.approved_channels, c, false));
                 }
             }
             Some(Item::Word(w)) if dir >= 0 => {
                 if let Some(word) = cx.views.store.settings.blocked_words.get(*w).cloned() {
                     fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("{} unblocked").replace("{}", &word))));
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.blocked_words.retain(|x| *x != word)))));
-                    fx.invalidate(plx_machine::present::Provenance::Input);
+                    edit(fx, move |s| s.blocked_words.retain(|x| *x != word));
                 }
             }
             Some(Item::Page(_, p)) if dir >= 0 => fx.push(Fx::Nav(NavOp::Push(YtArg::Settings(*p)))),
             Some(Item::Opt(_, _, change)) => {
                 let change = *change;
-                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| change(s, dir)))));
-                fx.invalidate(plx_machine::present::Provenance::Input);
+                let mut after = cx.views.store.settings.clone();
+                change(&mut after, dir);
+                let after = self.lines(self.shown(cx), &after);
+                // Options come with it: they are brought into view.
+                if after.len() > list.len() {
+                    self.reveal(self.category(cx), i, &after);
+                }
+                edit(fx, move |s| change(s, dir));
             }
             Some(Item::Action(_, act)) if dir >= 0 => act(fx),
-            Some(Item::Reset(_, back)) if dir >= 0 => {
-                let back = *back;
-                fx.push(Fx::App(YtFx::EditSettings(Box::new(back))));
-                fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Done").into())));
-                fx.invalidate(plx_machine::present::Provenance::Input);
-            }
+            Some(Item::Fold(l, _)) => self.fold(i, l, cx, fx),
             Some(Item::Excluded(c)) if dir >= 0 => {
                 if let Some(name) = cx.views.store.settings.sb_excluded_channels.get(*c).cloned() {
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| s.sb_excluded_channels.retain(|c| *c != name)))));
-                    fx.invalidate(plx_machine::present::Provenance::Input);
+                    edit(fx, move |s| s.sb_excluded_channels.retain(|c| *c != name));
                 }
             }
             Some(Item::Placed(o, i)) => {
@@ -1149,18 +1431,16 @@ impl SettingsScreen {
                     if let Some(to) = o.position(&after, &key) {
                         self.focus(self.list.elem(to), fx);
                     }
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| o.turn(s, &key)))));
-                    fx.invalidate(plx_machine::present::Provenance::Input);
+                    edit(fx, move |s| o.turn(s, &key));
                 }
             }
             Some(Item::Text(_, _, purpose)) if dir >= 0 => fx.push(Fx::Nav(NavOp::Push(YtArg::NameEntry(purpose(&cx.views.store.settings))))),
             Some(Item::CardItem(c)) => {
                 if let Some(key) = cx.views.store.settings.card_menu.get(*c).cloned() {
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| card_toggle(s, &key)))));
-                    fx.invalidate(plx_machine::present::Provenance::Input);
+                    edit(fx, move |s| card_toggle(s, &key));
                 }
             }
-            Some(Item::Hit(page, row, label)) if dir >= 0 => self.go_to(*page, *row, label, cx, fx),
+            Some(Item::Hit(h)) if dir >= 0 => self.go_to(*h, cx, fx),
             _ => {}
         }
     }
@@ -1191,6 +1471,23 @@ impl SettingsScreen {
         t.min(n.saturating_sub(vis))
     }
 
+    /// Up on the first row of a list goes to its last, and Down on the last to its first, on a
+    /// press of its own: a held arrow stops at the end.
+    fn round(&self, ev: &ScreenEvent<YtHost>, cx: &Cx<'_, YtHost>, n: usize) -> Option<u32> {
+        let ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: key @ (Key::Up | Key::Down), edge: Edge::Down, .. }, .. }) = ev else { return None };
+        let (list, n) = match &self.choice {
+            Some(c) => (&c.list, c.options.len()),
+            None if self.root() && self.left.focused(cx, LEFT_N).is_some() => (&self.left, LEFT_N),
+            None => (&self.list, n),
+        };
+        let i = list.focused(cx, n)?;
+        match key {
+            Key::Up if i == 0 && n > 1 => Some(list.elem(n - 1)),
+            Key::Down if i + 1 == n && n > 1 => Some(list.elem(0)),
+            _ => None,
+        }
+    }
+
     /// Moves the focus to `elem` (applied in `reconcile`).
     fn focus(&self, elem: u32, fx: &mut Effects<'_, YtHost>) {
         self.focus_req.set(Some(elem));
@@ -1205,7 +1502,7 @@ impl SettingsScreen {
         let rows = self.rows(cx);
         let i = self.list.focused(cx, rows.len())?;
         let s = &cx.views.store.settings;
-        match rows.get(i)? {
+        match &rows.get(i)?.item {
             Item::CardItem(c) => Some((s.card_menu.get(*c)?.clone(), i, None)),
             Item::Placed(o, k) => Some((o.at(s, *k)?.1, i, Some(*o))),
             _ => None,
@@ -1243,14 +1540,14 @@ impl SettingsScreen {
                         let mut after = s.clone();
                         o.step(&mut after, m, dir);
                         let key = m.clone();
-                        fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| o.step(s, &key, dir)))));
+                        edit(fx, move |s| o.step(s, &key, dir));
                         if let Some(to) = o.position(&after, m) {
                             self.focus(self.list.elem(to), fx);
                         }
                     } else if let Some(b) = i.checked_add_signed(dir as isize).and_then(|j| s.card_menu.get(j)) {
                         let (a, b) = (m.clone(), b.clone());
                         let j = i.saturating_add_signed(dir as isize);
-                        fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| card_swap(s, &a, &b)))));
+                        edit(fx, move |s| card_swap(s, &a, &b));
                         self.focus(self.list.elem(j), fx);
                     }
                     Some(Handled::Yes)
@@ -1279,7 +1576,7 @@ impl SettingsScreen {
 
 /// The values an option can take (its `change` applied to a copy of the settings until it comes
 /// back round), and the current one's index. Numbers (qualities, speeds, sizes, minutes) are put
-/// in ascending order; others keep their cycle order.
+/// in ascending order; others keep their cycle order, from the same one each time.
 fn option_values(settings: &Settings, get: Get, change: Change) -> (Vec<String>, usize) {
     let mut s = settings.clone();
     let first = get(&s);
@@ -1293,7 +1590,8 @@ fn option_values(settings: &Settings, get: Get, change: Change) -> (Vec<String>,
         v.push(x);
     }
     let num = |x: &str| {
-        let lead: String = x.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        // ("+50 ms", "-50 ms")
+        let lead: String = x.trim_start_matches('+').chars().enumerate().take_while(|(i, c)| c.is_ascii_digit() || *c == '.' || (*i == 0 && *c == '-')).map(|x| x.1).collect();
         if lead.is_empty() || lead.starts_with('.') {
             return None;
         }
@@ -1301,6 +1599,13 @@ fn option_values(settings: &Settings, get: Get, change: Change) -> (Vec<String>,
     };
     if v.len() > 2 && v.iter().all(|x| num(x).is_some()) {
         v.sort_by(|a, b| num(a).partial_cmp(&num(b)).unwrap_or(std::cmp::Ordering::Equal));
+    } else {
+        // The same order whichever is the current one: from "Off" or the end of a scale, else from
+        // what the app comes with.
+        let usual = get(&Settings::default());
+        if let Some(k) = v.iter().position(|x| matches!(x.as_str(), "Off" | "off" | "none" | "Never" | "still" | "large")).or_else(|| v.iter().position(|x| *x == usual)) {
+            v.rotate_left(k);
+        }
     }
     let cur = v.iter().position(|x| *x == first).unwrap_or(0);
     (v, cur)
@@ -1316,11 +1621,32 @@ fn from_list_start(v: Vec<String>, start: &str) -> Vec<String> {
     out
 }
 
+/// The values `near` right after the current one and the list's own first (`start`).
+fn nearest_first(v: Vec<String>, start: &str, near: &[String]) -> Vec<String> {
+    let head = 1 + usize::from(v.get(1).is_some_and(|x| x == start));
+    let (mut out, rest) = (v[..head].to_vec(), &v[head..]);
+    for n in near {
+        if rest.contains(n) && !out.contains(n) {
+            out.push(n.clone());
+        }
+    }
+    let more: Vec<String> = rest.iter().filter(|x| !out.contains(x)).cloned().collect();
+    out.extend(more);
+    out
+}
+
 /// An on / off option, drawn as a switch: it reads "On" or "Off", and changing it flips between
-/// the two (a SponsorBlock category reads "Off" too, but has more values; "Settings PIN" can only
-/// be turned off).
+/// the two (a SponsorBlock category reads "Off" too, but has more values).
 fn is_switch(s: &Settings, get: Get, change: Change) -> bool {
     let v = get(s);
+    if !s.settings_pin.is_empty() && v == "On" {
+        // The settings PIN: once off, there is no way back but to set one.
+        let mut t = s.clone();
+        change(&mut t, 1);
+        if t.settings_pin.is_empty() {
+            return true;
+        }
+    }
     if v != "On" && v != "Off" {
         return false;
     }
@@ -1329,6 +1655,13 @@ fn is_switch(s: &Settings, get: Get, change: Change) -> bool {
     let flipped = get(&t);
     change(&mut t, 1);
     flipped != v && (flipped == "On" || flipped == "Off") && get(&t) == v
+}
+
+/// The question before something that cannot be taken back, the focus on the way out of it.
+fn question(entry: EntryId, row: usize, yes: &str, anchor: Rect) -> ui::ChoiceBox {
+    let mut c = ui::ChoiceBox::new(entry, row, vec!["Cancel".into(), yes.into()], 0, anchor);
+    c.ask = true;
+    c
 }
 
 impl Machine<YtHost> for SettingsScreen {
@@ -1341,21 +1674,34 @@ impl Machine<YtHost> for SettingsScreen {
         if let Some(h) = self.step_moving(ev, cx, fx) {
             return h;
         }
+        if let Some(to) = self.round(ev, cx, n) {
+            self.focus(to, fx);
+            return Handled::Yes;
+        }
         match ev {
             ScreenEvent::Activate(e) if self.choice.as_ref().is_some_and(|c| c.owns(*e)) => {
                 let c = self.choice.take().unwrap();
                 self.closed_row.set(c.row);
                 let k = c.list.index(*e, c.options.len()).unwrap_or(0);
-                if let Some(Item::Opt(_, get, change)) = self.rows(cx).into_iter().nth(c.row) {
-                    let target = c.options[k].clone();
-                    fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| {
-                        for _ in 0..300 {
-                            if get(s) == target {
-                                break;
+                match self.rows(cx).into_iter().nth(c.row).map(|l| l.item) {
+                    Some(Item::Opt(_, get, change)) => {
+                        let target = c.options[k].clone();
+                        edit(fx, move |s| {
+                            for _ in 0..300 {
+                                if get(s) == target {
+                                    break;
+                                }
+                                change(s, 1);
                             }
-                            change(s, 1);
-                        }
-                    }))));
+                        });
+                    }
+                    // (The first answer is "Cancel".)
+                    Some(Item::Ask(_, _, act)) if k == 1 => act(fx),
+                    Some(Item::Reset(_, back)) if k == 1 => {
+                        edit(fx, back);
+                        fx.push(Fx::App(YtFx::Toast(crate::i18n::tr("Done").into())));
+                    }
+                    _ => {}
                 }
                 fx.invalidate(plx_machine::present::Provenance::Input);
                 Handled::Yes
@@ -1374,22 +1720,20 @@ impl Machine<YtHost> for SettingsScreen {
             }
             ScreenEvent::Activate(e) => {
                 if let Some(i) = self.list.index(*e, n) {
-                    // More than two values: a drop-down list; two (on/off): flip.
-                    match self.values(i, cx) {
-                        Some((v, cur)) if v.len() > 2 => {
-                            let anchor = self.list.place(*e, n, Some(i)).map(|p| p.rect).unwrap_or(self.list.rect);
-                            let sample = match self.rows(cx).get(i) {
-                                Some(Item::Opt(label, ..)) => sample_of(label),
-                                _ => |_: &str| None,
-                            };
-                            let looks = matches!(self.rows(cx).get(i), Some(Item::Opt(LOOK, ..)));
-                            let mut c = ui::ChoiceBox::new(self.list.entry, i, v, cur, anchor).swatches(sample);
-                            c.looks = looks;
+                    let row = self.rows(cx).into_iter().nth(i).map(|l| l.item);
+                    let anchor = self.list.place_top(*e, n, self.top(cx, n)).map(|p| p.rect).unwrap_or(self.list.rect);
+                    match (&row, self.values(i, cx)) {
+                        (Some(Item::Ask(_, yes, _)), _) => self.choice = Some(question(self.list.entry, i, yes, anchor)),
+                        (Some(Item::Reset(..)), _) => self.choice = Some(question(self.list.entry, i, "Reset", anchor)),
+                        // Values to choose among: a drop-down list; on and off: flip.
+                        (Some(Item::Opt(label, get, change)), Some((v, cur))) if v.len() > 1 && !is_switch(&cx.views.store.settings, *get, *change) => {
+                            let mut c = ui::ChoiceBox::new(self.list.entry, i, v, cur, anchor).swatches(sample_of(label));
+                            c.looks = *label == LOOK;
                             self.choice = Some(c);
-                            fx.invalidate(plx_machine::present::Provenance::Input);
                         }
                         _ => self.change(i, 1, cx, fx),
                     }
+                    fx.invalidate(plx_machine::present::Provenance::Input);
                 }
                 Handled::Yes
             }
@@ -1572,7 +1916,8 @@ impl Screen<YtHost> for SettingsScreen {
         }
         // The panes, then the lens in the one with the focus, then what stands on them.
         self.draw_left_glass(p);
-        self.draw_right_glass(p, f.measure, cx, cat, &rows, lit);
+        let stand = self.stand(p, cx, cat, &rows);
+        self.draw_right_glass(p, f.measure, cx, cat, &rows, lit, top, &stand);
         if f.page_alpha >= 1.0 {
             glass::note_plain();
         }
@@ -1590,7 +1935,10 @@ impl Screen<YtHost> for SettingsScreen {
             }
         }
         self.draw_left(p, f.measure, cat, lf, lens);
-        self.draw_right(p, f.measure, cx, cat, &rows, lit, top, lens);
+        self.draw_right(p, f.measure, cx, &rows, lit, top, lens, &stand);
+        if !p.is_recording() {
+            self.seen = (stand.slot, stand.keys.into_iter().flatten().collect());
+        }
         match &self.choice {
             Some(c) => c.try_on(cx.focus.current.map(|k| k.elem)),
             None => crate::looks::try_on(None),
@@ -1649,8 +1997,8 @@ impl SettingsScreen {
             let s = 32.0;
             ui::icon::draw(p, icon, Rect::new(r.x + 22.0, r.y + (r.h - s) / 2.0, s, s), if selected && !inked { ui::accent() } else { ink }, false);
             let (x, w) = (r.x + 76.0, r.w - 100.0);
-            ui::text_cut(p, m, crate::i18n::tr(title(page)), x, r.y + 5.0, w, 26, ink, ui::ALIGN_LEFT, true);
-            ui::text_cut(p, m, crate::i18n::tr(about), x, r.y + 37.0, w, 19, soft, ui::ALIGN_LEFT, false);
+            ui::text_cut(p, m, crate::i18n::tr(title(page)), x, r.y + 3.0, w, 25, ink, ui::ALIGN_LEFT, true);
+            ui::text_cut(p, m, crate::i18n::tr(about), x, r.y + 33.0, w, 19, soft, ui::ALIGN_LEFT, false);
         }
     }
 
@@ -1673,11 +2021,37 @@ impl SettingsScreen {
         pane(p, Rect::new(cats.x, cats.y, cats.w, LEFT_ROW_H * CATS.len() as f32));
     }
 
+    /// Where every row of the right pane is this frame: one that was not there comes out of the one
+    /// it is under. (A result list's rows are not the options they lead to.)
+    fn stand(&self, p: Painter, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Line]) -> Stand {
+        let s = &cx.views.store.settings;
+        let slot = if self.root() { cat } else { SLOTS };
+        let keys: Vec<Option<String>> = rows.iter().map(|l| key_of(&l.item, s).map(|k| format!("{slot}{k}"))).collect();
+        let mut places: Vec<(f32, f32)> = Vec::with_capacity(rows.len());
+        // The rows the one at hand stands under.
+        let mut over: Vec<usize> = Vec::new();
+        for (i, key) in keys.iter().enumerate() {
+            over.truncate(rows[i].depth);
+            places.push(match key {
+                Some(k) if !p.is_recording() => {
+                    let new = self.seen.0 == slot && !self.seen.1.contains(k);
+                    let from = over.last().filter(|_| new).map(|&j| j);
+                    self.list.state.marks.borrow_mut().place_from(k, i, from)
+                }
+                _ => (i as f32, 1.0),
+            });
+            over.push(i);
+        }
+        Stand { slot, places, keys }
+    }
+
     /// The glass of the right pane, and what is written round it.
-    fn draw_right_glass(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_right_glass(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Line], focus: Option<usize>, top: usize, stand: &Stand) {
         if !rows.is_empty() {
-            let shown = rows.len().min(self.list.rows_visible()) as f32;
-            // Taller or shorter at once: its rows come in on it.
+            // Down to where the last row is now: it grows and shrinks with a group in it.
+            let end = stand.places.last().map_or(0.0, |l| l.0) + 1.0 - top as f32;
+            let shown = end.clamp(1.0, self.list.rows_visible() as f32);
             pane(p, Rect::new(self.list.rect.x, self.list.rect.y, self.list.rect.w, self.list.row_h * shown));
         }
         self.draw_right_head(self.coming.row(p, 0), m, cx, cat, rows, focus);
@@ -1686,14 +2060,14 @@ impl SettingsScreen {
     /// The row's option is one of the TV's ([`crate::account_settings::TV`]).
     fn is_tv_wide(&self, item: &Item, s: &Settings) -> bool {
         match item {
-            Item::Opt("Settings PIN", ..) | Item::Action("Set settings PIN", _) | Item::Text("Proxy (after restart)", ..) | Item::Page(_, SettingsPage::AutoDownload) => true,
+            Item::Opt("Settings PIN", ..) | Item::Action("Set settings PIN" | CHANGE_PIN, _) | Item::Ask("Clear search history", ..) | Item::Text("Proxy (after restart)", ..) | Item::Page(_, SettingsPage::AutoDownload) => true,
             Item::Opt(label, _, change) => *self.tv_wide.borrow_mut().entry(label).or_insert_with(|| s.is_tv_wide(*change)),
             _ => false,
         }
     }
 
     /// The category's (or sub-page's) title, and what the focused option does.
-    fn draw_right_head(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>) {
+    fn draw_right_head(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Line], focus: Option<usize>) {
         if self.root() && cat == SEARCH {
             ui::text(p, "Search settings", RIGHT_X + 10.0, 58.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
             if rows.is_empty() {
@@ -1716,7 +2090,7 @@ impl SettingsScreen {
         // With several accounts: whose settings these are.
         let accounts = &cx.views.store.accounts;
         let several = accounts.len() > 1;
-        if several && !(self.root() && cat == SEARCH) {
+        if several && !(self.root() && cat == SEARCH) && self.shown(cx) != SettingsPage::Buttons {
             let who = accounts.iter().find(|a| a.current).map_or(crate::i18n::tr("Guest"), |a| a.name.as_str());
             let who = crate::i18n::tr("Settings of {}").replace("{}", who);
             ui::text_cut(p, m, &who, RIGHT_X + RIGHT_W - 10.0, 76.0, 420.0, 24, ui::DIM, ui::ALIGN_RIGHT, false);
@@ -1724,7 +2098,7 @@ impl SettingsScreen {
         if self.shown(cx) == SettingsPage::Buttons {
             buttons_preview(p, cx);
         }
-        if let Some(hint) = focus.and_then(|i| rows.get(i)).and_then(hint) {
+        if let Some(hint) = focus.and_then(|i| rows.get(i)).and_then(|l| hint(&l.item)) {
             for (k, line) in ui::wrap_lines(m, crate::i18n::tr(hint), RIGHT_W - 20.0, 24, false, 2).iter().enumerate() {
                 ui::text_raw(p, line, RIGHT_X + 10.0, HINT_Y + 34.0 * k as f32, 24, ui::DIM, ui::ALIGN_LEFT, false);
             }
@@ -1733,35 +2107,49 @@ impl SettingsScreen {
 
     /// The right pane's rows.
     #[allow(clippy::too_many_arguments)]
-    fn draw_right(&self, page: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>, top: usize, lens: Option<Rect>) {
+    fn draw_right(&self, page: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, rows: &[Line], focus: Option<usize>, top: usize, lens: Option<Rect>, stand: &Stand) {
         let s = &cx.views.store.settings;
         let several = cx.views.store.accounts.len() > 1;
         let n = rows.len();
         let vis = self.list.rows_visible();
+        let (slot, places) = (stand.slot, &stand.places);
         let at = self.list.scrolled(page, top);
-        let (shown, clip) = self.list.shown(page, at, n);
+        // The rows that are in the pane now, on their way too.
+        let first = places.iter().position(|p| p.0 > at - 1.0).unwrap_or(0);
+        let shown = first..places.iter().rposition(|p| p.0 < at + vis as f32).map_or(first, |l| (l + 1).max(first));
+        let moving = at.fract() != 0.0 || places.iter().any(|p| p.0.fract() != 0.0);
+        let clip = moving.then(|| {
+            let r = self.list.rect;
+            plx_ui::screen::ClipScope::open_in(page, Rect::new(r.x - 6.0, r.y - 3.0, r.w + 12.0, r.h + 3.0))
+        });
         let live = !page.is_recording();
         let marks = &self.list.state.marks;
         let named = |item: &Item| match item {
-            Item::CardItem(c) => s.card_menu.get(*c).cloned(),
-            Item::Placed(o, k) => o.at(s, *k).map(|(_, key)| key),
+            Item::CardItem(_) | Item::Placed(..) => key_of(item, s),
             _ => None,
         };
         // The row picked up comes last: it passes over the others.
-        let up = self.moving.as_ref().and_then(|m| shown.clone().find(|i| named(&rows[*i]).as_ref() == Some(m)));
+        let up = self.moving.as_ref().and_then(|m| shown.clone().find(|i| named(&rows[*i].item).as_ref() == Some(m)));
+        // The options under another one stand on a ground of their own.
+        for i in shown.clone().start.saturating_sub(1)..shown.end {
+            let k = under_row(rows, i);
+            if k > 0 && rows[i].depth == 0 {
+                let (a, b) = (self.list.row_at(places[i + 1].0.max(places[i].0 + 1.0), at), self.list.row_at(places[i + k].0, at));
+                let (y0, y1) = (a.y.max(self.list.rect.y), (b.y + b.h).min(self.list.rect.y + self.list.rect.h));
+                if y1 > y0 {
+                    let x = if self.root() { ICON_ROOM } else { SUB_INDENT } - 4.0;
+                    ui::fill(self.coming.row(page, i.saturating_sub(top)), Rect::new(a.x + x, y0, a.w - x, y1 - y0), 22.0, [1.0, 1.0, 1.0, 0.045 * places[i + 1].1]);
+                }
+            }
+        }
         for i in shown.filter(|i| Some(*i) != up).chain(up) {
-            let item = &rows[i];
-            // (A result list's rows are not the options they lead to.)
-            let slot = if self.root() { cat } else { SLOTS };
+            let (item, depth) = (&rows[i].item, rows[i].depth);
             let focused = focus == Some(i);
             let name = named(item);
             // A row that was moved goes to its new place; the others make room.
-            let place = match &name {
-                Some(k) if live => marks.borrow_mut().place(k, i),
-                _ => i as f32,
-            };
+            let (place, there) = places[i];
             let r = self.list.row_at(place, at);
-            let p = self.coming.row(page, i.saturating_sub(top));
+            let p = self.coming.row(page, i.saturating_sub(top)).alpha(there);
             let moving = up == Some(i);
             // (On a ground of the accent colour.)
             let _raw = moving.then(crate::looks::raw);
@@ -1771,7 +2159,8 @@ impl SettingsScreen {
             let inked = crate::motion::under(lens, r);
             if !focused && !inked && i > top && focus != Some(i - 1) {
                 // A hairline between two rows.
-                ui::fill(p, Rect::new(r.x + 24.0, r.y - 3.5, r.w - 48.0, 1.0), 0.0, [1.0, 1.0, 1.0, 0.07]);
+                let x = if depth > 0 { 28.0 + self.indent(depth) } else { 24.0 };
+                ui::fill(p, Rect::new(r.x + x, r.y - 3.5, r.w - 24.0 - x, 1.0), 0.0, [1.0, 1.0, 1.0, 0.07]);
             }
             let lens = inked && self.moving.is_none();
             let ty = r.y + (r.h - TEXT as f32 * 1.3) / 2.0;
@@ -1790,10 +2179,10 @@ impl SettingsScreen {
                         glass::switch(p, switch_at(right, r), k);
                         SWITCH_W
                     } else {
-                        let c = chevron(p, right, r, faint);
+                        let c = arrow(p, ui::icon::Kind::Unfold, right, r, faint);
                         let k = if live { marks.borrow_mut().value(&format!("{slot}{label}"), &v) } else { 1.0 };
                         let p = p.translate(18.0 * (1.0 - k), 0.0).alpha(k);
-                        let w = c + value(p, m, crate::i18n::tr(&v), right - c, ty, r.w, ink, focused);
+                        let w = c + value(p, m, &ui::capital(crate::i18n::tr(&v)), right - c, ty, r.w, ink, focused);
                         // A colour: a sample of it before its name.
                         let usual = MARKED.iter().find(|(l, _)| l == label && v == "Default").map(|(_, cat)| s.sb_colour(cat)).map(|c| [c[0], c[1], c[2], 1.0]);
                         match sample_of(label)(&v).or(usual) {
@@ -1811,13 +2200,21 @@ impl SettingsScreen {
                         }
                     }
                 }
-                Item::Page(..) | Item::Hit(..) => chevron(p, right, r, faint),
+                Item::Page(..) | Item::Hit(_) => chevron(p, right, r, faint),
+                // A group: what is set in it, while it is closed.
+                Item::Fold(l, get) => {
+                    let open = self.open.borrow().contains(l);
+                    let c = arrow(p, if open { ui::icon::Kind::ChevronUp } else { ui::icon::Kind::ChevronDown }, right, r, faint);
+                    let v = if open { String::new() } else { get(s) };
+                    c + value(p, m, crate::i18n::tr(&v), right - c, ty, r.w, ink, focused)
+                }
                 // The value is content (a code, an address, a version) or translated where made.
                 Item::Info(_, get) => value(p, m, &get(cx), right, ty, r.w, if lens { glass::LENS_INK } else { ui::DIM }, focused),
                 Item::Approved(_) | Item::AutoChannel(_) => value(p, m, crate::i18n::tr("Remove"), right, ty, r.w, faint, focused),
                 Item::Blocked(_) | Item::Word(_) => value(p, m, crate::i18n::tr("Unblock"), right, ty, r.w, faint, focused),
                 Item::Excluded(_) => value(p, m, crate::i18n::tr("Skip here again"), right, ty, r.w, faint, focused),
-                Item::Action(..) | Item::Reset(..) => 0.0,
+                Item::Action("Back up settings" | "Import channel groups from USB" | "Check for updates" | "Install the update (closes the app)", _) | Item::Reset(..) | Item::Ask(..) => 0.0,
+                Item::Action(..) => chevron(p, right, r, faint),
                 // Typed content: shown as it is.
                 Item::Text(_, get, _) => {
                     let c = chevron(p, right, r, faint);
@@ -1846,13 +2243,16 @@ impl SettingsScreen {
             let icon = match (item, &name) {
                 (Item::Placed(Order::Buttons, _), Some(k)) => hud::BUTTONS.iter().find(|b| b.0 == k).map(|b| hud::icon_of(b.1, cx.views.player, s)),
                 (Item::Placed(Order::Tabs, _), Some(k)) => Section::from_key(k).map(super::browse::section_icon),
+                (Item::Hit(h), _) => Some(CATS[category_of(h.page)].1),
+                _ if self.root() && depth == 0 => label_of(item, s).map(icon_of),
                 _ => None,
             };
-            let mut lx = r.x + 28.0;
+            let mut lx = r.x + 28.0 + self.indent(depth);
             if let Some(k) = icon {
                 let d = 30.0;
-                ui::icon::draw(p, k, Rect::new(lx, r.y + (r.h - d) / 2.0, d, d), if lens { glass::LENS_INK } else { ui::WHITE }, false);
-                lx += d + 22.0;
+                let tint = if lens { glass::LENS_INK } else if matches!(item, Item::Placed(..)) { ui::WHITE } else { ui::DIM };
+                ui::icon::draw(p, k, Rect::new(lx, r.y + (r.h - d) / 2.0, d, d), tint, false);
+                lx += ICON_ROOM;
             }
             let room = (right - lx - if used > 0.0 { used + 28.0 } else { 0.0 }).max(40.0);
             let label = match item {
@@ -1865,8 +2265,10 @@ impl SettingsScreen {
                 Item::Placed(Order::Tabs, _) => name.as_deref().and_then(Section::from_key).map(|x| crate::i18n::tr(&x.name(s)).to_string()).unwrap_or_default(),
                 Item::Placed(o, _) => name.as_deref().and_then(|k| o.label(k)).unwrap_or_default().to_string(),
                 Item::Excluded(c) => s.sb_excluded_channels.get(*c).cloned().unwrap_or_default(),
-                Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Reset(l, _) => crate::i18n::tr(l).to_string(),
-                Item::Hit(_, _, l) => hit_name(l),
+                // (Under "Hide Shorts" it is enough to say where.)
+                Item::Opt(l, ..) if depth > 0 => crate::i18n::tr(brief(l)).to_string(),
+                Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Reset(l, _) | Item::Fold(l, _) | Item::Ask(l, ..) => crate::i18n::tr(l).to_string(),
+                Item::Hit(h) => hit_name(h.label),
             };
             let label_ink = match item {
                 _ if moving => ui::WHITE,
@@ -1878,10 +2280,10 @@ impl SettingsScreen {
             };
             ui::text_cut(p, m, &label, lx, ty, room, TEXT, label_ink, ui::ALIGN_LEFT, focused);
             // A search result: its category after it, dimmed.
-            if let Item::Hit(page, ..) = item {
+            if let Item::Hit(h) = item {
                 let w = ui::text_width(m, &label, TEXT, focused).min(room) + 22.0;
                 if room - w > 60.0 {
-                    ui::text_cut(p, m, &hit_place(*page), lx + w, ty, room - w, TEXT, faint, ui::ALIGN_LEFT, false);
+                    ui::text_cut(p, m, &hit_place(h), lx + w, ty, room - w, TEXT, faint, ui::ALIGN_LEFT, false);
                 }
             } else if several && self.is_tv_wide(item, s) {
                 let w = ui::text_width(m, &label, TEXT, focused).min(room) + 18.0;
@@ -1902,10 +2304,20 @@ impl SettingsScreen {
             ui::fill(p, Rect::new(x, ty, 6.0, th), 3.0, [1.0, 1.0, 1.0, 0.4]);
         }
     }
+
+    /// How far in the row of an option under another one starts.
+    fn indent(&self, depth: usize) -> f32 {
+        match depth {
+            0 => 0.0,
+            d if self.root() => ICON_ROOM + SUB_INDENT * (d - 1) as f32,
+            d => SUB_INDENT * d as f32,
+        }
+    }
 }
 
 /// The options whose values are colours: their row and their list draw a sample of each.
 const ACCENT: &str = "Accent colour";
+const CHANGE_PIN: &str = "Change the settings PIN";
 const LOOK: &str = "Look";
 const BACKGROUND: &str = "Background colour";
 const SUBTITLE_COLOUR: &str = "Colour";
@@ -1972,7 +2384,7 @@ fn hint(it: &Item) -> Option<&'static str> {
         Item::CardItem(_) => "The card menu opens when you hold OK on a video, channel or playlist. OK shows or hides an item. To move it, press Right, then Up or Down, then OK.",
         Item::Placed(Order::Tabs, _) => "OK shows or hides the tab; hidden ones are under More. To move it, press Right, then Up or Down, then OK.",
         Item::Placed(Order::Buttons, _) => "OK moves the button to the other line or hides it. To change its order, press Right, then Up or Down, then OK.",
-        Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) => match *l {
+        Item::Opt(l, ..) | Item::Page(l, _) | Item::Action(l, _) | Item::Info(l, _) | Item::Text(l, ..) | Item::Fold(l, _) | Item::Ask(l, ..) | Item::Reset(l, _) => match *l {
             "Liquid Glass" => "Bars and menus blur what is behind them. Switch it off if moving around feels slow on this TV.",
             LOOK => "The whole app's design: colours, corners and background. Move over one to try it on.",
             "Motion" => "How pages, menus and videos come and go. Still: nothing moves.",
@@ -1981,9 +2393,9 @@ fn hint(it: &Item) -> Option<&'static str> {
             "Update automatically" => "A new version installs itself after you leave the app. Off: the app asks first.",
             "Mini player" => "BACK keeps the video playing in a small window while you look around.",
             "Confirm seeking with OK" => "Left and Right only move the target on the seek bar; OK jumps there, BACK cancels.",
-            "Most replayed graph above the seek bar" => "The curve of the parts people watch again, shown while seeking.",
+            "Most replayed graph" => "The curve of the parts people watch again, shown while seeking.",
             "Fast video start" => "Starts in a lower quality and rises within seconds.",
-            "Playback engine" => "Engine B plays what the TV's own player cannot, such as 4K. Try the system player if a video stutters.",
+            "Playback engine" => "Automatic plays what the TV's own player cannot, such as 4K. Try the TV's own player if videos stutter.",
             "Audio delay" => "Moves the sound against the picture, for a soundbar or Bluetooth speaker.",
             "Same volume for every video" => "Turns loud videos down to YouTube's reference level.",
             "Keep up with live" => "Catches up when a live stream falls behind.",
@@ -1996,8 +2408,8 @@ fn hint(it: &Item) -> Option<&'static str> {
             "Blank screen when idle (OLED)" => "A still page goes black after this long without a key, to spare the panel.",
             "When a Watch later video ends" => "Once watched to the end, a video can leave the Watch later list of your YouTube account.",
             "Daily watch limit" => "Videos stop after this long each day, for this account. In child mode no time can be added. With a settings PIN, switching to another account asks for it.",
-            "Child mode (no search, no comments)" => "For this account only. With a settings PIN, switching to an account without child mode asks for it.",
-            "Settings PIN" | "Set settings PIN" => "Opens Settings on every account, and guards child mode and the daily watch limit.",
+            "Child mode" => "No search and no comments, for this account only. With a settings PIN, switching to an account without child mode asks for it.",
+            "Settings PIN" | "Set settings PIN" | CHANGE_PIN => "Opens Settings on every account, and guards child mode and the daily watch limit.",
             "Approved channels only" => "In child mode, only approved channels can be watched. To add one, switch child mode off and hold OK on the channel or one of its videos.",
             "Download new videos of" => "Hold OK on a channel, or on one of its videos, to add it. New videos come while the app is open.",
             "Kept of each channel" => "When a newer video has come, the oldest one that came by itself is deleted.",
@@ -2010,11 +2422,165 @@ fn hint(it: &Item) -> Option<&'static str> {
             "Save downloads on" => "A USB drive holds far more than the TV itself. Its downloads are there while the drive is plugged in.",
             "Download while watching" => "Switch this off if videos stop to load while something downloads.",
             "Free for downloads" => "The app always leaves 200 MB free on the drive.",
+            "Edit screen" => "Move the bar, the tabs, the rows of Home and the clock right where they stand.",
+            "Lowest quality at the start" => "A video starts in at least this quality, even while the connection is still being measured.",
+            "Maximum quality" => "Never higher than this. A lower one helps on a slow connection.",
+            "Preferred codec" => "How the picture is packed. If videos stutter, try another one.",
+            "OK button during playback" => "What OK does while a video plays and the controls are hidden.",
+            "Seek step" => "How far one press of Left or Right goes.",
+            "Seek with number keys" => "5 jumps to the middle of the video, 9 close to its end.",
+            "Screen dimming" => "What the player's Screen dimming button does.",
+            "Ambient mode" => "The colours of the video glow softly around it where it does not fill the screen.",
+            "Remember speed" => "Off: every video starts at the default speed.",
+            "Keep Play next after closing" => "The videos you queued are still there the next time you open the app.",
+            "Audio only" => "Plays the sound with a black screen, for music and podcasts.",
+            "Subtitles per channel" => "Remembers for each channel whether subtitles are on, and in which language.",
+            "Hold OK on Subtitles for the languages" => "In the player, OK then only switches subtitles on and off; holding it opens the languages.",
+            "Auto-translate when missing" => "Lets YouTube translate when a video has no subtitles in your language.",
+            "Switch accounts with one press" => "OK on the account button goes to the next account at once; hold OK for the list.",
+            "Paid promotion notice" => "Says so when a video contains paid promotion.",
+            "Return YouTube Dislike" => "Shows an estimate of the dislikes, which YouTube hides.",
+            "Hide streams in Subscriptions" => "Leaves out live streams, running and past.",
+            "Watch history" => "Off: what you watch here is not added to your YouTube history.",
+            "The TV Home row shows" => "Which videos the app puts on the TV's own home screen.",
+            "Continue watching on Home" => "A row with the videos you have not finished.",
+            "Back up settings" => "To a USB drive if one is plugged in, else to the app's own storage.",
+            "Restore latest backup" => "Replaces the settings you have now with the ones in the backup.",
+            "Import channel groups from USB" => "Reads channel groups from a file on a USB drive.",
+            "Reset the tabs" => "The tabs and their order as the app comes.",
+            "Screen size" => "Smaller, if the TV cuts off the edges of the app.",
+            "DNS over HTTPS (after restart)" => "Looks up addresses over a private connection, for networks that filter.",
+            "Proxy (after restart)" => "Sends the app's traffic through another computer.",
             "Problem report" => "A log to send along when something does not work.",
             _ => return None,
         },
         _ => return None,
     })
+}
+
+/// The icon before an option of a category. Those under another option have none.
+fn icon_of(label: &'static str) -> ui::icon::Kind {
+    use ui::icon::Kind::*;
+    match label {
+        // Appearance
+        LOOK => Sparkles,
+        ACCENT => Droplet,
+        BACKGROUND => Layers,
+        "Liquid Glass" => Glass,
+        "Motion" => Waves,
+        "Edit screen" => Pencil,
+        "Interface language" | "Language" | "Preferred audio language" | "Network" => Globe,
+        "Content country" => Flag,
+        "Clock on the home screen" | "24-hour clock" => Clock,
+        "Festive logos" => Gift,
+        // Home & tabs
+        "Tabs" => Grid,
+        "Start in" => Home,
+        "Hide tab labels" => Tag,
+        "Notifications bell" => Bell,
+        "Continue watching on Home" | "Resume where you left off" | "Watch history" => History,
+        "Play a preview of the focused video" => CirclePlay,
+        "Video cards" => Picture,
+        "Card menu" => Dots,
+        "Lists of videos" => List,
+        "Recommendations on the TV's Home" => Monitor,
+        // Player
+        "Player buttons" => Sliders,
+        "OK button during playback" | "Hold OK on Subtitles for the languages" => Target,
+        "Seeking" => Fwd10,
+        "On the player's screen" => Info,
+        "Mini player" => Mini,
+        "Live chat in live streams" => Chat,
+        "Ambient mode" => Sun,
+        "Screen dimming" => Moon,
+        "Leave the player with a double BACK" | "Sign out" => Leave,
+        // Playback
+        "When a video ends" => ListEnd,
+        "When a Watch later video ends" => Bookmark,
+        "Default speed" | "Remember speed" => Gauge,
+        "Keep up with live" | "Hide live streams" => Live,
+        "Loop Shorts" => Repeat,
+        "Keep Play next after closing" => ListPlus,
+        // Picture & sound
+        "Maximum quality" | "Lowest quality at the start" | "Download quality" => Hd,
+        "Fast video start" => Bolt,
+        "HDR" => Sun,
+        "Same volume for every video" => Speaker,
+        "Audio only" => Music,
+        "Audio delay" => Timer,
+        "If videos stutter or do not play" => Wrench,
+        // Subtitles
+        "Subtitles" => Captions,
+        "Second language" => ListPlus,
+        "Auto-translate when missing" => Swap,
+        "Subtitles per channel" => Users,
+        "How subtitles look" => Palette,
+        // SponsorBlock & DeArrow
+        "SponsorBlock" => Shield,
+        "Paid promotion notice" => Tag,
+        "DeArrow titles" => Pencil,
+        "DeArrow thumbnails" => Picture,
+        "Return YouTube Dislike" => ThumbDown,
+        // Content filters
+        "Hide Shorts" => Shorts,
+        "Hide watched videos" => Check,
+        "Hide mixes" => Shuffle,
+        "Hide members-only videos" => Star,
+        "Hide AI channels (AiSList)" => Sparkles,
+        "Blocked channels" => Block,
+        "Blocked words" => Filter,
+        "Search history" => Search,
+        // Downloads
+        "Save downloads on" | "Backup" => Folder,
+        "Download while watching" => CirclePlay,
+        "Download new videos of" => Bell,
+        "Used by downloads" | "Free for downloads" => Drive,
+        "Delete all downloads" => Trash,
+        // Accounts & child mode
+        "Accounts" => User,
+        "Sign in with a code" => Plus,
+        "Starting and switching" => Swap,
+        "Child mode" => Smile,
+        "Approved channels only" => Check,
+        "Daily watch limit" => Timer,
+        "Settings PIN" | "Set settings PIN" => Lock,
+        CHANGE_PIN => Pencil,
+        // Remote & phone
+        "Colour buttons" => Palette,
+        "CH+ / CH- buttons" => Unfold,
+        "Fast-forward / rewind buttons" => Next,
+        "Link with TV code (after restart)" => Cast,
+        "Show in the phone's cast menu (after restart)" => Monitor,
+        "While a phone is connected" => Phone,
+        // TV & app
+        "Screen size" => Expand,
+        "Blank screen when idle (OLED)" => ScreenOff,
+        "Search keyboard" => Keyboard,
+        "Updates" | "Install the update (closes the app)" => Download,
+        "Problem report" => Flag,
+        "TV temperature and CPU warnings" => Gauge,
+        "Frame meter" => Trending,
+        _ => Info,
+    }
+}
+
+/// An option's name inside a group that says the rest of it.
+fn brief(label: &'static str) -> &'static str {
+    match label {
+        "Hide Shorts everywhere" => "Everywhere",
+        "Hide Shorts on Home" | "Hide watched videos on Home" => "Home",
+        "Hide Shorts in Subscriptions" | "Hide watched videos in Subscriptions" => "Subscriptions",
+        "Hide Shorts in Search" => "Search",
+        "Hide Shorts in History" => "History",
+        "Hide Shorts on channel pages" => "Channel pages",
+        "Hide watched videos in Notifications" => "Notifications",
+        "Hide watched videos in Watch later" => "Watch later",
+        "Hide upcoming streams on Home" => "Upcoming ones on Home",
+        "Hide upcoming streams in Subscriptions" => "Upcoming ones in Subscriptions",
+        "Hide upcoming streams on channel pages" => "Upcoming ones on channel pages",
+        "Hide streams in Subscriptions" => "All streams in Subscriptions, past ones too",
+        l => l,
+    }
 }
 
 /// The chevron of a row that opens a page or a list, at the row's right end; returns its room.
@@ -2023,6 +2589,13 @@ fn chevron(p: Painter, right: f32, r: Rect, ink: [f32; 4]) -> f32 {
     // The glyph's stroke ends 15/24 of the box across: line it up with the switches' right edge.
     ui::icon::draw(p, ui::icon::Kind::Chevron, Rect::new(right - s * 16.2 / 24.0, r.y + (r.h - s) / 2.0, s, s), ink, false);
     30.0
+}
+
+/// The arrows of a row that opens something in place: a list of values, or a group.
+fn arrow(p: Painter, k: ui::icon::Kind, right: f32, r: Rect, ink: [f32; 4]) -> f32 {
+    let s = 24.0;
+    ui::icon::draw(p, k, Rect::new(right - s * 20.0 / 24.0, r.y + (r.h - s) / 2.0, s, s), ink, false);
+    34.0
 }
 
 /// A value right-aligned at `right`, at most half the row wide; returns the room it takes.
@@ -2093,25 +2666,147 @@ mod search_tests {
         assert_eq!(row_of_slot(SEARCH), 0);
     }
 
+    /// Every option there can be, with everything that hides one switched on or off for it.
+    fn labels(s: &Settings) -> Vec<(SettingsPage, &'static str)> {
+        fn add(nodes: Vec<Node>, page: SettingsPage, s: &Settings, out: &mut Vec<(SettingsPage, &'static str)>) {
+            for n in nodes {
+                out.extend(label_of(&n.item, s).map(|l| (page, l)));
+                add(n.kids, page, s, out);
+            }
+        }
+        let mut out = Vec::new();
+        for page in SEARCHED {
+            add(tree(page, s), page, s, &mut out);
+        }
+        out
+    }
+
+    fn row(page: SettingsPage, s: &Settings, open: &Open, label: &str) -> Option<usize> {
+        lines(page, s, open).iter().position(|l| label_of(&l.item, s) == Some(label))
+    }
+
     #[test]
     fn options_are_found_on_every_page_and_sub_page() {
         let s = Settings::default();
-        let hits = find("speed", &s);
-        assert!(hits.iter().any(|h| h.0 == SettingsPage::Playback && h.2 == "Default speed"), "{hits:?}");
-        // A sub-page's option, with its row there, listed right after its category's.
-        let hits = find("outro", &s);
-        let pages: Vec<SettingsPage> = hits.iter().map(|h| h.0).collect();
+        let has = |q: &str, page: SettingsPage, label: &str| find(q, &s).iter().any(|h| h.page == page && h.label == label);
+        assert!(has("speed", SettingsPage::Playback, "Default speed"));
+        // A sub-page's option, listed right after its category's.
+        let pages: Vec<SettingsPage> = find("outro", &s).iter().map(|h| h.page).collect();
         assert_eq!(pages, [SettingsPage::SponsorBlock, SettingsPage::Markers]);
-        let (_, row, label) = hits[1];
-        assert!(matches!(items(SettingsPage::Markers, &s)[row], Item::Opt(l, ..) if l == label));
         // Words in any order, capitals and accents ignored; nothing for a blank query.
-        assert!(find("LIVE keep", &s).iter().any(|h| h.2 == "Keep up with live"));
-        assert!(find("s\u{e9}ek st\u{e9}p", &s).iter().any(|h| h.2 == "Seek step"));
+        assert!(has("LIVE keep", SettingsPage::Playback, "Keep up with live"));
+        assert!(has("s\u{e9}ek st\u{e9}p", SettingsPage::Player, "Seek step"));
         assert!(find("  ", &s).is_empty());
         assert!(find("no option is called this", &s).is_empty());
         // The mini player's switch, only where the TV can place the picture (the simulator can).
-        let hits = find("mini player", &s);
-        assert_eq!(hits.iter().any(|h| h.0 == SettingsPage::Player && h.2 == "Mini player"), crate::mini::available(), "{hits:?}");
+        assert_eq!(has("mini player", SettingsPage::Player, "Mini player"), crate::mini::available());
+    }
+
+    #[test]
+    fn every_option_is_found_and_reached_by_its_groups_or_by_what_it_needs() {
+        let off = Settings { sponsorblock: false, resume_playback: false, home_recommendations: false, lounge_enabled: false, ..Default::default() };
+        for s in [Settings::default(), off] {
+            for (page, label) in labels(&s) {
+                let is = |it: &Item| label_of(it, &s) == Some(label);
+                let Some((way, off)) = way_to(page, &s, &is) else {
+                    // Not on this TV or in this look.
+                    assert!(find(label, &s).iter().all(|h| h.label != label || h.page != page), "{label}");
+                    continue;
+                };
+                assert!(find(label, &s).iter().any(|h| h.page == page && h.label == label), "{label}");
+                let open: Open = way.into_iter().collect();
+                assert_eq!(row(page, &s, &open, label).is_some(), off.is_none(), "{label}");
+                if let Some(l) = off {
+                    assert!(row(page, &s, &open, l).is_some(), "{label} needs {l}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_depends_on_an_option_is_there_only_with_it() {
+        let mut s = Settings { tv_warnings: false, ..Default::default() };
+        let none = Open::new();
+        assert_eq!(row(SettingsPage::About, &s, &none, "Current reading"), None);
+        s.tv_warnings = true;
+        let i = row(SettingsPage::About, &s, &none, "TV temperature and CPU warnings").unwrap();
+        assert_eq!(under_row(&lines(SettingsPage::About, &s, &none), i), 3);
+        // In a group: only while it is open, and one group's options say where, not what.
+        assert_eq!(row(SettingsPage::Content, &s, &none, "Hide Shorts on Home"), None);
+        let open: Open = ["Hide Shorts"].into_iter().collect();
+        s.hide_shorts_everywhere = false;
+        let i = row(SettingsPage::Content, &s, &open, "Hide Shorts on Home").unwrap();
+        assert_eq!(lines(SettingsPage::Content, &s, &open)[i].depth, 2);
+        s.hide_shorts_everywhere = true;
+        assert_eq!(row(SettingsPage::Content, &s, &open, "Hide Shorts on Home"), None);
+    }
+
+    #[test]
+    fn signing_in_and_out_are_offered_where_they_mean_something() {
+        let of = |who: Option<&str>, label: &str| row(SettingsPage::Accounts, &Settings { settings_of: who.map(String::from), ..Default::default() }, &Open::new(), label).is_some();
+        for (who, signed_in) in [(None, false), (Some(crate::account_settings::GUEST), false), (Some("a1"), true)] {
+            assert!(of(who, "Accounts"));
+            assert_eq!(of(who, "Sign in with a code"), !signed_in, "{who:?}");
+            assert_eq!(of(who, "Sign out"), signed_in, "{who:?}");
+        }
+    }
+
+    #[test]
+    fn the_focus_is_on_setting_a_pin_once_it_is_off() {
+        let mut s = Settings { settings_pin: "x".into(), ..Default::default() };
+        let i = row(SettingsPage::Accounts, &s, &Open::new(), "Settings PIN").unwrap();
+        s.settings_pin.clear();
+        assert_eq!(row(SettingsPage::Accounts, &s, &Open::new(), "Set settings PIN"), Some(i));
+    }
+
+    #[test]
+    fn channels_can_be_approved_before_child_mode_is_on() {
+        let s = Settings { child_mode: false, approved_only: true, ..Default::default() };
+        assert!(row(SettingsPage::Accounts, &s, &Open::new(), "Approved channels").is_some());
+    }
+
+    #[test]
+    fn the_first_rows_of_a_page_fit_without_scrolling() {
+        // With every group closed, so that a category is seen whole.
+        let s = Settings::default();
+        for c in CATS {
+            assert!(lines(c.0, &s, &Open::new()).len() <= RIGHT_ROWS as usize, "{:?}: {}", c.0, lines(c.0, &s, &Open::new()).len());
+        }
+    }
+
+    #[test]
+    fn a_saved_value_no_longer_offered_stays_until_another_is_chosen() {
+        let s = Settings { hud_timeout_secs: 12, ..Default::default() };
+        let Some(Item::Opt(_, get, change)) = lines(SettingsPage::Player, &s, &["On the player's screen"].into_iter().collect()).into_iter().map(|l| l.item).find(|it| label_of(it, &s) == Some("Hide controls after")) else { panic!() };
+        let (v, cur) = option_values(&s, get, change);
+        assert_eq!(v[cur], secs_label(12));
+        assert!(v.len() > 9 && v.contains(&secs_label(15)), "{v:?}");
+    }
+
+    #[test]
+    fn a_list_reads_the_same_whichever_value_is_chosen() {
+        let all = |s: &Settings, label: &str| {
+            let open: Open = ["What to skip"].into_iter().collect();
+            let rows = [SettingsPage::SponsorBlock, SettingsPage::Quality, SettingsPage::Interface].into_iter().flat_map(|p| lines(p, s, &open));
+            let Some(Item::Opt(_, get, change)) = rows.map(|l| l.item).find(|it| label_of(it, s) == Some(label)) else { panic!("{label}") };
+            option_values(s, get, change)
+        };
+        for a in SB {
+            let (v, cur) = all(&Settings { sb_sponsor: *a, ..Default::default() }, "Sponsor");
+            assert_eq!(v, ["Off", "Skip", "Skip + notify", "Ask"]);
+            assert_eq!(v[cur], sb(*a));
+        }
+        let (v, cur) = all(&Settings { accent: "green".into(), ..Default::default() }, "Accent colour");
+        assert_eq!((v[0].as_str(), v[cur].as_str()), ("red", "green"));
+        let (v, cur) = all(&Settings { audio_delay_ms: 50, ..Default::default() }, "Audio delay");
+        assert_eq!((v[0].as_str(), v[cur].as_str(), v.len()), ("-500 ms", "+50 ms", 21));
+    }
+
+    #[test]
+    fn the_likely_languages_come_before_the_alphabet() {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let list = v(&["Deutsch", "System", "Dansk", "English", "Magyar"]);
+        assert_eq!(nearest_first(list, "System", &v(&["English", "Deutsch"])), v(&["Deutsch", "System", "English", "Dansk", "Magyar"]));
     }
 
     #[test]
@@ -2149,7 +2844,7 @@ mod search_tests {
     fn the_card_menu_page_lists_the_items_in_their_order() {
         let mut s = Settings::default();
         s.card_menu.swap(0, 1);
-        let rows = items(SettingsPage::CardMenu, &s);
+        let rows: Vec<Item> = lines(SettingsPage::CardMenu, &s, &Open::new()).into_iter().map(|l| l.item).collect();
         assert_eq!(rows.len(), super::super::menu::CARD_ITEMS.len() + 1);
         assert!(matches!(rows[0], Item::CardItem(0)));
         assert_eq!(s.card_menu[0], "play_start");
@@ -2163,7 +2858,7 @@ mod search_tests {
         assert!(s.card_menu_hidden.is_empty());
         // Still found by a settings search, on its page.
         let hits = find("card menu comments", &s);
-        assert!(hits.iter().any(|h| h.0 == SettingsPage::CardMenu), "{hits:?}");
+        assert!(hits.iter().any(|h| h.page == SettingsPage::CardMenu), "{hits:?}");
     }
 
     #[test]
@@ -2174,8 +2869,10 @@ mod search_tests {
 
     #[test]
     fn a_result_names_its_category() {
-        assert_eq!(hit_place(SettingsPage::Playback), "Playback");
-        assert_eq!(hit_place(SettingsPage::Markers), "SponsorBlock & DeArrow \u{203A} Colours on the seek bar");
+        let place = |q: &str, page: SettingsPage| hit_place(find(q, &Settings::default()).iter().find(|h| h.page == page).unwrap());
+        assert_eq!(place("default speed", SettingsPage::Playback), "Playback");
+        assert_eq!(place("seek step", SettingsPage::Player), "Player \u{203A} Seeking");
+        assert_eq!(place("intro", SettingsPage::Markers), "SponsorBlock & DeArrow \u{203A} Colours on the seek bar");
     }
 
     #[test]

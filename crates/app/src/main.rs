@@ -1154,7 +1154,7 @@ fn main() {
                 motion::note_opener(at.and_then(|k| d.input.hit.front().iter().find(|s| s.key == k).map(|s| s.rect)));
             }
             opening::frame(&rig.player_view, d.top_screen().map(|s| s.name()), now);
-            // Video previews (Settings > Home & feed): after this pass's navigation, before the draw.
+            // Video previews (Settings > Home & tabs): after this pass's navigation, before the draw.
             preview::frame(
                 &preview::Scene {
                     enabled: rig.store.settings.video_previews,

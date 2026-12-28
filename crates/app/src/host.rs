@@ -22,11 +22,16 @@ pub struct YtHost;
 pub enum SettingsPage {
     Root,
     Playback,
+    /// Picture and sound.
+    Quality,
     Subtitles,
     SponsorBlock,
     Content,
     Interface,
     Remote,
+    /// The accounts, child mode, the watch limit, the PIN.
+    Accounts,
+    /// The TV's screen and network, backups, updates.
     About,
     /// The blocked channels (OK unblocks one).
     Blocked,

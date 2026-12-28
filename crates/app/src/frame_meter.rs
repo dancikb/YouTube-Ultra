@@ -1,4 +1,4 @@
-//! "Frame meter" (Settings > Look): how smooth the last movement was, in numbers, for a problem
+//! "Frame meter" (Settings > TV & app): how smooth the last movement was, in numbers, for a problem
 //! report or for comparing the Motion steps on a TV.
 
 /// A pause this long between two frames is the app at rest, not a slow frame.

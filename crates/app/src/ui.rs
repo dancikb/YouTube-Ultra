@@ -1475,6 +1475,8 @@ pub struct ChoiceBox {
     /// The values are the looks: each has its sample, and the focused one is tried on
     /// ([`ChoiceBox::try_on`]).
     pub looks: bool,
+    /// The values are the answers to a question: none is the current one.
+    pub ask: bool,
     grow: std::cell::Cell<crate::motion::Sheet>,
 }
 
@@ -1506,6 +1508,7 @@ impl ChoiceBox {
             raw: false,
             swatch: |_| None,
             looks: false,
+            ask: false,
             grow: std::cell::Cell::new(crate::motion::Sheet::from(anchor)),
         }
     }
@@ -1544,15 +1547,22 @@ impl ChoiceBox {
                 let label = match look {
                     Some(l) => crate::looks::label(l).to_string(),
                     None if self.raw => o.clone(),
-                    None => crate::i18n::tr(o).to_string(),
+                    None => capital(crate::i18n::tr(o)),
                 };
                 let row = Row { look, ..Row::new(label) };
-                row.value(if i == self.current { "\u{2713}" } else { "" }).active(i == self.current).swatch(if self.raw { None } else { (self.swatch)(o) }).raw()
+                let current = i == self.current && !self.ask;
+                row.value(if current { "\u{2713}" } else { "" }).active(current).swatch(if self.raw { None } else { (self.swatch)(o) }).raw()
             })
             .collect();
         self.list.draw(inside, f.measure, &rows, self.list.focused(f.cx, rows.len()));
         self.list.stops(f, rows.len());
     }
+}
+
+/// A value as a list shows it: "lively" -> "Lively".
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 /// Line icons (shapes after Lucide, ISC licence), drawn through plx's SVG mask renderer and tinted.
@@ -1639,6 +1649,29 @@ pub mod icon {
     const PENCIL: &str = r##"<path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 0l.5.5a2.100 2.100 0 0 1 0 3L8.500 19z"/>"##;
     const BLOCK: &str = r##"<circle cx="12" cy="12" r="9.500"/><path d="m5.500 5.500 13 13"/>"##;
     const SPARKLES: &str = r##"<path d="M9.94 15.5a2 2 0 0 0-1.44-1.44l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0l1.58 6.13a2 2 0 0 0 1.44 1.44l6.13 1.58a.5.5 0 0 1 0 .96l-6.13 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/>"##;
+    // The settings' own (drawn for this app).
+    const DROPLET: &str = r##"<path d="M12 3s6.500 6.700 6.500 11.300a6.500 6.500 0 0 1-13 0C5.500 9.700 12 3 12 3z"/>"##;
+    const LAYERS: &str = r##"<path d="M12 4 3 9l9 5 9-5z"/><path d="m3 14.500 9 5 9-5"/>"##;
+    const GLASS: &str = r##"<rect x="3" y="6" width="18" height="12" rx="6"/><path d="M7.500 10.500c.6-.7 1.400-1 2.500-1"/>"##;
+    const WAVES: &str = r##"<path d="M3 8c3-3 6 3 9 0s6 3 9 0"/><path d="M3 15c3-3 6 3 9 0s6 3 9 0"/>"##;
+    const GLOBE: &str = r##"<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c5 5 5 13 0 18"/><path d="M12 3c-5 5-5 13 0 18"/>"##;
+    const FLAG: &str = r##"<path d="M5 21V4"/><path d="M5 4h13l-3 4.500 3 4.500H5"/>"##;
+    const GIFT: &str = r##"<path d="M4 11h16v10H4z"/><path d="M3 7h18v4H3z"/><path d="M12 7v14"/><path d="M12 7C9 7 7 5.500 7.500 4S11 3.500 12 7c1-3.500 4-4.500 4.500-3S15 7 12 7z"/>"##;
+    const TAG: &str = r##"<path d="M3 4h8l10 10-7 7L3 11z"/><path d="M7.500 8h.01"/>"##;
+    const PICTURE: &str = r##"<rect x="3" y="4" width="18" height="16" rx="2.500"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="m4 18 5.500-5 3.500 3 3-2.500 4.500 4"/>"##;
+    const TARGET: &str = r##"<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.500"/>"##;
+    const MINI: &str = r##"<path d="M10 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4"/><rect x="13" y="13.500" width="8.500" height="6.500" rx="1.500"/>"##;
+    const SUN: &str = r##"<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2"/><path d="M12 19.500v2"/><path d="M2.500 12h2"/><path d="M19.500 12h2"/><path d="m5.300 5.300 1.400 1.400"/><path d="m17.300 17.300 1.400 1.400"/><path d="m5.300 18.700 1.400-1.400"/><path d="m17.300 6.700 1.400-1.400"/>"##;
+    const BOOKMARK: &str = r##"<path d="M6 4h12v17l-6-4.500L6 21z"/>"##;
+    const BOLT: &str = r##"<path d="M13 3 5 13.500h6L10 21l9-11h-6z"/>"##;
+    const TIMER: &str = r##"<path d="M6 3h12"/><path d="M6 21h12"/><path d="M7.500 3v4l4.500 5 4.500-5V3"/><path d="M7.500 21v-4l4.500-5 4.500 5v4"/>"##;
+    const WRENCH: &str = r##"<path d="M20 7.500 16.500 11 13 7.500 16.500 4a5.500 5.500 0 0 0-7 7L3.800 16.800a2.400 2.400 0 0 0 3.400 3.400L13 14.500a5.500 5.500 0 0 0 7-7z"/>"##;
+    const DRIVE: &str = r##"<rect x="3" y="7" width="18" height="10" rx="2.500"/><path d="M7 12h5"/><path d="M17 12h.01"/>"##;
+    const SMILE: &str = r##"<circle cx="12" cy="12" r="9"/><path d="M8 14.500c2 2.500 6 2.500 8 0"/><path d="M9 9.500h.01"/><path d="M15 9.500h.01"/>"##;
+    const LOCK: &str = r##"<rect x="4.500" y="10.500" width="15" height="10.500" rx="2.500"/><path d="M8 10.500V7.500a4 4 0 0 1 8 0v3"/>"##;
+    const PHONE: &str = r##"<rect x="6.500" y="2.500" width="11" height="19" rx="2.500"/><path d="M11 18h2"/>"##;
+    const KEYBOARD: &str = r##"<rect x="2" y="6" width="20" height="12" rx="2.500"/><path d="M6 10h.01"/><path d="M10 10h.01"/><path d="M14 10h.01"/><path d="M18 10h.01"/><path d="M8 14h8"/>"##;
+    const UNFOLD: &str = r##"<path d="m7 9 5-5 5 5"/><path d="m7 15 5 5 5-5"/>"##;
     #[derive(Clone, Copy, PartialEq, Debug)]
     pub enum Kind {
         ThumbUp,
@@ -1738,6 +1771,30 @@ pub mod icon {
         /// Moving a tab left and right, and taking the move back.
         Swap,
         Undo,
+        /// Before the settings' options.
+        Droplet,
+        Layers,
+        Glass,
+        Waves,
+        Globe,
+        Flag,
+        Gift,
+        Tag,
+        Picture,
+        Target,
+        Mini,
+        Sun,
+        Bookmark,
+        Bolt,
+        Timer,
+        Wrench,
+        Drive,
+        Smile,
+        Lock,
+        Phone,
+        Keyboard,
+        /// A row whose values open in a list.
+        Unfold,
     }
 
     fn svg(k: Kind, filled: bool) -> &'static str {
@@ -1750,6 +1807,7 @@ pub mod icon {
                 NEWS, MIC, LIVE, FILM, TROPHY, TRENDING, SEARCH, USER, STAR, FOLDER, REPEAT, REPEAT1, AUTOPLAY, PAUSE_END, GAUGE,
                 LIST_PLUS, BELL, INFO, SHIELD, SCREEN_OFF, CLOCK, LIST_END, SHUFFLE, LIST_REVERSE, LEAVE, CIRCLE_PLAY, CAPTIONS, FILTER,
                 MONITOR, CAST, CHEVRON, CLOSE, EXPAND, PIN, HD, GRID, DOWNLOAD, MOON, BACK10, FWD10, CHECK, TRASH, MINUS, PLUS, DOTS, SLIDERS, SHORTS, PALETTE, SPEAKER, CHEV_UP, CHEV_DOWN, CHEV_LEFT, CHEV_RIGHT, SHARE, PENCIL, BLOCK, SPARKLES, SWAP, UNDO,
+                DROPLET, LAYERS, GLASS, WAVES, GLOBE, FLAG, GIFT, TAG, PICTURE, TARGET, MINI, SUN, BOOKMARK, BOLT, TIMER, WRENCH, DRIVE, SMILE, LOCK, PHONE, KEYBOARD, UNFOLD,
             ] {
                 v.push(format!("{HEAD}{body}</svg>"));
                 v.push(format!("{}{body}</svg>", HEAD.replace(r##"fill="none""##, r##"fill="#ffffff""##)));
@@ -1833,6 +1891,28 @@ pub mod icon {
             Kind::Sparkles => 146,
             Kind::Swap => 148,
             Kind::Undo => 150,
+            Kind::Droplet => 152,
+            Kind::Layers => 154,
+            Kind::Glass => 156,
+            Kind::Waves => 158,
+            Kind::Globe => 160,
+            Kind::Flag => 162,
+            Kind::Gift => 164,
+            Kind::Tag => 166,
+            Kind::Picture => 168,
+            Kind::Target => 170,
+            Kind::Mini => 172,
+            Kind::Sun => 174,
+            Kind::Bookmark => 176,
+            Kind::Bolt => 178,
+            Kind::Timer => 180,
+            Kind::Wrench => 182,
+            Kind::Drive => 184,
+            Kind::Smile => 186,
+            Kind::Lock => 188,
+            Kind::Phone => 190,
+            Kind::Keyboard => 192,
+            Kind::Unfold => 194,
         };
         &all[i + filled as usize]
     }
