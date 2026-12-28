@@ -1,3 +1,5 @@
+- Changed: YouTube Ultra has a new ID, so 1.1 and older cannot update to this version by themselves. Install it once by hand (the Homebrew Channel repository stays the same), sign in, then remove the old app. To keep your settings, back them up to a USB drive in the old app first and restore them in the new one
+- Fixed: the TV's "Screen off" option in the quick settings works while YouTube Ultra is open
 - Fixed: video previews start sooner and no longer ask for parts of the video that YouTube refuses
 - Changed: a preview starts at most 10 seconds into the video
 - Changed: the problem report now says why a preview did not play

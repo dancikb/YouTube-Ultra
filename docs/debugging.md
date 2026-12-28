@@ -1,13 +1,13 @@
 # Debugging ytnative on the TV
 
-Everything the app writes on the TV lives under `/tmp/ytnative/` (cleared on reboot).
+Everything the app writes on the TV lives under `/tmp/youtube-ultra/` (cleared on reboot).
 
 ## Logs
 
 | File | Written by | Read with |
 |---|---|---|
-| `/tmp/ytnative/ytnative.log` | the event log (`log()` in `crates/app/src/main.rs`) | `cargo xtask logs [n]` |
-| `/tmp/ytnative/crash.log` | the crash tracer, append-only, survives relaunches | `cargo xtask crash` |
+| `/tmp/youtube-ultra/ytnative.log` | the event log (`log()` in `crates/app/src/main.rs`) | `cargo xtask logs [n]` |
+| `/tmp/youtube-ultra/crash.log` | the crash tracer, append-only, survives relaunches | `cargo xtask crash` |
 | `/var/log/messages` (SAM lines with `exit_status`) | the system | `cargo xtask ssh "grep exit_status /var/log/messages \| tail"` |
 
 A Rust panic prints to stderr and aborts: the tracer records the SIGABRT, but the panic message is
@@ -16,7 +16,7 @@ in the app log / stderr, not in the crash record.
 ## Crash log
 
 `crates/app/src/crashtrace.rs` (installed first thing in `main`) catches SIGSEGV, SIGBUS, SIGILL,
-SIGABRT and SIGFPE, appends one record to `/tmp/ytnative/crash.log` using only
+SIGABRT and SIGFPE, appends one record to `/tmp/youtube-ultra/crash.log` using only
 async-signal-safe calls, then hands the signal back to the previous disposition so the process
 still dies of that signal (SAM sees a real signal death). The log is rotated to `crash.log.1` at
 startup once it passes 256 KiB. A record:
@@ -44,7 +44,7 @@ fault. Frames inside TV libraries usually have no frame pointers; the `scan:` li
 which the tracer logs.
 
 ```bash
-cargo xtask crash                    # fetch /tmp/ytnative/crash.log from the TV (saved under
+cargo xtask crash                    # fetch /tmp/youtube-ultra/crash.log from the TV (saved under
                                      # target/crash/) and symbolize the newest record
 cargo xtask crash some.log [--all]   # a local copy; --all = every record
 cargo xtask crash --selftest         # synthetic record from known functions; no TV needed

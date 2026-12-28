@@ -1,7 +1,7 @@
 #!/bin/sh
 # Zero-code playback test: hand a YouTube HLS manifest to the TV's media service (uMediaServer).
-# Runs from /tmp/ytnative only; writes nothing else. Always unloads the pipeline at the end.
-cd /tmp/ytnative || exit 1
+# Runs from /tmp/youtube-ultra only; writes nothing else. Always unloads the pipeline at the end.
+cd /tmp/youtube-ultra || exit 1
 URL=$(sed -n 3p last_streams.txt)
 SECS=${1:-30}
 LOAD=$(printf '{"uri":"%s","type":"media","payload":{"option":{"appId":"com.webos.app.home","mediaTransportType":"HLS"}}}' "$URL")

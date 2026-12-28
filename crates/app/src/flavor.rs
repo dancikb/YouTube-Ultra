@@ -22,7 +22,7 @@ pub const COLOUR: [f32; 4] = [0.486, 0.227, 0.929, 1.0];
 #[cfg_attr(feature = "sim", allow(unused_macros))]
 macro_rules! tmp {
     ($name:literal) => {
-        concat!("/tmp/ytnative", $name)
+        concat!("/tmp/youtube-ultra", $name)
     };
 }
 #[cfg(feature = "experimental")]

@@ -8,7 +8,7 @@ mod audio_only;
 mod ambient;
 mod approved;
 mod auto_download;
-mod crashtrace; // fatal-signal tracer -> /tmp/ytnative/crash.log (see `cargo xtask crash`)
+mod crashtrace; // fatal-signal tracer -> /tmp/youtube-ultra/crash.log (see `cargo xtask crash`)
 mod device;
 mod downloads;
 mod edge;

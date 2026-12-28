@@ -7,7 +7,7 @@
 //! 4. Logs pipeline events, exits on BACK/ESC, timeout or end of stream, and always unloads.
 //!
 //! Usage: tvplay <url | @file-with-url-on-line-N[:N]> [seconds]
-//! Writes everything it does to /tmp/ytnative/ytnative.log (an app launched by the TV has no stdout).
+//! Writes everything it does to /tmp/youtube-ultra/ytnative.log (an app launched by the TV has no stdout).
 
 mod ls2;
 
@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const LOG: &str = "/tmp/ytnative/ytnative.log";
+const LOG: &str = "/tmp/youtube-ultra/ytnative.log";
 
 static LOGF: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
@@ -163,7 +163,7 @@ fn resolve_url(arg: &str) -> String {
 }
 
 fn main() {
-    let _ = std::fs::create_dir_all("/tmp/ytnative");
+    let _ = std::fs::create_dir_all("/tmp/youtube-ultra");
     *LOGF.lock().unwrap() = std::fs::OpenOptions::new().create(true).append(true).open(LOG).ok();
 
     // Arguments come from argv when run from a shell, or from the launch params JSON that the
@@ -171,14 +171,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (url_arg, secs) = match args.first() {
         Some(a) if a.trim_start().starts_with('{') => (
-            field(a, "url").unwrap_or("@/tmp/ytnative/last_streams.txt:3").to_string(),
+            field(a, "url").unwrap_or("@/tmp/youtube-ultra/last_streams.txt:3").to_string(),
             a.split("\"secs\":").nth(1).and_then(|s| s.trim().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).unwrap_or(60u64),
         ),
         Some(a) => (a.clone(), args.get(1).and_then(|s| s.parse().ok()).unwrap_or(60)),
-        None => ("@/tmp/ytnative/last_streams.txt:3".to_string(), 60),
+        None => ("@/tmp/youtube-ultra/last_streams.txt:3".to_string(), 60),
     };
     let url = resolve_url(&url_arg);
-    let app_id = std::env::var("APPID").unwrap_or_else(|_| "io.github.dancikb.youtubeultra".into());
+    let app_id = std::env::var("APPID").unwrap_or_else(|_| "io.github.dancikb.ultra".into());
     log!("=== tvplay start: appId={app_id} secs={secs} url={}...", prefix(&url, 90));
     if url.is_empty() {
         log!("no URL");
