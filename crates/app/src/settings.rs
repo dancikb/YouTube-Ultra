@@ -391,6 +391,8 @@ pub struct Settings {
     pub toggle_speed: f32,
     pub seek_step_secs: u32,
     pub playback_mode: PlaybackMode,
+    /// The card of YouTube's next video counts down for this long before it plays; 0: at once.
+    pub up_next_secs: u32,
     pub resume_playback: bool,
     /// Resume videos shorter than 5 minutes too (off: they start over).
     pub resume_short_videos: bool,
@@ -737,6 +739,7 @@ impl Default for Settings {
             toggle_speed: 1.5,
             seek_step_secs: 10,
             playback_mode: PlaybackMode::PlayNext,
+            up_next_secs: 5,
             resume_playback: true,
             resume_short_videos: false,
             resume_live: true,

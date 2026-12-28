@@ -270,8 +270,6 @@ pub enum NamePurpose {
     Proxy(String),
     /// A word or phrase to hide videos by.
     BlockWord,
-    /// Words to look for on a channel: (channel id, the words searched before, to change them).
-    ChannelSearch(String, String),
 }
 
 /// Changes to the playlists on this TV (made at once on the main thread, saved in the

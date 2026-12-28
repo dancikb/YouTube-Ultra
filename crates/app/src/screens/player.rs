@@ -55,6 +55,7 @@ impl LogicalState for State {
 pub(crate) mod carry;
 pub(crate) mod hud;
 mod seek_line;
+mod up_next;
 
 pub struct PlayerScreen {
     entry: EntryId,
@@ -150,6 +151,8 @@ pub struct PlayerScreen {
     /// grew, the step in ms). `seek_repeat`: this key is a repeat.
     seek_run: Option<(i64, u32, i64)>,
     seek_repeat: bool,
+    /// The card of the video that follows, counting down.
+    up_next: Option<up_next::UpNext>,
     state: State,
 }
 
@@ -205,6 +208,7 @@ impl PlayerScreen {
             compact: false,
             seek_run: None,
             seek_repeat: false,
+            up_next: None,
         }
     }
 
@@ -489,7 +493,7 @@ pub fn dark() -> bool {
 
 /// The player moves on to another video (replacing itself).
 fn go_to(video_id: String, playlist: Option<String>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
-    if let Some(thumb) = thumb_of(&video_id, cx) {
+    if let Some(thumb) = item_of(&video_id, cx).and_then(|it| it.thumbnail) {
         crate::opening::follow(&video_id, &thumb);
     }
     MOVED_ON.with(|m| m.set(true));
@@ -638,6 +642,7 @@ impl PlayerScreen {
     fn on_ended(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         match end_of_video(cx.views.store, cx.views.player, &self.video_id, cx.views.now_ms) {
             crate::next_up::EndAction::Stay => self.show_hud(cx, fx),
+            a if self.count_down(&a, cx, fx) => {}
             a => self.carry_out(a, cx, fx),
         }
     }
@@ -1097,6 +1102,9 @@ impl Machine<YtHost> for PlayerScreen {
                 return h;
             }
         }
+        if let Some(h) = self.step_up_next(ev, cx, fx) {
+            return h;
+        }
         match ev {
             ScreenEvent::Mount => {
                 note_played(&self.video_id);
@@ -1158,6 +1166,11 @@ impl Machine<YtHost> for PlayerScreen {
                 // Back from a menu (keys pressed there): the video details show again, the
                 // dimming timeout starts over.
                 self.last_key_ms = cx.views.now_ms;
+                if let Some(u) = self.up_next.as_mut().filter(|u| u.counting()) {
+                    u.again(cx.views.now_ms);
+                    fx.invalidate(plx_machine::present::Provenance::Nav);
+                    return Handled::Yes;
+                }
                 // The button that opened it is focused again, not the seek bar (#48).
                 if let Some(i) = self.osd_back.take().filter(|_| self.sugg_sel.is_none()) {
                     self.osd_sel = Some(i);
@@ -1237,9 +1250,17 @@ impl Machine<YtHost> for PlayerScreen {
                 // End of video: repeat or autoplay according to settings.
                 if p.phase != Phase::Ended {
                     self.ended_handled = false; // seeking back from the end ends it again later
+                    self.up_next = None;
                 }
+                // (Counting stands still under a page over the player.)
+                let secs = cx.views.store.settings.up_next_secs;
+                if !self.covered && self.up_next.as_ref().is_some_and(|u| u.due(cx.views.now_ms, secs)) {
+                    self.play_up_next(cx, fx);
+                }
+                // Someone choosing among the suggestions is not taken away from them.
+                let choosing = secs > 0 && self.sugg_sel.is_some() && cx.views.now_ms.wrapping_sub(self.last_key_ms) < up_next::BROWSING_MS;
                 // (Not while a button is on its way: the next video's page would take it along.)
-                if p.phase == Phase::Ended && !self.ended_handled && !self.covered && self.carry.is_none() {
+                if p.phase == Phase::Ended && !self.ended_handled && !self.covered && self.carry.is_none() && !choosing {
                     self.ended_handled = true;
                     self.on_ended(cx, fx);
                 }
@@ -1861,6 +1882,11 @@ impl Screen<YtHost> for PlayerScreen {
             return;
         }
         // They fade in and out.
+        if let Some(mut u) = self.up_next.take() {
+            if u.draw(p, f.measure, cx.views.now_ms, cx.views.store.settings.up_next_secs) {
+                self.up_next = Some(u);
+            }
+        }
         let shown = self.hud || matches!(st.phase, Phase::Failed(_));
         let to = shown as u8 as f32;
         let k = if p.is_recording() { to } else { self.shown.step([to], 0.01, false)[0].clamp(0.0, 1.0) };
@@ -2307,16 +2333,16 @@ fn video_of(it: &yt_core::model::Item) -> &str {
     }
 }
 
-/// The picture of video `id`, when the rows have it: near the playing video in a playlist (which
-/// may be long), or among the first of the others.
-fn thumb_of(id: &str, cx: &Cx<'_, YtHost>) -> Option<String> {
+/// Video `id` as the rows have it: near the playing video in a playlist (which may be long), or
+/// among the others; else YouTube's pick.
+fn item_of(id: &str, cx: &Cx<'_, YtHost>) -> Option<yt_core::model::Item> {
     let current = &cx.views.player.video_id;
     let near = playing_col(cx, current).map_or(0..0, |c| c.saturating_sub(1)..c + 2);
     let listed = near.map(|c| tile(RowKind::Playlist, cx, current, c)).filter_map(|t| match t {
         Some(Tile::Video(it)) => Some(it),
         _ => None,
     });
-    listed.chain(queued(cx, current)).chain(suggestions(cx)).find(|it| video_of(it) == id).and_then(|it| it.thumbnail)
+    listed.chain(queued(cx, current)).chain(suggestions(cx)).chain(cx.views.player.extras.watch.as_ref().and_then(|w| w.autoplay_next.clone())).find(|it| video_of(it) == id)
 }
 
 /// The playing video's column in the playlist row.

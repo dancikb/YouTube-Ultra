@@ -43,6 +43,14 @@ pub(super) fn is_typing(elem: u32) -> bool {
     (KEY_BASE..SUG_BASE + 0x1000).contains(&elem)
 }
 
+/// The words `key` was searched with.
+fn words(key: &FeedKey) -> Option<&str> {
+    match key {
+        FeedKey::Search { query, .. } => Some(query),
+        k => k.channel_query(),
+    }
+}
+
 impl SearchScreen {
     /// The page opened with results on it.
     pub fn results(entry: EntryId, key: FeedKey) -> Self {
@@ -52,8 +60,8 @@ impl SearchScreen {
     }
 
     fn put_results(&mut self, key: FeedKey, linked: bool) {
-        if let FeedKey::Search { query, .. } = &key {
-            self.query = query.clone();
+        if let Some(q) = words(&key) {
+            self.query = q.to_string();
         }
         self.cursor = None;
         self.state = State(format!("{key:?}"));
@@ -99,8 +107,8 @@ impl SearchScreen {
     pub(super) fn close_keys(&mut self) {
         let Some(r) = &mut self.found else { return };
         r.open = false;
-        if let FeedKey::Search { query, .. } = &r.key {
-            self.query = query.clone();
+        if let Some(q) = words(&r.key) {
+            self.query = q.to_string();
         }
         self.cursor = None;
     }
@@ -121,6 +129,15 @@ impl SearchScreen {
         self.found.as_ref().is_none_or(|r| r.open)
     }
 
+    pub(in crate::screens) fn has_results(&self) -> bool {
+        self.found.is_some()
+    }
+
+    /// Where the page goes on under the keyboard.
+    pub(in crate::screens) fn under_keys(&self) -> f32 {
+        feed::SEARCH_TOP + self.room_for_keys()
+    }
+
     /// How far the results stand under their own place while the keyboard is out.
     fn room_for_keys(&self) -> f32 {
         let foot = if crate::textin::exclusive() {
@@ -133,7 +150,7 @@ impl SearchScreen {
 
     /// The suggestions beside the keys end where the results begin.
     pub(super) fn fit_suggestions(&mut self) {
-        let room = if self.found.is_some() { feed::SEARCH_TOP + self.room_for_keys() - 24.0 - self.sug.rect.y } else { 700.0 };
+        let room = if self.found.is_some() || self.within.is_some() { feed::SEARCH_TOP + self.room_for_keys() - 24.0 - self.sug.rect.y } else { 700.0 };
         self.sug.rect.h = (room / self.sug.row_h).floor().clamp(3.0, 10.0) * self.sug.row_h;
     }
 
@@ -154,7 +171,10 @@ impl SearchScreen {
 
     /// The field, which leaves room for the filters beside it.
     pub(super) fn field(&self, cx: &Cx<'_, YtHost>) -> Rect {
-        let taken = self.found.as_ref().map_or(0.0, |r| r.page.filters_w(cx) + 20.0);
+        let taken = self.found.as_ref().map_or(0.0, |r| match r.page.filters_w(cx) {
+            w if w > 0.0 => w + 20.0,
+            _ => 0.0,
+        });
         Rect::new(FIELD.x, FIELD.y - self.scrolled(), FIELD.w - taken, FIELD.h)
     }
 
@@ -167,7 +187,7 @@ impl SearchScreen {
         let to = |elem: u32| Step::Move(FocusKey { entry: self.entry, elem });
         Some(match (key.elem, dir) {
             (FIELD_BTN, Dir::Down) => self.first_result(cx).map_or(Step::Edge, to),
-            (FIELD_BTN, Dir::Right) => to(feed::FILTER_BTN),
+            (FIELD_BTN, Dir::Right) if r.page.filters_w(cx) > 0.0 => to(feed::FILTER_BTN),
             (FIELD_BTN, _) | (feed::FILTER_BTN, Dir::Up | Dir::Right) => Step::Edge,
             (feed::FILTER_BTN, Dir::Left) => to(FIELD_BTN),
             _ => match r.page.neighbour(key, dir, cx) {

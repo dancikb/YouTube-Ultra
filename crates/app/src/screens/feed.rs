@@ -14,7 +14,10 @@ use plx_ui::Rect;
 use std::borrow::Cow;
 use yt_core::channel_videos::Sort;
 
-/// Where a search's results begin, under Search's field (`search::results` draws the field).
+mod find;
+
+/// Where a search's results begin, under Search's field (`search::results` draws the field); a
+/// channel's search too.
 pub(super) const SEARCH_TOP: f32 = 276.0;
 /// Left edge of the page.
 const LEFT: f32 = 64.0;
@@ -25,7 +28,7 @@ fn grid_top(key: &FeedKey) -> f32 {
         340.0
     } else if is_channel(key) {
         568.0
-    } else if matches!(key, FeedKey::Search { .. }) {
+    } else if is_search(key) {
         SEARCH_TOP
     } else if playlist_of(key).is_some() || matches!(key, FeedKey::Group(_)) {
         222.0
@@ -50,7 +53,12 @@ fn playlist_of(key: &FeedKey) -> Option<Option<&str>> {
 }
 
 fn is_channel(key: &FeedKey) -> bool {
-    matches!(key, FeedKey::Browse { id, .. } if id.starts_with("UC"))
+    matches!(key, FeedKey::Browse { id, .. } if id.starts_with("UC")) && key.channel_query().is_none()
+}
+
+/// What was searched for, on YouTube or on a channel: only the cards, under the field.
+fn is_search(key: &FeedKey) -> bool {
+    matches!(key, FeedKey::Search { .. }) || key.channel_query().is_some()
 }
 
 fn spec(key: &FeedKey) -> GridSpec {
@@ -149,6 +157,10 @@ pub struct FeedScreen {
     under: f32,
     seen: f32,
     waiting: bool,
+    /// The channel is being searched, on its page.
+    find: Option<Box<find::Finder>>,
+    /// The button the focus goes to on the next frame.
+    focus_req: std::cell::Cell<Option<u32>>,
 }
 
 /// One pill on the line under the title.
@@ -168,7 +180,7 @@ struct Button {
 impl FeedScreen {
     pub fn new(entry: EntryId, key: FeedKey) -> Self {
         let grid = Grid::new(entry, spec(&key));
-        FeedScreen { entry, state: State(format!("{key:?}")), key, grid, arrival: Default::default(), lens: Default::default(), under: 0.0, seen: 1.0, waiting: false }
+        FeedScreen { entry, state: State(format!("{key:?}")), key, grid, arrival: Default::default(), lens: Default::default(), under: 0.0, seen: 1.0, waiting: false, find: None, focus_req: Default::default() }
     }
     /// The cards stand `under` px lower than their place, `seen` of them there.
     pub(super) fn stand_under(&mut self, under: f32, seen: f32, waiting: bool) {
@@ -206,7 +218,7 @@ impl FeedScreen {
     /// The channel id when this page is a channel.
     fn channel(&self) -> Option<&str> {
         match &self.key {
-            FeedKey::Browse { id, .. } if id.starts_with("UC") => Some(id),
+            FeedKey::Browse { id, .. } if is_channel(&self.key) => Some(id),
             _ => None,
         }
     }
@@ -237,7 +249,7 @@ impl FeedScreen {
                 x = b.rect.x - 14.0;
             }
         };
-        let (now, find) = (self.view(), self.key.channel_query());
+        let now = self.view();
         let mut out = vec![match store.subscribed.get(ch) {
             Some(true) => pill(SUB_BTN, Some(K::Check), tr("Subscribed").into(), false, false, NAME_Y),
             Some(false) => pill(SUB_BTN, None, tr("Subscribe").into(), false, true, NAME_Y),
@@ -245,12 +257,7 @@ impl FeedScreen {
         }];
         // (Child mode has no search.)
         if !store.settings.child_mode {
-            // The words searched for, once there are some.
-            let words = find.map(|q| {
-                let short: String = q.chars().take(18).collect();
-                format!("\u{201C}{}{}\u{201D}", short.trim_end(), if short.len() < q.len() { "\u{2026}" } else { "" })
-            });
-            out.push(pill(FIND_BTN, Some(K::Search), words.unwrap_or_else(|| tr("Search").into()), find.is_some(), false, NAME_Y));
+            out.push(pill(FIND_BTN, Some(K::Search), tr("Search").into(), false, false, NAME_Y));
         }
         let pinned = self.pin_id().is_some_and(|id| store.settings.pinned.iter().any(|p| p.1 == id));
         out.push(pill(PIN_BTN, Some(K::Pin), tr(if pinned { "Remove tab" } else { "Add as a tab" }).into(), pinned, false, NAME_Y));
@@ -348,7 +355,7 @@ impl FeedScreen {
             self.draw_channel(f, ch, dy);
             return self.draw_buttons(f);
         }
-        if matches!(self.key, FeedKey::Search { .. }) {
+        if is_search(&self.key) {
             return self.draw_buttons(f);
         }
         let x = self.text_x();
@@ -459,7 +466,9 @@ impl FeedScreen {
             } else {
                 glass::pill(p, f.measure, b.rect, b.icon, &b.label, b.look, b.prominent);
             }
-            ui::stop(f, FocusKey { entry: self.entry, elem: b.elem }, b.rect, Rect::new(0.0, 0.0, 1920.0, 1080.0));
+            if self.find.is_none() {
+                ui::stop(f, FocusKey { entry: self.entry, elem: b.elem }, b.rect, Rect::new(0.0, 0.0, 1920.0, 1080.0));
+            }
         }
     }
 
@@ -608,6 +617,9 @@ fn filters_summary(f: &yt_core::search_filters::Filters) -> String {
 impl Machine<YtHost> for FeedScreen {
     type Ev = ScreenEvent<YtHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Handled {
+        if let Some(handled) = self.step_finder(ev, cx, fx) {
+            return handled;
+        }
         if let Some(a) = super::common::press_commit_as_activate(ev, cx, is_button) {
             return self.step(&a, cx, fx);
         }
@@ -664,10 +676,7 @@ impl Machine<YtHost> for FeedScreen {
                 return Handled::Yes;
             }
             ScreenEvent::Activate(FIND_BTN) => {
-                if let Some(ch) = self.channel() {
-                    let before = self.key.channel_query().unwrap_or_default().to_string();
-                    fx.push(Fx::Nav(NavOp::Push(YtArg::NameEntry(crate::host::NamePurpose::ChannelSearch(ch.to_string(), before)))));
-                }
+                self.open_finder(cx, fx);
                 return Handled::Yes;
             }
             ScreenEvent::Activate(TIDY_BTN) => {
@@ -731,6 +740,9 @@ impl Machine<YtHost> for FeedScreen {
 
 impl Focusable<YtHost> for FeedScreen {
     fn groups(&self, cx: &Cx<'_, YtHost>, out: &mut Vec<GroupSpec>) {
+        if let Some(find) = self.finder() {
+            return find.groups(cx, out);
+        }
         let buttons = self.buttons(cx);
         for id in [G_ACT, G_BTN] {
             let mut row = buttons.iter().filter(|b| is_action(b.elem) == (id == G_ACT));
@@ -758,10 +770,16 @@ impl Focusable<YtHost> for FeedScreen {
         // card once they are there.
         out.push(self.grid.group_spec(G, self.src(cx).cards.len().max(1)));
     }
-    fn group_of(&self, key: &u32, _cx: &Cx<'_, YtHost>) -> Option<GroupId> {
+    fn group_of(&self, key: &u32, cx: &Cx<'_, YtHost>) -> Option<GroupId> {
+        if let Some(find) = self.finder() {
+            return find.group_of(key, cx);
+        }
         Some(if is_action(*key) { G_ACT } else if is_button(*key) { G_BTN } else { G })
     }
     fn neighbour(&self, key: FocusKey<u32>, dir: Dir, cx: &Cx<'_, YtHost>) -> Step<u32> {
+        if let Some(find) = self.finder() {
+            return find.neighbour(key, dir, cx);
+        }
         let buttons = self.buttons(cx);
         // The way up to the line over the cards, or down to it: the open tab, else its first button.
         let line = buttons.iter().filter(|b| !is_action(b.elem));
@@ -792,19 +810,31 @@ impl Focusable<YtHost> for FeedScreen {
         }
     }
     fn place(&self, key: &u32, cx: &Cx<'_, YtHost>, at: At) -> Option<Placed> {
+        if let Some(find) = self.finder() {
+            return find.place(key, cx, at);
+        }
         if let Some((i, b)) = self.buttons(cx).iter().enumerate().find(|(_, b)| b.elem == *key) {
             return Some(Placed { rect: b.rect, rest_rect: b.rect, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), index: Some(i as u32) });
         }
         self.grid.place(cx, &self.src(cx), key, at)
     }
     fn reconcile(&self, want: FocusKey<u32>, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
+        if let Some(find) = self.finder() {
+            return find.reconcile(want, cx);
+        }
+        if let Some(elem) = self.focus_req.take() {
+            return FocusKey { entry: self.entry, elem };
+        }
         let src = self.src(cx);
         if src.cards.iter().any(|c| c.elem == want.elem) || self.buttons(cx).iter().any(|b| b.elem == want.elem) {
             return want;
         }
         src.cards.first().map_or(want, |c| FocusKey { entry: self.entry, elem: c.elem })
     }
-    fn seat(&self, _g: GroupId, from: Placed, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
+    fn seat(&self, g: GroupId, from: Placed, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
+        if let Some(find) = self.finder() {
+            return find.seat(g, from, cx);
+        }
         let src = self.src(cx);
         self.grid.seat(&src, from).unwrap_or(FocusKey { entry: self.entry, elem: src.cards.first().map_or(0, |c| c.elem) })
     }
@@ -824,8 +854,9 @@ impl Screen<YtHost> for FeedScreen {
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
         let cx = f.cx;
+        let aside = self.stand_aside(p.is_recording());
         let src = self.src(cx);
-        let cards = p.alpha(self.seen);
+        let cards = p.alpha(self.seen * aside.map_or(1.0, |a| a.cards));
         // A playlist's page takes the colours of its first picture: a small piece of it, stretched
         // over the head and sunk into the page.
         if has_art(&self.key) {
@@ -837,18 +868,23 @@ impl Screen<YtHost> for FeedScreen {
                 ui::bg_veil(p, r, crate::looks::wash(0.30), 1.0);
             }
         }
-        if src.cards.is_empty() {
+        if aside.is_some_and(|a| a.cards <= 0.0) {
+            // What was found on the channel stands there.
+        } else if src.cards.is_empty() {
             self.arrival.draw(false, cx.views.now_ms);
-            common::empty_state(cards.translate(0.0, self.under), f.measure, cx.views.store.feed(&self.key), common::empty_text(&self.key), if is_channel(&self.key) { Rect::new(LEFT, 540.0, 1920.0 - 2.0 * LEFT, 440.0) } else { Rect::new(LEFT, 170.0, 1920.0 - 2.0 * LEFT, 800.0) }, cx.views.now_ms);
+            common::empty_state(cards.translate(0.0, aside.map_or(self.under, |a| a.top - grid_top(&self.key))), f.measure, cx.views.store.feed(&self.key), common::empty_text(&self.key), if is_channel(&self.key) { Rect::new(LEFT, 540.0, 1920.0 - 2.0 * LEFT, 440.0) } else { Rect::new(LEFT, 170.0, 1920.0 - 2.0 * LEFT, 800.0) }, cx.views.now_ms);
         } else {
             ui::reset_focused_caption();
             let coming = self.arrival.draw(true, cx.views.now_ms);
             self.grid.draw(f, cards, &src);
             ui::draw_focused_caption(p, f.measure, 20.0);
             drop(coming);
-            if !self.waiting {
+            if !self.waiting && aside.is_none() {
                 self.grid.record_stops(f, cards, &src);
             }
+        }
+        if let Some(a) = aside {
+            return self.draw_finder(f, a);
         }
         self.draw_head(f);
         if cx.views.store.settings.clock_on_pages {
@@ -857,6 +893,9 @@ impl Screen<YtHost> for FeedScreen {
         common::toast(p, cx);
     }
     fn redraw_focused(&self, f: &mut DrawFrame<'_, '_, YtHost>, focus: Option<FocusKey<u32>>) {
+        if let Some(find) = self.finder() {
+            return find.redraw_focused(f, focus);
+        }
         let p = f.painter;
         let src = self.src(f.cx);
         self.grid.redraw_focused(f, p, &src, focus);

@@ -746,7 +746,9 @@ fn tree(page: SettingsPage, s: &Settings) -> Vec<Node> {
             Opt("Leave the player with a double BACK", |s| on_off(s.double_back_exit), |s, _| s.double_back_exit = !s.double_back_exit),
         ],
         SettingsPage::Playback => nodes![
-            Opt("When a video ends", |s| s.playback_mode.label().into(), |s, d| s.playback_mode = cycle(PlaybackMode::ALL, s.playback_mode, d)),
+            Opt("When a video ends", |s| s.playback_mode.label().into(), |s, d| s.playback_mode = cycle(PlaybackMode::ALL, s.playback_mode, d)).with(!matches!(s.playback_mode, PlaybackMode::RepeatOne | PlaybackMode::PauseEach | PlaybackMode::CloseEach), nodes![
+                Opt("Up next countdown", |s| if s.up_next_secs == 0 { "Off".into() } else { secs_label(s.up_next_secs) }, |s, d| s.up_next_secs = cycle(&[0, 3, 5, 8, 10, 15], s.up_next_secs, d)),
+            ]),
             Opt("When a Watch later video ends", |s| match s.watch_later_ended.as_str() {
                 crate::watch_later::ASK => "Ask".into(),
                 crate::watch_later::REMOVE => "Remove it".into(),
@@ -2441,6 +2443,7 @@ fn hint(it: &Item) -> Option<&'static str> {
             "Paid promotion notice" => "Says so when a video contains paid promotion.",
             "Return YouTube Dislike" => "Shows an estimate of the dislikes, which YouTube hides.",
             "Hide streams in Subscriptions" => "Leaves out live streams, running and past.",
+            "Up next countdown" => "Shows YouTube's next video before it plays. A playlist goes on at once.",
             "Watch history" => "Off: what you watch here is not added to your YouTube history.",
             "The TV Home row shows" => "Which videos the app puts on the TV's own home screen.",
             "Continue watching on Home" => "A row with the videos you have not finished.",

@@ -6,7 +6,7 @@
 //! settings ([`NamePurpose::SettingsSearch`]): its Search key leaves them for the settings screen
 //! and goes back.
 
-use crate::host::{LocalOp, NamePurpose, YtArg, YtFx, YtHost, YtMsg};
+use crate::host::{LocalOp, NamePurpose, YtFx, YtHost, YtMsg};
 use crate::store::FeedKey;
 use crate::ui::{self, Row, VList};
 use plx_machine::machine::{Canon, Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputEvent, InputKind, LogicalState, Machine, NavOp, ScreenEvent, TextEdit};
@@ -271,6 +271,8 @@ pub struct SearchScreen {
     state: State,
     /// What was found, under the field.
     found: Option<Results>,
+    /// The channel that is searched, on its own page (`feed::find`).
+    within: Option<String>,
 }
 
 fn recent_searches() -> Vec<String> {
@@ -301,7 +303,17 @@ impl SearchScreen {
             }),
             state: State(String::new()),
             found: None,
+            within: None,
         }
+    }
+    /// The search on channel `ch`'s page.
+    pub(super) fn in_channel(entry: EntryId, ch: String) -> Self {
+        let mut s = Self::new(entry);
+        s.recent.clear();
+        s.within = Some(ch);
+        s.fit_suggestions();
+        s.focus_req.set(Some(s.first_key().elem));
+        s
     }
     /// The keyboard typing a name, the field starting with the current name (when renaming).
     pub fn name(entry: EntryId, purpose: NamePurpose) -> Self {
@@ -314,17 +326,16 @@ impl SearchScreen {
             NamePurpose::RenameSection(_, n) | NamePurpose::RenameGroup(_, n) => n.clone(),
             NamePurpose::Proxy(p) => p.clone(),
             NamePurpose::BlockWord => String::new(),
-            NamePurpose::ChannelSearch(_, q) => q.clone(),
         };
         // A new name starts with a capital letter (the settings are searched in any case).
-        s.upper = s.query.is_empty() && !matches!(purpose, NamePurpose::SettingsSearch(_) | NamePurpose::Proxy(_) | NamePurpose::BlockWord | NamePurpose::ChannelSearch(..));
+        s.upper = s.query.is_empty() && !matches!(purpose, NamePurpose::SettingsSearch(_) | NamePurpose::Proxy(_) | NamePurpose::BlockWord);
         s.state = State(s.query.clone());
         s.naming = Some(purpose);
         s
     }
     /// The keyboard types a name (not words to look for).
     fn names(&self) -> bool {
-        self.naming.as_ref().is_some_and(|p| !matches!(p, NamePurpose::SettingsSearch(_) | NamePurpose::ChannelSearch(..)))
+        self.naming.as_ref().is_some_and(|p| !matches!(p, NamePurpose::SettingsSearch(_)))
     }
     /// The keyboard types an address (a proxy URL).
     fn address(&self) -> bool {
@@ -377,7 +388,14 @@ impl SearchScreen {
     fn search(&mut self, q: &str, record: bool, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         // The TV's keyboard goes with the search (a suggestion picked as well as its Enter).
         crate::textin::hide();
-        if !q.trim().is_empty() {
+        if let Some(ch) = self.within.clone() {
+            if q.trim().is_empty() {
+                fx.push(Fx::App(YtFx::Toast("Type something to search for".into())));
+                fx.invalidate(plx_machine::present::Provenance::Input);
+            } else {
+                self.show_results(FeedKey::channel_find(&ch, q.trim()), cx, fx);
+            }
+        } else if !q.trim().is_empty() {
             if record {
                 let _ = yt_core::search_history::record(q.trim());
             }
@@ -417,11 +435,6 @@ impl SearchScreen {
             NamePurpose::NewLocal(videos) => LocalOp::Create { title, videos: videos.clone() },
             NamePurpose::RenameLocal(id, _) => LocalOp::Rename { list_id: id.clone(), title },
             NamePurpose::SettingsSearch(_) | NamePurpose::Proxy(_) => return,
-            // The results take the keyboard's place: BACK from them is the channel again.
-            NamePurpose::ChannelSearch(ch, _) => {
-                fx.push(Fx::Nav(NavOp::Replace(YtArg::Feed(FeedKey::channel_find(ch, &title)))));
-                return;
-            }
             NamePurpose::BlockWord => {
                 let list = &cx.views.store.settings.blocked_words;
                 if !crate::words::add(&mut list.clone(), &title) {
@@ -651,7 +664,7 @@ impl Machine<YtHost> for SearchScreen {
                 Handled::Yes
             }
             // Back from the results: what was just searched for is a recent search now.
-            ScreenEvent::Uncover if self.naming.is_none() => {
+            ScreenEvent::Uncover if self.naming.is_none() && self.within.is_none() => {
                 self.recent = recent_searches();
                 fx.invalidate(plx_machine::present::Provenance::Lifecycle);
                 Handled::Yes
@@ -846,13 +859,13 @@ impl Screen<YtHost> for SearchScreen {
             f.stop(p, Stop { key: self.kkey(i), rect: hit, rest_rect: hit, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), hover: Hover::Focus, activate: Activate::Direct });
         }
         let heading = match &self.naming {
+            None if self.within.is_some() => "",
             None => "Search",
             Some(NamePurpose::NewLocal(_)) => "Name of the new playlist on this TV",
             Some(NamePurpose::RenameLocal(..)) => "New name of the playlist",
             Some(NamePurpose::SettingsSearch(_)) => "Search settings",
             Some(NamePurpose::RenameSection(..)) => "New name of the section",
             Some(NamePurpose::RenameGroup(..)) => "New name of the group",
-            Some(NamePurpose::ChannelSearch(..)) => "Search this channel",
             Some(NamePurpose::BlockWord) => "Hide videos with this word or phrase",
             Some(NamePurpose::Proxy(_)) => "Proxy for the app (empty for none)",
         };
@@ -899,7 +912,12 @@ impl SearchScreen {
     /// The page's title and the field with the words in it, on `p`, which scrolls.
     fn draw_field(&self, f: &DrawFrame<'_, '_, YtHost>, p: plx_ui::Painter, heading: &str) {
         let cx = f.cx;
-        ui::text(p, heading, 64.0, 46.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
+        match &self.within {
+            Some(ch) => self.draw_channel(p, f, ch),
+            None => {
+                ui::text(p, heading, 64.0, 46.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
+            }
+        }
         // Query field
         let field = Rect { y: FIELD.y, ..self.field(cx) };
         let typing = self.typing();
@@ -910,12 +928,14 @@ impl SearchScreen {
         } else {
             crate::glass::panel(p, field, field.h / 2.0);
         }
-        let glyph = if matches!(self.naming, None | Some(NamePurpose::ChannelSearch(..))) { ui::icon::Kind::Search } else { ui::icon::Kind::Pencil };
+        let glyph = if self.naming.is_none() { ui::icon::Kind::Search } else { ui::icon::Kind::Pencil };
         ui::icon::draw(p, glyph, Rect::new(field.x + 34.0, field.y + 28.0, 36.0, 36.0), ui::DIM, false);
         // The query as typed (its end, with the cursor, when it is longer than the field).
         let room = field.w - 140.0;
         if self.query.is_empty() {
-            let hint = crate::i18n::tr(if crate::textin::exclusive() {
+            let hint = crate::i18n::tr(if self.within.is_some() {
+                "Search this channel"
+            } else if crate::textin::exclusive() {
                 if crate::textin::active() { "Type with the TV's keyboard" } else { "Press OK to type" }
             } else if self.address() {
                 "For example socks5h://192.168.0.10:1080"
@@ -938,6 +958,20 @@ impl SearchScreen {
             };
             ui::text_cut_start(p, f.measure, &shown, field.x + 92.0, field.y + 20.0, room, 40, ui::WHITE, false);
         }
+    }
+
+    /// The channel that is searched, in place of the title: its picture and its name.
+    fn draw_channel(&self, p: plx_ui::Painter, f: &DrawFrame<'_, '_, YtHost>, ch: &str) {
+        let head = f.cx.views.store.channel_headers.get(ch);
+        let r = Rect::new(64.0, 34.0, 80.0, 80.0);
+        let tex = head.and_then(|h| h.avatar.as_deref()).map_or(0, |u| plx_ui::tex::resolve_wh_on(0, u, 0, 0, false).0);
+        if tex != 0 {
+            p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], r, crate::looks::rad(40.0), ui::dimmed(ui::WHITE));
+        } else {
+            ui::fill(p, r, 40.0, [1.0, 1.0, 1.0, 0.14]);
+        }
+        let name = head.map_or(crate::i18n::tr("Channel"), |h| h.name.as_str());
+        ui::text_cut(p, f.measure, name, 168.0, 46.0, 1600.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
     }
 
     /// The keys and the suggestions, on `p`, which folds away.
