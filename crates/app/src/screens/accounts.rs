@@ -184,7 +184,7 @@ impl AccountsScreen {
 
     fn with(entry: EntryId, manage: bool) -> Self {
         AccountsScreen {
-            list: VList { entry, group: G, base: BASE, rect: Rect::new(460.0, 220.0, 1000.0, 792.0), row_h: 66.0, text_size: 28, top: Default::default() },
+            list: VList { entry, group: G, base: BASE, rect: Rect::new(460.0, 220.0, 1000.0, 792.0), row_h: 66.0, text_size: 28, state: Default::default() },
             confirm_remove: None,
             manage,
             grow: Default::default(),

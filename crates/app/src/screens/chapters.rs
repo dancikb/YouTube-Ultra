@@ -46,11 +46,15 @@ pub struct ChaptersScreen {
     list: VList,
     /// How far the list was scrolled last time ([`ChaptersScreen::scroll`]).
     at: std::cell::Cell<f32>,
+    /// Where it is drawn on the way there.
+    shown: crate::motion::Follow<1>,
+    lens: crate::motion::Lens,
+    opened_ms: Option<u32>,
 }
 
 impl ChaptersScreen {
     pub fn new(entry: EntryId) -> Self {
-        ChaptersScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 124.0, PANEL.w - 58.0, 896.0), row_h: MIN_H, text_size: TEXT, top: Default::default() }, at: Default::default() }
+        ChaptersScreen { list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 124.0, PANEL.w - 58.0, 896.0), row_h: MIN_H, text_size: TEXT, state: Default::default() }, at: Default::default(), shown: Default::default(), lens: Default::default(), opened_ms: None }
     }
     fn chapters(cx: &Cx<'_, YtHost>) -> Vec<(String, u64)> {
         cx.views.player.extras.watch.as_ref().map(|w| w.chapters.iter().map(|c| (c.title.clone(), c.start_ms)).collect()).unwrap_or_default()
@@ -180,6 +184,9 @@ impl Screen<YtHost> for ChaptersScreen {
         let p = f.painter;
         let cx = f.cx;
         let _dim = ui::HdrDim::begin(ui::hdr_playing(cx.views.player));
+        // Slides in from the right, as the comments do.
+        let since = *self.opened_ms.get_or_insert(cx.views.now_ms);
+        let p = p.translate(PANEL.w * crate::motion::drawer(since, None, cx.views.now_ms).unwrap_or(0.0), 0.0);
         crate::glass::side(p, PANEL);
         ui::text(p, "Chapters", PANEL.x + 44.0, 46.0, 34, ui::WHITE, ui::ALIGN_LEFT, true);
         let ch = Self::chapters(cx);
@@ -190,31 +197,44 @@ impl Screen<YtHost> for ChaptersScreen {
         let cur = Self::current(cx, &ch);
         let lay = self.layout(f.measure, &ch);
         let focus = self.list.focused(cx, ch.len());
-        let scroll = self.scroll(&lay, focus);
+        let to = self.scroll(&lay, focus);
+        let live = !p.is_recording();
+        let scroll = if live { self.shown.step([to], 0.5, false)[0] } else { to };
+        let place = focus.and_then(|i| lay.get(i)).map(|l| self.row_rect(l, to));
+        let lens = if live { self.lens.step(place) } else { place };
+        // While it scrolls, the rows at its ends are cut.
+        let clip = (scroll != to).then(|| plx_ui::screen::ClipScope::open_in(p, Rect::new(PANEL.x, self.list.rect.y - 3.0, PANEL.w, self.list.rect.h + 3.0)));
+        let playing = self.row_rect(&lay[cur], scroll);
+        if focus != Some(cur) && (scroll != to || self.shows(playing)) {
+            ui::fill(p, playing, 20.0, [1.0, 1.0, 1.0, 0.09]);
+        }
+        if let Some(l) = lens {
+            crate::glass::lens(p, l, 20.0);
+        }
         let mut hidden_below = false;
         for (i, l) in lay.iter().enumerate() {
+            if self.shows(self.row_rect(l, to)) {
+                ui::stop(f, self.list.key(i), self.row_rect(l, to), self.list.rect);
+            } else {
+                hidden_below |= l.y > to;
+            }
             let r = self.row_rect(l, scroll);
-            if !self.shows(r) {
-                hidden_below |= r.y > self.list.rect.y;
+            if !self.shows(r) && (scroll == to || r.y + r.h < self.list.rect.y || r.y > self.list.rect.y + self.list.rect.h) {
                 continue;
             }
             let focused = focus == Some(i);
             let active = i == cur;
-            if focused {
-                crate::glass::lens(p, r, 20.0);
-            } else if active {
-                ui::fill(p, r, 20.0, [1.0, 1.0, 1.0, 0.09]);
-            }
-            let col = if focused { crate::glass::LENS_INK } else if active { ui::accent() } else { ui::DIM };
+            let inked = crate::motion::under(lens, r);
+            let col = if inked { crate::glass::LENS_INK } else if active { ui::accent() } else { ui::DIM };
             let top = r.y + (r.h - l.lines.len().max(1) as f32 * LINE_H) / 2.0 + (LINE_H - TEXT as f32 * 1.3) / 2.0;
             let tw = self.list.rect.w - 28.0 - 24.0 - TIME_W;
             for (k, line) in l.lines.iter().enumerate() {
                 ui::text_cut(p, f.measure, line, r.x + 28.0, top + k as f32 * LINE_H, tw, TEXT, col, ui::ALIGN_LEFT, focused || active);
             }
-            ui::text_raw(p, &ui::fmt_time(ch[i].1), r.x + r.w - 24.0, top, TEXT, if focused { ui::VALUE_ON_LENS } else { ui::DIM }, ui::ALIGN_RIGHT, false);
-            ui::stop(f, self.list.key(i), r, self.list.rect);
+            ui::text_raw(p, &ui::fmt_time(ch[i].1), r.x + r.w - 24.0, top, TEXT, if inked { ui::VALUE_ON_LENS } else { ui::DIM }, ui::ALIGN_RIGHT, false);
         }
-        if scroll > 0.0 {
+        drop(clip);
+        if to > 0.0 {
             ui::chevron(p, self.list.rect.x + self.list.rect.w / 2.0, self.list.rect.y - 14.0, true);
         }
         if hidden_below {

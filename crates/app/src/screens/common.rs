@@ -228,9 +228,30 @@ fn toast_top(mini: bool, corner: u8, size: u8) -> f32 {
     }
 }
 
+thread_local! {
+    /// The message shown last, and how far it is up.
+    static TOAST: std::cell::RefCell<(String, crate::motion::Follow<1>)> = Default::default();
+}
+
 /// [`toast`] with its top at `y` (the player raises it above its controls).
 pub fn toast_at(p: Painter, cx: &Cx<'_, YtHost>, y: f32) {
-    let Some((msg, _)) = &cx.views.store.toast else { return download_note(p, cx, y) };
+    if p.is_recording() {
+        return;
+    }
+    // It rises into its place, and sinks again.
+    let up = cx.views.store.toast.as_ref().map(|(msg, _)| msg);
+    let (msg, k) = TOAST.with(|t| {
+        let (msg, k) = &mut *t.borrow_mut();
+        if let Some(m) = up {
+            msg.clone_from(m);
+        }
+        (msg.clone(), k.step([up.is_some() as u8 as f32], 0.01, true)[0])
+    });
+    if k <= 0.0 {
+        return download_note(p, cx, y);
+    }
+    let p = p.translate(0.0, 46.0 * (1.0 - k)).alpha(k.min(1.0));
+    let msg = msg.as_str();
     let w = toast_width(crate::i18n::tr(msg));
     let r = Rect::new((1920.0 - w) / 2.0, y, w, 70.0);
     crate::glass::panel(p, r, 35.0);

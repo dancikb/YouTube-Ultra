@@ -50,6 +50,8 @@ pub(crate) mod hud;
 
 pub struct PlayerScreen {
     entry: EntryId,
+    /// The focus, gliding from button to button.
+    lens: crate::motion::Lens,
     video_id: String,
     playlist: Option<String>,
     hud: bool,
@@ -115,6 +117,7 @@ pub struct PlayerScreen {
 impl PlayerScreen {
     pub fn new(entry: EntryId, video_id: String, playlist: Option<String>) -> Self {
         PlayerScreen {
+            lens: Default::default(),
             entry,
             state: State(video_id.clone()),
             video_id,

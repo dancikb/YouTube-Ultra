@@ -5180,6 +5180,23 @@ pub fn blur_invalidate() {
     // ground. The PAGE stage is untouched — it is below all of this and cannot have changed.
 }
 
+/// ytnative: make sure the scratch snapshot holds `(x,y,w,h)` as the frame stands NOW. A sheet over
+/// a dimmed page asks before the dim is drawn, and its glass takes the dim as its tint, so that one
+/// snapshot serves it and the glass of the page under it, in this frame and the next ones.
+pub fn blur_prepare(x: f32, y: f32, w: f32, h: f32) {
+    if !live_blur_available() || page_frozen() || unsafe { BLUR_IN_PASS } {
+        return;
+    }
+    let need = blur_region(x, y, w, h);
+    unsafe {
+        BLUR_WANT_CUR = blur_region_union(*std::ptr::addr_of!(BLUR_WANT_CUR), need);
+        let covered = (*std::ptr::addr_of!(BLURST)).as_ref().is_some_and(|c| blur_region_covers(c.reg, x, y, w, h));
+        if !BLUR_VALID || !covered {
+            blur_snapshot(blur_region_union(*std::ptr::addr_of!(BLUR_WANT_PREV), need));
+        }
+    }
+}
+
 /// How far outside a panel's own rect the snapshot must actually contain pixels, in authored px.
 ///
 /// Two things reach out past the edge and both are drawn FROM outside it. The lens displaces its

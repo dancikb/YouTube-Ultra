@@ -38,11 +38,12 @@ pub struct PinScreen {
     /// When setting a new PIN: the first entry, awaiting confirmation.
     first: Option<String>,
     error: Option<&'static str>,
+    lens: crate::motion::Lens,
 }
 
 impl PinScreen {
     pub fn new(entry: EntryId, purpose: PinPurpose) -> Self {
-        PinScreen { entry, purpose, digits: String::new(), first: None, error: None }
+        PinScreen { entry, purpose, digits: String::new(), first: None, error: None, lens: Default::default() }
     }
     fn key_rect(i: usize) -> Rect {
         Rect::new(KX + (i % 3) as f32 * (KW + 16.0), KY + (i / 3) as f32 * (KH + 16.0), KW, KH)
@@ -222,10 +223,17 @@ impl Screen<YtHost> for PinScreen {
             ui::text(p, e, 960.0, 370.0, 26, ui::accent(), ui::ALIGN_CENTER, false);
         }
         let focus = cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem);
+        for i in 0..KEYS.len() {
+            crate::glass::key(p, Self::key_rect(i), false);
+        }
+        let to = (0..KEYS.len()).find(|i| focus == Some(BASE + *i as u32)).map(Self::key_rect);
+        let lens = if p.is_recording() { to } else { self.lens.step(to) };
+        if let Some(l) = lens {
+            crate::glass::lens(p, l, crate::glass::KEY_RAD);
+        }
         for (i, k) in KEYS.iter().enumerate() {
             let r = Self::key_rect(i);
-            let on = focus == Some(BASE + i as u32);
-            crate::glass::key(p, r, crate::glass::Look { focused: on, ..Default::default() });
+            let on = crate::motion::under(lens, r);
             ui::text(p, k, r.x + r.w / 2.0, r.y + 28.0, 38, if on { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE }, ui::ALIGN_CENTER, true);
         }
         ui::text(p, "The remote's number keys work too.", 960.0, 900.0, 24, ui::FAINT, ui::ALIGN_CENTER, false);

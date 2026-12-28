@@ -612,6 +612,15 @@ impl<H: Host> NavStack<H> {
         }
     }
 
+    /// ytnative: 1 while a page further in is asked for, -1 while going back, else 0.
+    pub fn pending_way(&self) -> i8 {
+        match self.pending.as_ref().map(|p| &p.op) {
+            Some(NavOp::Push(_)) => 1,
+            Some(NavOp::Pop | NavOp::PopTo(_) | NavOp::PopToArg(_)) => -1,
+            _ => 0,
+        }
+    }
+
     pub fn page_alpha(&self) -> f32 {
         self.transition.page_alpha()
     }

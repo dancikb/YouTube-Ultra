@@ -59,6 +59,44 @@ thread_local! {
     static PAGE_GROUND: std::cell::Cell<Option<fn(Painter)>> = const { std::cell::Cell::new(None) };
 }
 
+/// ytnative: which way a page change goes: 1 to a page further in, -1 back to one before.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct PageWay {
+    /// 0: neither, or to or from a video, which has its own way.
+    pub dir: i8,
+    /// The page that goes is gone: this one comes in.
+    pub coming: bool,
+    pub video: bool,
+}
+
+thread_local! {
+    static PAGE_CHANGE: std::cell::Cell<Option<fn(Painter, f32, PageWay) -> Painter>> = const { std::cell::Cell::new(None) };
+    static PAGE_WAY: std::cell::Cell<PageWay> = const { std::cell::Cell::new(PageWay { dir: 0, coming: false, video: false }) };
+}
+
+/// ytnative: the painter of a page during a page change, by how much of it is there (0..=1).
+pub fn set_page_change(f: fn(Painter, f32, PageWay) -> Painter) {
+    PAGE_CHANGE.set(Some(f));
+}
+
+fn page_way<H: Host>(stack: &mut super::containers::stack::NavStack<H>) -> PageWay {
+    let video = |e: Option<&super::containers::stack::Entry<H>>| {
+        e.and_then(|e| e.inst.as_ref()).is_some_and(|i| i.screen.render() == crate::screen::RenderStrategy::VideoPlane)
+    };
+    let was = PAGE_WAY.get();
+    let way = match stack.transition.phase_word() {
+        "out" => PageWay {
+            dir: stack.pending_way(),
+            coming: false,
+            video: video(stack.top()) || video(stack.pending_target_mut().map(|e| &*e)),
+        },
+        "hold" | "in" => PageWay { coming: true, video: was.video || video(stack.top()), ..was },
+        _ => PageWay::default(),
+    };
+    PAGE_WAY.set(way);
+    way
+}
+
 /// ytnative: what is drawn under every page that is no video, over the clear colour.
 pub fn set_page_ground(draw: fn(Painter)) {
     PAGE_GROUND.set(Some(draw));
@@ -1692,6 +1730,7 @@ where
             // pop transition would otherwise draw beneath the top one. Drawing it would put a page
             // on the panel UNDER a hole, i.e. over the film.
             let draws_below = nav.tabs.stack.transition.draws_below() && !video_plane;
+            let page_way = page_way(&mut nav.tabs.stack);
             let n = nav.tabs.stack.entries.len();
             let top_entry = nav.tabs.stack.top().map(|entry| entry.id);
             let from = if draws_below { n.saturating_sub(2) } else { n.saturating_sub(1) };
@@ -1735,6 +1774,10 @@ where
                             // ytnative: the app's own ground, part of the page's picture.
                             if inst.screen.render() == crate::screen::RenderStrategy::Page {
                                 if let Some(ground) = PAGE_GROUND.get() { ground(f.painter); }
+                                // A page on its way in or out, by the app's own hand.
+                                if let (Some(change), false) = (PAGE_CHANGE.get(), full_alpha) {
+                                    f.painter = change(f.painter, f.page_alpha, page_way);
+                                }
                             }
                             inst.screen.draw(&mut f)
                         });

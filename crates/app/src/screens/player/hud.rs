@@ -292,8 +292,17 @@ impl PlayerScreen {
             let cells = layout(cx);
             self.draw_title(p, m, cx, &cells);
             free = cells.iter().filter(|c| c.zone == Zone::Bar && c.id != OSD_LIVE).map(|c| c.r.x).fold(RIGHT, f32::min) - 32.0;
+            for c in cells.iter().filter(|c| c.id != OSD_CHANNEL) {
+                glass::over_video(p, c.r, c.r.h / 2.0);
+            }
+            // One lens for all the buttons, gliding from one to the next.
+            let to = cells.iter().find(|c| self.is_hot(**c)).map(|c| if c.id == OSD_CHANNEL { glass::pill_lens(c.r) } else { c.r });
+            let lens = if p.is_recording() { to } else { self.lens.step(to) };
+            if let Some(l) = lens {
+                glass::lens(p, l, l.h / 2.0);
+            }
             for c in &cells {
-                self.draw_button(p, m, cx, *c);
+                self.draw_button(p, m, cx, *c, lens);
             }
             for c in &cells {
                 self.draw_name(p, m, cx, *c);
@@ -350,19 +359,15 @@ impl PlayerScreen {
         self.osd_sel == Some(c.id) || self.pointer.is_some_and(|(x, y)| c.r.contains(x, y))
     }
 
-    fn draw_button(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, c: Cell) {
+    fn draw_button(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, c: Cell, lens: Option<Rect>) {
         let st = cx.views.player;
         let r = c.r;
-        let hot = self.is_hot(c);
-        if hot && !ui::menu_open() {
+        if self.is_hot(c) && !ui::menu_open() {
             // A menu it opens grows out of it.
             crate::motion::note_opener(Some(r));
         }
+        let hot = crate::motion::under(lens, r);
         if c.id == OSD_CHANNEL {
-            if hot {
-                let g = 5.0;
-                ui::fill(p, Rect::new(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g), r.h / 2.0 + g, ui::WHITE);
-            }
             let url = st.extras.watch.as_ref().and_then(|w| w.channel_avatar.clone());
             let tex = url.map_or(0, |u| plx_ui::tex::resolve_wh_on(0, &u, 0, 0, false).0);
             if tex != 0 {
@@ -374,11 +379,7 @@ impl PlayerScreen {
             }
             return;
         }
-        glass::over_video(p, r, r.h / 2.0);
         if c.id == OSD_LIVE {
-            if hot {
-                glass::lens(p, r, r.h / 2.0);
-            }
             // Red at live, grey behind it.
             let live = behind_live(st).is_none();
             let ink = Look { focused: hot, ..Default::default() }.ink();
@@ -393,7 +394,6 @@ impl PlayerScreen {
         let busy = matches!(st.phase, Phase::Idle | Phase::Resolving | Phase::Loading) || st.buffering_since.is_some();
         if c.id == OSD_PLAY && busy {
             if hot {
-                glass::lens(p, r, r.h / 2.0);
                 ui::fill(p, Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, r.h - 16.0), r.h / 2.0 - 8.0, [0.08, 0.08, 0.09, 1.0]);
             }
             ui::spinner(p, cx.views.now_ms, cx_, cy);
@@ -401,9 +401,6 @@ impl PlayerScreen {
         }
         // The speed is its own icon, as in YTKACE.
         if c.id == OSD_SPEED {
-            if hot {
-                glass::lens(p, r, r.h / 2.0);
-            }
             let rate = if st.rate > 0.0 { st.rate } else { 1.0 };
             let look = Look { on: (rate - 1.0).abs() > 0.01, ..look };
             let t = format!("{}x", (rate * 100.0).round() / 100.0);

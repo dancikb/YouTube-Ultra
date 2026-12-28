@@ -1205,8 +1205,25 @@ pub struct VList {
     pub rect: Rect,
     pub row_h: f32,
     pub text_size: i32,
+    pub state: ListState,
+}
+
+impl ListState {
+    /// The list shows other rows now: it is where it belongs at once.
+    pub fn jump(&self) {
+        self.scroll.set(Default::default());
+    }
+}
+
+/// What a list remembers from one frame to the next.
+#[derive(Clone, Debug, Default)]
+pub struct ListState {
     /// The first row shown last time ([`VList::top_for`]).
-    pub top: std::cell::Cell<usize>,
+    top: std::cell::Cell<usize>,
+    /// How far it is scrolled now, in rows, on the way to `top`.
+    scroll: std::cell::Cell<crate::motion::Follow<1>>,
+    lens: std::cell::Cell<crate::motion::Lens>,
+    pub marks: std::cell::RefCell<crate::motion::Marks>,
 }
 
 impl VList {
@@ -1226,16 +1243,51 @@ impl VList {
     /// rows do not slide away under a pointer going up a scrolled list.
     pub fn top_for(&self, focus: Option<usize>, len: usize) -> usize {
         let vis = self.rows_visible();
-        let mut t = self.top.get();
+        let mut t = self.state.top.get();
         if let Some(f) = focus {
             t = t.min(f).max((f + 1).saturating_sub(vis));
         }
         t = t.min(len.saturating_sub(vis));
-        self.top.set(t);
+        self.state.top.set(t);
         t
     }
     pub fn row_rect(&self, i: usize, top: usize) -> Rect {
-        Rect::new(self.rect.x, self.rect.y + (i as f32 - top as f32) * self.row_h, self.rect.w, self.row_h - 6.0)
+        self.row_at(i as f32, top as f32)
+    }
+    /// [`row_rect`](Self::row_rect) of a row on its way, in a list on its way.
+    pub fn row_at(&self, i: f32, top: f32) -> Rect {
+        Rect::new(self.rect.x, self.rect.y + (i - top) * self.row_h, self.rect.w, self.row_h - 6.0)
+    }
+    /// How far the list is scrolled this frame, on its way to `top`.
+    pub fn scrolled(&self, p: Painter, top: usize) -> f32 {
+        if p.is_recording() {
+            return top as f32;
+        }
+        let mut s = self.state.scroll.get();
+        let at = s.step([top as f32], 0.004, false)[0];
+        self.state.scroll.set(s);
+        at
+    }
+    /// The rows to draw at `at`, and the clip they need while they are on their way.
+    pub fn shown(&self, p: Painter, at: f32, len: usize) -> (std::ops::Range<usize>, Option<plx_ui::screen::ClipScope>) {
+        let vis = self.rows_visible();
+        let first = at.max(0.0).floor() as usize;
+        let last = ((at + vis as f32).ceil().max(0.0) as usize).min(len);
+        let clip = (at.fract() != 0.0).then(|| {
+            // (With room for the lens's rim, and none for the next row.)
+            plx_ui::screen::ClipScope::open_in(p, Rect::new(self.rect.x - 6.0, self.rect.y - 3.0, self.rect.w + 12.0, self.row_h * vis as f32 + 3.0))
+        });
+        (first..last, clip)
+    }
+    /// The lens on its way to `to`.
+    pub fn lens(&self, p: Painter, to: Option<Rect>) -> Option<Rect> {
+        if p.is_recording() {
+            return to;
+        }
+        let mut l = self.state.lens.get();
+        let at = l.step(to);
+        self.state.lens.set(l);
+        at
     }
     pub fn spec(&self, len: usize) -> GroupSpec {
         GroupSpec {
@@ -1291,22 +1343,28 @@ impl VList {
     pub fn draw(&self, p: Painter, m: &dyn plx_machine::machine::Measure, rows: &[Row], focus: Option<usize>) {
         let top = self.top_for(focus, rows.len());
         let vis = self.rows_visible();
-        for (i, row) in rows.iter().enumerate().skip(top).take(vis) {
-            let r = self.row_rect(i, top);
+        let at = self.scrolled(p, top);
+        let (shown, clip) = self.shown(p, at, rows.len());
+        // A row picked earlier rests on a pale lens; the focus is the white one.
+        for i in shown.clone().filter(|i| rows[*i].active && focus != Some(*i)) {
+            fill(p, self.row_at(i as f32, at), ROW_RAD, [1.0, 1.0, 1.0, 0.09]);
+        }
+        let lens = self.lens(p, focus.filter(|i| *i < rows.len()).map(|i| self.row_rect(i, top)));
+        if let Some(l) = lens {
+            crate::glass::lens(p, l, ROW_RAD);
+        }
+        for i in shown {
+            let row = &rows[i];
+            let r = self.row_at(i as f32, at);
             let focused = focus == Some(i);
-            // A row picked earlier rests on a pale lens; the focus is the white one.
-            if focused {
-                crate::glass::lens(p, r, ROW_RAD);
-            } else if row.active {
-                fill(p, r, ROW_RAD, [1.0, 1.0, 1.0, 0.09]);
-            }
+            let inked = crate::motion::under(lens, r);
             let ty = r.y + (r.h - self.text_size as f32 * 1.3) / 2.0;
             if row.heading {
                 let size = self.text_size - 4;
                 text_cut(p, m, &row.label, r.x + 24.0, r.y + r.h - size as f32 * 1.5, r.w - 48.0, size, DIM, ALIGN_LEFT, true);
                 continue;
             }
-            let ink = if focused { crate::glass::LENS_INK } else { INK_REST };
+            let ink = if inked { crate::glass::LENS_INK } else { INK_REST };
             let mut lx = r.x + 24.0;
             if let Some(k) = row.icon {
                 let s = self.text_size as f32 * 1.12;
@@ -1339,16 +1397,18 @@ impl VList {
             let value = row.value.as_deref().map(tr).filter(|v| !v.is_empty());
             if ticked || value.as_deref() == Some("\u{2713}") {
                 let s = self.text_size as f32 * 1.1;
-                icon::draw(p, icon::Kind::Check, Rect::new(right - s, r.y + (r.h - s) / 2.0, s, s), if focused { ink } else { accent() }, false);
+                icon::draw(p, icon::Kind::Check, Rect::new(right - s, r.y + (r.h - s) / 2.0, s, s), if inked { ink } else { accent() }, false);
                 right -= s + 16.0;
             } else if let Some(on) = value.as_deref().and_then(switch_of) {
                 let (w, h) = (62.0, 34.0);
-                crate::glass::switch(p, Rect::new(right - w, r.y + (r.h - h) / 2.0, w, h), on);
+                let k = if p.is_recording() { on as u8 as f32 } else { self.state.marks.borrow_mut().knob(&label, on) };
+                crate::glass::switch(p, Rect::new(right - w, r.y + (r.h - h) / 2.0, w, h), k);
                 right -= w + 20.0;
             } else if let Some(v) = &value {
                 // The value keeps its natural width up to half the row; the label takes the rest.
                 let vw = text_width(m, v, self.text_size, false).min((r.w - 56.0) / 2.0);
-                text_cut(p, m, v, right, ty, vw, self.text_size, if focused { VALUE_ON_LENS } else { DIM }, ALIGN_RIGHT, false);
+                let k = if p.is_recording() { 1.0 } else { self.state.marks.borrow_mut().value(&label, v) };
+                text_cut(p.translate(14.0 * (1.0 - k), 0.0).alpha(k), m, v, right, ty, vw, self.text_size, if inked { VALUE_ON_LENS } else { DIM }, ALIGN_RIGHT, false);
                 right -= vw + 24.0;
             }
             let room = (right - lx).max(40.0);
@@ -1359,6 +1419,7 @@ impl VList {
                 text_cut(p, m, &label, lx, ty, room, self.text_size, ink, ALIGN_LEFT, bold);
             }
         }
+        drop(clip);
         if top > 0 {
             chevron(p, self.rect.x + self.rect.w / 2.0, self.rect.y - 14.0, true);
         }
@@ -1408,7 +1469,7 @@ impl ChoiceBox {
             row,
             options,
             current,
-            list: VList { entry, group: CHOICE_GROUP, base: CHOICE_BASE, rect: Rect::new(x + 8.0, y + 8.0, w - 16.0, h - 16.0), row_h: ROW_H, text_size: 26, top: Default::default() },
+            list: VList { entry, group: CHOICE_GROUP, base: CHOICE_BASE, rect: Rect::new(x + 8.0, y + 8.0, w - 16.0, h - 16.0), row_h: ROW_H, text_size: 26, state: Default::default() },
             raw: false,
             swatch: |_| None,
             grow: std::cell::Cell::new(crate::motion::Sheet::from(anchor)),
@@ -1823,7 +1884,7 @@ mod vlist_tests {
 
     #[test]
     fn a_list_moves_only_to_keep_the_focus_in_view() {
-        let l = VList { entry: EntryId(1), group: GroupId(1), base: 0, rect: Rect::new(0.0, 0.0, 100.0, 50.0), row_h: 10.0, text_size: 8, top: Default::default() };
+        let l = VList { entry: EntryId(1), group: GroupId(1), base: 0, rect: Rect::new(0.0, 0.0, 100.0, 50.0), row_h: 10.0, text_size: 8, state: Default::default() };
         assert_eq!(l.top_for(Some(2), 20), 0);
         assert_eq!(l.top_for(Some(9), 20), 5, "down past the last row shown");
         assert_eq!(l.top_for(Some(6), 20), 5, "up inside the view: it stays");

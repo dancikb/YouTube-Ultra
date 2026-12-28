@@ -142,7 +142,7 @@ pub struct LiveChatScreen {
 impl LiveChatScreen {
     pub fn new(entry: EntryId) -> Self {
         LiveChatScreen {
-            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 108.0, PANEL.w - 58.0, 920.0), row_h: 920.0, text_size: TEXT, top: Default::default() },
+            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 108.0, PANEL.w - 58.0, 920.0), row_h: 920.0, text_size: TEXT, state: Default::default() },
             scroll: Default::default(),
             last: std::cell::Cell::new((0.0, 0.0)),
             newest: None,
@@ -305,28 +305,13 @@ impl Screen<YtHost> for LiveChatScreen {
         let cx = f.cx;
         let _dim = ui::HdrDim::begin(ui::hdr_playing(cx.views.player));
         // Slides in from the right, and quickly out again on BACK (as the comments panel).
-        let k = ((cx.views.now_ms.wrapping_sub(self.opened_ms)) as f32 / 260.0).clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - k).powi(3);
-        if ease < 1.0 {
-            ui::animating();
-        }
-        let out = match self.closing_at {
-            Some(t0) => {
-                let k = (cx.views.now_ms.wrapping_sub(t0) as f32 / 160.0).clamp(0.0, 1.0);
-                if k >= 1.0 {
-                    return;
-                }
-                ui::animating();
-                k * k
-            }
-            None => 0.0,
-        };
+        let Some(outside) = crate::motion::drawer(self.opened_ms, self.closing_at, cx.views.now_ms) else { return };
         // With the player's screen dimming: switched off, nothing; else the same black over it.
         let (dim, _) = ui::player_dim();
         if dim >= 1.0 {
             return;
         }
-        let p = p.translate(PANEL.w * (1.0 - ease + out), 0.0);
+        let p = p.translate(PANEL.w * outside, 0.0);
         self.draw_panel(f, p);
         if dim > 0.0 {
             ui::fill(p, PANEL, 0.0, [0.0, 0.0, 0.0, dim]);

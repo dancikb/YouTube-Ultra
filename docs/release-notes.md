@@ -1,6 +1,10 @@
 - New: a video opens out of its card. The card's picture grows to the whole screen and stays until playback starts, and Back takes it back into the card
 - New: pages slide when you switch tabs, and their cards come in one after the other
+- New: Settings, menus and lists move: the highlight glides from row to row, switches slide, lists scroll smoothly and rows trade places when you reorder them
+- New: the highlight also glides over the player's buttons, a channel's buttons, the keyboard and the PIN pad; chapters, comments and live chat slide in from the side
+- New: opening and closing a page is a short slide instead of a hard cut
 - New: menus grow out of the button or card you pressed
 - New: "Motion" (Settings > Appearance) sets how much moves: still, calm, lively or bouncy
 - New: the background colour "aura" is a slowly moving gradient in the colours of the focused video
 - New: "Frame meter" (Settings > Appearance) shows how smooth the last movement was
+- Improved: Liquid Glass costs much less while something moves, most of all in Settings

@@ -539,7 +539,7 @@ impl MenuScreen {
             state: State(title.clone()),
             title,
             grow: Default::default(),
-            list: VList { entry, group: G, base: BASE, rect: Self::rows_rect(acts.len(), false), row_h: ROW_H, text_size: 27, top: Default::default() },
+            list: VList { entry, group: G, base: BASE, rect: Self::rows_rect(acts.len(), false), row_h: ROW_H, text_size: 27, state: Default::default() },
             acts,
         }
     }

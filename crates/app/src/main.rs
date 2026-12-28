@@ -373,6 +373,9 @@ fn main() {
         let mut perf = Perf::default();
         let mut frames = frame_meter::Overlay::default();
         plx_ui::dispatch::set_page_ground(aura::ground);
+        plx_ui::dispatch::set_page_change(motion::page_change);
+        // What the last frame drew, and whether its glass was blurred anew.
+        let (mut behind, mut blurred) = (None, false);
         let mut drawn_ms = 0u32;
         let (mut blurred_ms, mut glass_shared) = (0u32, false);
         let mut splash = festive::Splash::default();
@@ -1175,6 +1178,8 @@ fn main() {
                 let draw_t0 = Instant::now();
                 drawn_ms = now;
                 aura::begin_frame();
+                motion::begin_frame(now);
+                glass::begin_frame();
                 plx_gfx::text::begin_frame();
                 // plx's per-frame resets that its own app loop makes (ours must too): the card
                 // motion history keeps only the previous and current frame's samples (without this
@@ -1204,14 +1209,23 @@ fn main() {
                     let c = ui::bg_rgb();
                     plx_gfx::gfx::frame_clear(c.0, c.1, c.2);
                 }
-                // Glass blurs this frame's page, not the one it was first drawn over. While only
-                // the background drifts, its last picture will do for a moment; not where two
-                // glasses each needed their own (a sheet over the tab bar).
+                // Glass blurs this frame's page, not the one it was first drawn over. That is the
+                // dearest part of a frame, so it is done
+                // - in every second frame while a page moves: a frame old, behind frosted glass;
+                // - now and then while only the background drifts, or what moves lies on the glass
+                //   (settings, a menu over a page at rest);
+                // - always after a change of page or menu, and where one picture was not enough.
                 match plx_gfx::gfx::take_blur_snapshots() {
                     0 => {}
                     n => glass_shared = n == 1,
                 }
-                if moving || !glass_shared || now.wrapping_sub(blurred_ms) >= aura::GLASS_MS {
+                let menus = d.surfaces_up().len();
+                let now_behind = Some((d.focus().map(|k| k.entry), d.top_screen().map(|s| s.name()), menus));
+                let same = std::mem::replace(&mut behind, now_behind) == now_behind;
+                let at_rest = glass::take_plain() || menus > 0 || !moving;
+                let old = now.wrapping_sub(blurred_ms) >= aura::GLASS_MS;
+                blurred = !same || !glass_shared || old || (!at_rest && !blurred);
+                if blurred {
                     plx_gfx::gfx::blur_invalidate();
                     blurred_ms = now;
                 }

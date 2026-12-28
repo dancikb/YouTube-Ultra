@@ -197,6 +197,7 @@ pub const LAND_REL: f32 = 1.0 / 16384.0;
 /// One animated scalar, delegating to the existing critically-damped C spring so
 /// motion is byte-identical. "Springs live in views": a view owns one per value.
 #[derive(Clone, Copy, Default)]
+#[derive(Debug)]
 pub struct Spring {
     pub pos: f32,
     pub vel: f32,

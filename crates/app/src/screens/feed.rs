@@ -139,6 +139,7 @@ pub struct FeedScreen {
     grid: Grid,
     state: State,
     arrival: crate::motion::Arrival,
+    lens: std::cell::Cell<crate::motion::Lens>,
 }
 
 /// One pill on the line under the title.
@@ -158,7 +159,7 @@ struct Button {
 impl FeedScreen {
     pub fn new(entry: EntryId, key: FeedKey) -> Self {
         let grid = Grid::new(entry, spec(&key));
-        FeedScreen { entry, state: State(format!("{key:?}")), key, grid, arrival: Default::default() }
+        FeedScreen { entry, state: State(format!("{key:?}")), key, grid, arrival: Default::default(), lens: Default::default() }
     }
     /// OK (or the Play key) on card `e`: a "Play next" video plays from the queue, a playlist's
     /// video with the playlist after it, any other video with the list after it; the rest opens.
@@ -392,18 +393,32 @@ impl FeedScreen {
 
     fn draw_buttons(&self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let (p, cx) = (f.painter, f.cx);
-        for b in self.buttons(cx) {
+        let buttons = self.buttons(cx);
+        for b in buttons.iter().filter(|b| !b.tab) {
+            if b.accent {
+                ui::fill(p, b.rect, b.rect.h / 2.0, ui::accent());
+            } else {
+                glass::pill_ground(p, b.rect, b.look, b.prominent);
+            }
+        }
+        // One lens for all of them, gliding from button to button.
+        let to = buttons.iter().find(|b| b.look.focused).map(|b| if b.tab { b.rect } else { glass::pill_lens(b.rect) });
+        let mut l = self.lens.get();
+        let lens = if p.is_recording() { to } else { l.step(to) };
+        self.lens.set(l);
+        if let Some(l) = lens {
+            glass::lens(p, l, l.h / 2.0);
+        }
+        for mut b in buttons {
+            b.look.focused = crate::motion::under(lens, b.rect);
             if b.tab {
                 let r = b.rect;
-                if b.look.focused {
-                    glass::lens(p, r, r.h / 2.0);
-                } else if b.look.on {
+                if b.look.on && !b.look.focused {
                     ui::fill(p, Rect::new(r.x + 26.0, r.y + r.h - 5.0, r.w - 52.0, 4.0), 2.0, ui::WHITE);
                 }
                 let ink = if b.look.focused { glass::LENS_INK } else if b.look.on { ui::WHITE } else { ui::DIM };
                 ui::text_raw(p, &b.label, r.x + 26.0, r.y + 10.0, TAB_TEXT, ink, ui::ALIGN_LEFT, true);
             } else if b.accent && !b.look.focused {
-                ui::fill(p, b.rect, b.rect.h / 2.0, ui::accent());
                 ui::text_raw(p, &b.label, b.rect.x + b.rect.w / 2.0, b.rect.y + 11.0, 25, ui::WHITE, ui::ALIGN_CENTER, true);
             } else {
                 glass::pill(p, f.measure, b.rect, b.icon, &b.label, b.look, b.prominent);

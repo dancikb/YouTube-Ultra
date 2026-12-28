@@ -5,7 +5,6 @@
 use plx_gfx::gfx::Zoom;
 use plx_ui::{Painter, Rect};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Level {
@@ -28,7 +27,10 @@ const ARRIVE_MS: f32 = 280.0;
 const OUT_MS: f32 = 130.0;
 const SHEET_MS: f32 = 260.0;
 
-static LEVEL: AtomicU8 = AtomicU8::new(2);
+thread_local! {
+    /// (Drawing is one thread's work.)
+    static LEVEL: Cell<Level> = const { Cell::new(Level::Lively) };
+}
 
 impl Level {
     pub fn named(name: &str) -> Level {
@@ -181,6 +183,16 @@ pub fn grown(sheet: Rect, opener: Option<Rect>, k: f32) -> (f32, f32, f32) {
     (s0 + (1.0 - s0) * k, dx * (1.0 - k), dy * (1.0 - k))
 }
 
+/// All that a sheet growing out of `opener` covers on its way (Bouncy goes a little past the end).
+fn way(sheet: Rect, opener: Option<Rect>) -> Rect {
+    let o = opener.unwrap_or(sheet);
+    let (x0, y0) = (sheet.x.min(o.x), sheet.y.min(o.y));
+    let (x1, y1) = ((sheet.x + sheet.w).max(o.x + o.w), (sheet.y + sheet.h).max(o.y + o.h));
+    let (mx, my) = ((x1 - x0) * 0.08, (y1 - y0) * 0.08);
+    let (x, y) = ((x0 - mx).max(0.0), (y0 - my).max(0.0));
+    Rect::new(x, y, (x1 + mx).min(1920.0) - x, (y1 + my).min(1080.0) - y)
+}
+
 /// 0..=1 with soft ends.
 pub fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -190,20 +202,15 @@ pub fn smooth(t: f32) -> f32 {
 /// The "Motion" setting, each frame (the host).
 pub fn set(name: &str) {
     let l = Level::named(name);
-    LEVEL.store(l as u8, Ordering::Relaxed);
+    LEVEL.set(l);
     plx_gfx::gfx::set_still(l == Level::Still);
     plx_gfx::gfx::set_spring_pace(l.pace());
-    plx_ui::containers::transition::set_dip_pace(l.fade_pace());
+    plx_ui::containers::transition::set_dip_pace(l.fade_pace() * slow());
     plx_ui::card_row::set_pop_bounce(l == Level::Bouncy);
 }
 
 pub fn level() -> Level {
-    match LEVEL.load(Ordering::Relaxed) {
-        0 => Level::Still,
-        1 => Level::Calm,
-        3 => Level::Bouncy,
-        _ => Level::Lively,
-    }
+    LEVEL.get()
 }
 
 /// One frame of something that follows the focus (the bar's lens); Bouncy swings past it.
@@ -213,6 +220,220 @@ pub fn glide(sp: &mut plx_ui::Spring, target: f32, dt: f32) {
         Level::Bouncy => sp.step_zeta(target, K * 0.6, 0.45, dt),
         _ => sp.step(target, K, dt),
     }
+}
+
+// ---------- things that follow something, frame by frame ----------
+
+/// The frame being drawn. A page can be drawn more than once in one: what follows takes one step.
+#[derive(Clone, Copy, Default)]
+struct Frame {
+    n: u32,
+    ms: u32,
+    /// Its length in seconds.
+    dt: f32,
+}
+
+thread_local! {
+    static FRAME: Cell<Frame> = const { Cell::new(Frame { n: 0, ms: 0, dt: 0.0 }) };
+}
+
+/// A frame begins (the main loop).
+pub fn begin_frame(now: u32) {
+    FRAME.with(|f| {
+        let was = f.get();
+        let ms = (now.wrapping_sub(was.ms) as f32).min(50.0) * slow();
+        f.set(Frame { n: was.n.wrapping_add(1), ms: now, dt: ms / 1000.0 });
+    });
+}
+
+/// `N` numbers on their way to others. Not drawn in the frame before, they are there at once:
+/// what was off the screen does not come flying from where it was last seen.
+#[derive(Clone, Copy, Debug)]
+pub struct Follow<const N: usize> {
+    at: [plx_ui::Spring; N],
+    /// The frame it was drawn in last.
+    n: Option<u32>,
+}
+
+impl<const N: usize> Default for Follow<N> {
+    fn default() -> Self {
+        Follow { at: [plx_ui::Spring::at(0.0); N], n: None }
+    }
+}
+
+impl<const N: usize> Follow<N> {
+    /// It stands at `at`, as if drawn there in the frame before this one.
+    pub fn from(at: [f32; N]) -> Self {
+        Follow { at: at.map(plx_ui::Spring::at), n: Some(FRAME.with(Cell::get).n.wrapping_sub(1)) }
+    }
+
+    /// This frame's place on the way to `to`, `near` it counting as there. `swing`: Bouncy goes
+    /// past it.
+    pub fn step(&mut self, to: [f32; N], near: f32, swing: bool) -> [f32; N] {
+        let f = FRAME.with(Cell::get);
+        let seen = self.n.replace(f.n);
+        if seen == Some(f.n) {
+            return self.at.map(|s| s.pos);
+        }
+        let rest = to.map(plx_ui::Spring::at);
+        if seen != Some(f.n.wrapping_sub(1)) || level() == Level::Still {
+            self.at = rest;
+            return to;
+        }
+        for (s, to) in self.at.iter_mut().zip(to) {
+            if swing {
+                glide(s, to, f.dt);
+            } else {
+                s.step(to, 500.0, f.dt);
+            }
+        }
+        if self.at.iter().zip(to).all(|(s, to)| (s.pos - to).abs() < near && s.vel.abs() < near * 60.0) {
+            self.at = rest;
+        } else {
+            crate::ui::animating();
+        }
+        self.at.map(|s| s.pos)
+    }
+}
+
+/// The white lens of a list or a group of buttons, on its way to where the focus is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Lens(Follow<4>);
+
+impl Lens {
+    /// Where it is drawn now. `to`: the focused element, `None` while the focus is elsewhere.
+    pub fn step(&mut self, to: Option<Rect>) -> Option<Rect> {
+        let Some(r) = to else {
+            self.0 = Follow::default();
+            return None;
+        };
+        let [x, y, w, h] = self.0.step([r.x, r.y, r.w, r.h], 0.5, true);
+        Some(Rect::new(x, y, w.max(1.0), h.max(1.0)))
+    }
+}
+
+/// The lens covers most of `r`: what is written there is dark now.
+pub fn under(lens: Option<Rect>, r: Rect) -> bool {
+    lens.is_some_and(|l| {
+        let w = (l.x + l.w).min(r.x + r.w) - l.x.max(r.x);
+        let h = (l.y + l.h).min(r.y + r.h) - l.y.max(r.y);
+        w > r.w * 0.5 && h > r.h * 0.5
+    })
+}
+
+/// What the rows of a list showed last: for a switch's knob on its way, a value that has just
+/// changed, a row that changed its place.
+#[derive(Clone, Debug, Default)]
+pub struct Marks(std::collections::HashMap<u64, (u64, Follow<1>)>);
+
+impl Marks {
+    /// The things seen in a list and no longer drawn are few; past this many they go.
+    const KEEP: usize = 300;
+
+    fn entry(&mut self, key: &str, kind: u8) -> &mut (u64, Follow<1>) {
+        if self.0.len() > Self::KEEP {
+            self.0.clear();
+        }
+        self.0.entry(hash(&(key, kind))).or_default()
+    }
+
+    /// The knob of the switch named `key`: 0 off, 1 on.
+    pub fn knob(&mut self, key: &str, on: bool) -> f32 {
+        self.entry(key, 0).1.step([on as u8 as f32], 0.01, true)[0]
+    }
+
+    /// How far the value `v` of the row `key` has come in: 1 once it stands there.
+    pub fn value(&mut self, key: &str, v: &str) -> f32 {
+        let (was, k) = self.entry(key, 1);
+        let new = hash(&v);
+        if std::mem::replace(was, new) != new && k.n.is_some_and(|n| n == FRAME.with(Cell::get).n.wrapping_sub(1)) {
+            *k = Follow::from([0.0]);
+        }
+        k.step([1.0], 0.01, false)[0].clamp(0.0, 1.0)
+    }
+
+    /// The place (in rows) of the row named `key`, which belongs at `i`.
+    pub fn place(&mut self, key: &str, i: usize) -> f32 {
+        self.entry(key, 2).1.step([i as f32], 0.01, false)[0]
+    }
+}
+
+fn hash(v: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+/// Rows coming in one after the other, once the page shows others.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cascade {
+    /// Where they come from, in pixels.
+    from: (f32, f32),
+    clock: Option<Clock>,
+}
+
+const ROW_MS: f32 = 200.0;
+const ROW_WAIT_MS: f32 = 16.0;
+/// The rows after this many come with it.
+const ROW_LAST: usize = 9;
+
+impl Cascade {
+    pub fn start(&mut self, dx: f32, dy: f32) {
+        *self = Cascade { from: (dx, dy), clock: (level() != Level::Still).then(Clock::default) };
+    }
+
+    /// Once a frame, before the rows.
+    pub fn step(&mut self) {
+        let Some(c) = &mut self.clock else { return };
+        if c.step(FRAME.with(Cell::get).ms) >= level().ms(ROW_MS + ROW_WAIT_MS * ROW_LAST as f32) {
+            self.clock = None;
+        } else {
+            crate::ui::animating();
+        }
+    }
+
+    /// The painter of row `i` of those shown.
+    pub fn row(&self, p: Painter, i: usize) -> Painter {
+        let Some(c) = self.clock else { return p };
+        let level = level();
+        let t = ((c.ms - level.ms(ROW_WAIT_MS * i.min(ROW_LAST) as f32)) / level.ms(ROW_MS)).clamp(0.0, 1.0);
+        let left = (1.0 - level.ease(t)) * level.travel().max(0.5);
+        p.translate(self.from.0 * left, self.from.1 * left).alpha(smooth(t * 1.6))
+    }
+}
+
+/// A panel that slides in from the right edge: how much of its width is still outside, by when it
+/// was opened and when it began to close. `None`: it is gone.
+pub fn drawer(opened_ms: u32, closing_at: Option<u32>, now: u32) -> Option<f32> {
+    let level = level();
+    let share = |since: u32, ms: f32| {
+        let ms = level.ms(ms);
+        if ms <= 0.0 { 1.0 } else { (now.wrapping_sub(since) as f32 * slow() / ms).min(1.0) }
+    };
+    let t = share(opened_ms, 260.0);
+    let out = closing_at.map_or(0.0, |at| share(at, 160.0));
+    if out >= 1.0 {
+        return None;
+    }
+    if t < 1.0 || closing_at.is_some() {
+        crate::ui::animating();
+    }
+    // (No swing here: past its place it would leave a gap at the edge.)
+    Some((1.0 - t).powi(3) + out * out)
+}
+
+/// A page during a page change (the dispatcher): it fades, and stands a little aside. A video
+/// opens and closes its own way (`opening.rs`).
+pub fn page_change(p: Painter, a: f32, way: plx_ui::dispatch::PageWay) -> Painter {
+    if way.video || a >= 1.0 { p } else { p.translate(page_shift(a, way.coming, way.dir), 0.0).alpha(a) }
+}
+
+/// How far a page stands aside while it fades: `a` is how much of it is there. `dir`: 1 towards a
+/// page further in (it comes from the right), -1 back, 0 neither.
+fn page_shift(a: f32, coming: bool, dir: i8) -> f32 {
+    let way = if coming { 90.0 } else { -60.0 };
+    if a >= 1.0 { 0.0 } else { way * dir as f32 * (1.0 - a) * (1.0 - a) * level().travel() }
 }
 
 // ---------- a page's cards coming in ----------
@@ -337,6 +558,8 @@ impl Sheet {
     /// `appear`: the container's fade (1 for a list that is part of a page).
     pub fn draw(&mut self, p: Painter, sheet: Rect, appear: f32, now: u32) -> Drawn {
         let level = level();
+        let from = self.opener.or_else(|| OPENER.with(Cell::get).filter(|_| !self.begun));
+        crate::glass::before_sheet(p, way(sheet, from));
         // A walk that only prepares the text is no frame of it.
         if p.is_recording() {
             return Drawn { glass: (p, sheet, 1.0), inside: p, dim: 1.0 };
@@ -414,6 +637,108 @@ mod tests {
         set("lively");
         plx_gfx::gfx::spring(&mut b, &mut vb, 1.0, 300.0, 0.05);
         assert!(a < b * 0.6, "{a} {b}");
+    }
+
+    /// Frames 16 ms apart, `f` run in each; how many until it says it is there.
+    fn frames_until(mut f: impl FnMut() -> bool) -> usize {
+        let from = FRAME.with(Cell::get).ms;
+        (1..400).find(|i| {
+            begin_frame(from + *i as u32 * 16);
+            f()
+        }).expect("it arrives")
+    }
+
+    #[test]
+    fn the_lens_glides_to_the_next_row_and_jumps_to_one_after_a_break() {
+        set("lively");
+        let row = |i: f32| Rect::new(10.0, 100.0 + 60.0 * i, 400.0, 54.0);
+        let mut l = Lens::default();
+        begin_frame(1000);
+        assert_eq!(l.step(Some(row(0.0))).unwrap().y, 100.0, "first seen: there");
+        begin_frame(1016);
+        let y = l.step(Some(row(1.0))).unwrap().y;
+        assert!(y > 100.0 && y < 160.0, "{y}");
+        assert_eq!(l.step(Some(row(1.0))).unwrap().y, y, "the page drawn twice in a frame");
+        let n = frames_until(|| l.step(Some(row(1.0))).unwrap().y == 160.0);
+        assert!((5..30).contains(&n), "{n} frames");
+        begin_frame(5000);
+        begin_frame(5016);
+        assert_eq!(l.step(Some(row(7.0))).unwrap().y, 520.0, "it was not on the screen");
+        set("still");
+        begin_frame(5032);
+        assert_eq!(l.step(Some(row(2.0))).unwrap().y, 220.0);
+        set("lively");
+    }
+
+    #[test]
+    fn ink_is_dark_where_the_lens_is() {
+        let r = Rect::new(0.0, 100.0, 300.0, 50.0);
+        assert!(under(Some(r), r) && !under(None, r));
+        assert!(under(Some(Rect::new(0.0, 120.0, 300.0, 50.0)), r));
+        assert!(!under(Some(Rect::new(0.0, 130.0, 300.0, 50.0)), r));
+        assert!(!under(Some(Rect::new(400.0, 100.0, 300.0, 50.0)), r));
+    }
+
+    #[test]
+    fn a_switch_slides_only_when_it_is_flipped() {
+        set("lively");
+        let mut m = Marks::default();
+        begin_frame(1000);
+        assert_eq!((m.knob("a", true), m.value("a", "On")), (1.0, 1.0), "first seen");
+        begin_frame(1016);
+        let (k, v) = (m.knob("a", false), m.value("a", "Off"));
+        assert!(k > 0.0 && k < 1.0 && v < 1.0, "{k} {v}");
+        frames_until(|| {
+            let v = m.value("a", "Off");
+            m.knob("a", false) == 0.0 && v == 1.0
+        });
+        assert_eq!(m.place("row", 3), 3.0);
+    }
+
+    #[test]
+    fn rows_come_in_one_after_the_other_and_end_in_place() {
+        for l in LEVELS {
+            set(l);
+            let mut c = Cascade::default();
+            let p = Painter::root();
+            c.start(0.0, 40.0);
+            begin_frame(1000);
+            c.step();
+            if *l == "still" {
+                assert_eq!(c.row(p, 5).dy(), 0.0);
+                continue;
+            }
+            assert!(c.row(p, 0).dy() > 0.0, "{l}");
+            frames_until(|| {
+                c.step();
+                assert!(c.clock.is_none() || c.row(p, 0).dy() <= c.row(p, 6).dy() || *l == "bouncy", "{l}");
+                c.clock.is_none()
+            });
+            assert_eq!(c.row(p, 9).dy(), 0.0);
+        }
+        set("lively");
+    }
+
+    #[test]
+    fn a_drawer_slides_in_and_out() {
+        set("lively");
+        assert_eq!(drawer(1000, None, 1000), Some(1.0));
+        assert_eq!(drawer(1000, None, 2000), Some(0.0));
+        assert!(drawer(1000, Some(2000), 2080).is_some_and(|x| x > 0.0 && x < 1.0));
+        assert_eq!(drawer(1000, Some(2000), 2200), None);
+        set("still");
+        assert_eq!(drawer(1000, None, 1000), Some(0.0));
+        assert_eq!(drawer(1000, Some(1000), 1000), None);
+        set("lively");
+    }
+
+    #[test]
+    fn a_page_further_in_comes_from_the_right() {
+        set("lively");
+        assert!(page_shift(0.2, true, 1) > 0.0 && page_shift(0.2, false, 1) < 0.0);
+        assert!(page_shift(0.2, true, -1) < 0.0 && page_shift(0.2, false, -1) > 0.0);
+        assert_eq!(page_shift(1.0, true, 1), 0.0);
+        assert_eq!(page_shift(0.3, true, 0), 0.0);
     }
 
     #[test]

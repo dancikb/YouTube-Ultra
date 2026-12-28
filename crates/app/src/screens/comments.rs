@@ -129,7 +129,8 @@ pub struct CommentsScreen {
     replies_to: Option<String>,
     list: VList,
     /// Scroll position in px: where the list is drawn (`scroll_at`, eased) and where it is going.
-    scroll_at: std::cell::Cell<f32>,
+    scroll_at: crate::motion::Follow<1>,
+    lens: crate::motion::Lens,
     scroll_to: f32,
     layout: std::cell::RefCell<Layout>,
     /// When the panel opened (it slides in from the right).
@@ -149,8 +150,9 @@ impl CommentsScreen {
             replies_to,
             video,
             video_id,
-            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 108.0, PANEL.w - 58.0, 930.0), row_h: 192.0, text_size: TEXT, top: Default::default() },
-            scroll_at: std::cell::Cell::new(0.0),
+            list: VList { entry, group: G, base: BASE, rect: Rect::new(PANEL.x + 20.0, 108.0, PANEL.w - 58.0, 930.0), row_h: 192.0, text_size: TEXT, state: Default::default() },
+            scroll_at: Default::default(),
+            lens: Default::default(),
             scroll_to: 0.0,
             layout: Default::default(),
             opened_ms: 0,
@@ -357,24 +359,10 @@ impl Screen<YtHost> for CommentsScreen {
         // A panel on the right, sliding in with the video's zoom-out; the video, shrunk, plays on
         // the left (the UI plane is clear there).
         // Replies open over the comments panel: no slide, so nothing shows through.
-        let k = if self.replies_to.is_some() { 1.0 } else { ((cx.views.now_ms.wrapping_sub(self.opened_ms)) as f32 / 260.0).clamp(0.0, 1.0) };
-        let ease = 1.0 - (1.0 - k).powi(3);
-        if ease < 1.0 {
-            ui::animating();
-        }
+        let opened = if self.replies_to.is_some() { cx.views.now_ms.wrapping_sub(10_000) } else { self.opened_ms };
         // Closing: slide out quickly, then draw nothing while the overlay finishes its fade.
-        let out = match self.closing_at {
-            Some(t0) => {
-                let k = (cx.views.now_ms.wrapping_sub(t0) as f32 / 160.0).clamp(0.0, 1.0);
-                if k >= 1.0 {
-                    return;
-                }
-                ui::animating();
-                k * k
-            }
-            None => 0.0,
-        };
-        let p = p.translate(PANEL.w * (1.0 - ease + out), 0.0);
+        let Some(outside) = crate::motion::drawer(opened, self.closing_at, cx.views.now_ms) else { return };
+        let p = p.translate(PANEL.w * outside, 0.0);
         crate::glass::side(p, PANEL);
         let title = match &self.replies_to {
             Some(a) => crate::i18n::tr("Replies to {}").replace("{}", a),
@@ -415,16 +403,7 @@ impl Screen<YtHost> for CommentsScreen {
         }
         let max = self.max_scroll();
         self.scroll_to = self.scroll_to.min(max);
-        // Ease toward the target.
-        let at = self.scroll_at.get().min(max);
-        let next = at + (self.scroll_to - at) * 0.3;
-        let s = if (self.scroll_to - next).abs() < 0.5 {
-            self.scroll_to
-        } else {
-            ui::animating();
-            next
-        };
-        self.scroll_at.set(s);
+        let s = if p.is_recording() { self.scroll_to } else { self.scroll_at.step([self.scroll_to], 0.5, false)[0] };
         let l = self.layout.borrow();
         let (y0, view) = (self.list.rect.y, self.list.rect.h);
         let visible = |i: usize| l.span(i).filter(|(t, h)| t + h > s && *t < s + view);
@@ -435,12 +414,13 @@ impl Screen<YtHost> for CommentsScreen {
         }
         let focus = self.list.focused(cx, c.items.len());
         let _clip = plx_ui::screen::ClipScope::open_in(f.painter, Rect::new(PANEL.x, y0 - 8.0, PANEL.w, view + 8.0));
+        let to = focus.and_then(|i| l.span(i)).map(|(t, h)| Rect::new(self.list.rect.x, y0 + t - s, self.list.rect.w, h));
+        if let Some(r) = if p.is_recording() { to } else { self.lens.step(to) } {
+            ui::fill(p, r, 22.0, ui::ROW_FOCUS);
+        }
         for (i, cm) in c.items.iter().enumerate() {
             let Some((t, h)) = visible(i) else { continue };
             let r = Rect::new(self.list.rect.x, y0 + t - s, self.list.rect.w, h);
-            if focus == Some(i) {
-                ui::fill(p, r, 22.0, ui::ROW_FOCUS);
-            }
             let mut head = cm.author.clone();
             if !cm.published_text.is_empty() {
                 head.push_str(&format!("  \u{2022}  {}", cm.published_text));

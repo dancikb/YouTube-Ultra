@@ -937,6 +937,11 @@ pub struct SettingsScreen {
     start: usize,
     /// The card-menu item picked up to move (Right on it): Up / Down move it, OK puts it down.
     moving: Option<String>,
+    /// The one lens of both panes.
+    lens: crate::motion::Lens,
+    /// The right pane's rows, coming in, and the slot they were last those of.
+    coming: crate::motion::Cascade,
+    drawn: Option<usize>,
     state: State,
 }
 
@@ -950,7 +955,7 @@ impl SettingsScreen {
             rect: Rect::new(RIGHT_X, LIST_Y, RIGHT_W, RIGHT_ROW_H * RIGHT_ROWS),
             row_h: RIGHT_ROW_H,
             text_size: TEXT,
-            top: Default::default(),
+            state: Default::default(),
         };
         SettingsScreen {
             page,
@@ -963,7 +968,7 @@ impl SettingsScreen {
                 rect: Rect::new(LEFT_X, LEFT_Y, LEFT_W, LEFT_ROW_H * LEFT_N as f32),
                 row_h: LEFT_ROW_H,
                 text_size: 30,
-                top: Default::default(),
+                state: Default::default(),
             },
             cat: std::cell::Cell::new(category_of(page)),
             right_last: std::cell::Cell::new([0; SLOTS]),
@@ -977,6 +982,9 @@ impl SettingsScreen {
             back_to: std::cell::Cell::new(None),
             start: start.unwrap_or(0),
             moving: None,
+            lens: Default::default(),
+            coming: Default::default(),
+            drawn: None,
             state: State(format!("{page:?}")),
         }
     }
@@ -1529,14 +1537,41 @@ impl Screen<YtHost> for SettingsScreen {
             self.right_last.set(last);
         }
         let lf = if self.root() { self.left.focused(cx, LEFT_N) } else { None };
-        self.draw_left(p, f.measure, cat, lf);
         // The row an open drop-down belongs to stays lit.
         let lit = self.choice.as_ref().map(|c| c.row).or(rf);
         let top = self.top(cx, rows.len());
         let mut tops = self.tops.get();
         tops[cat] = top;
         self.tops.set(tops);
-        self.draw_right(p, f.measure, cx, cat, &rows, lit, top);
+        if !p.is_recording() {
+            // Another category: its options come from the side the focus went to.
+            if let Some(was) = self.drawn.replace(cat).filter(|was| *was != cat) {
+                self.coming.start(0.0, if row_of_slot(cat) > row_of_slot(was) { 44.0 } else { -44.0 });
+                // (Its own place, not the way there from the other category's.)
+                self.list.state.jump();
+            }
+            self.coming.step();
+        }
+        // The panes, then the lens that goes from one to the other, then what stands on them.
+        self.draw_left_glass(p);
+        self.draw_right_glass(p, f.measure, cx, cat, &rows, lit);
+        if f.page_alpha >= 1.0 {
+            glass::note_plain();
+        }
+        let to = lf.map(|i| self.left_lens(i)).or(lit.filter(|i| *i < rows.len()).map(|i| (self.list.row_rect(i, top), 22.0)));
+        let lens = match to {
+            Some((r, _)) if p.is_recording() => Some(r),
+            to => self.lens.step(to.map(|t| t.0)),
+        };
+        let picked = self.moving.is_some();
+        if let (Some(l), Some((_, rad))) = (lens, to) {
+            // (A row picked up has its own ground, over the rows it passes.)
+            if !picked {
+                glass::lens(p, l, rad);
+            }
+        }
+        self.draw_left(p, f.measure, cat, lf, lens);
+        self.draw_right(p, f.measure, cx, cat, &rows, lit, top, lens);
         if let Some(c) = &self.choice {
             c.draw(f);
         } else {
@@ -1563,46 +1598,66 @@ impl Screen<YtHost> for SettingsScreen {
 impl SettingsScreen {
     /// The left pane: the title with the version under it, "Search settings" (a search field,
     /// showing the words looked for) and the categories, each with what is in it.
-    fn draw_left(&self, p: Painter, m: &dyn Measure, cat: usize, focus: Option<usize>) {
+    fn draw_left(&self, p: Painter, m: &dyn Measure, cat: usize, focus: Option<usize>, lens: Option<Rect>) {
         ui::text(p, "Settings", LEFT_X + 10.0, 44.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
         ui::text_raw(p, &format!("{} {}", crate::flavor::NAME, app_version()), LEFT_X + 10.0, 102.0, 22, ui::FAINT, ui::ALIGN_LEFT, false);
-        let cats = self.left.row_rect(1, 0);
-        pane(p, Rect::new(cats.x, cats.y, cats.w, LEFT_ROW_H * CATS.len() as f32));
         for i in 0..LEFT_N {
             let slot = slot_of_row(i);
             let r = self.left.row_rect(i, 0);
             let focused = focus == Some(i);
             let selected = slot == cat;
-            let (ink, soft) = if focused { (glass::LENS_INK, [0.04, 0.04, 0.05, 0.6]) } else { (ui::WHITE, ui::DIM) };
+            let inked = crate::motion::under(lens, r);
+            let (ink, soft) = if inked { (glass::LENS_INK, [0.04, 0.04, 0.05, 0.6]) } else { (ui::WHITE, ui::DIM) };
             if slot == SEARCH {
-                // A search field: a pill of its own above the categories.
-                let r = Rect::new(r.x - PANE_PAD, r.y - 10.0, r.w + 2.0 * PANE_PAD, 58.0);
-                if focused {
-                    glass::lens(p, r, r.h / 2.0);
-                } else {
-                    glass::panel(p, r, r.h / 2.0);
-                    if selected {
-                        ui::fill(p, r, r.h / 2.0, glass::REST_LENS);
-                    }
+                let r = search_field(r);
+                if selected && !focused {
+                    ui::fill(p, r, r.h / 2.0, glass::REST_LENS);
                 }
-                ui::icon::draw(p, ui::icon::Kind::Search, Rect::new(r.x + 24.0, r.y + 15.0, 28.0, 28.0), if focused { ink } else { ui::DIM }, false);
+                ui::icon::draw(p, ui::icon::Kind::Search, Rect::new(r.x + 24.0, r.y + 15.0, 28.0, 28.0), if inked { ink } else { ui::DIM }, false);
                 // The words typed are shown as they are.
                 let words = if self.query.is_empty() { crate::i18n::tr("Search settings") } else { &self.query };
-                ui::text_cut(p, m, words, r.x + 68.0, r.y + 12.0, r.w - 96.0, 26, if focused { ink } else { ui::DIM }, ui::ALIGN_LEFT, focused);
+                ui::text_cut(p, m, words, r.x + 68.0, r.y + 12.0, r.w - 96.0, 26, if inked { ink } else { ui::DIM }, ui::ALIGN_LEFT, focused);
                 continue;
             }
             let (page, icon, about) = CATS[slot];
-            if focused {
-                glass::lens(p, r, 24.0);
-            } else if selected {
+            if selected && !focused {
                 ui::fill(p, r, 24.0, glass::REST_LENS);
             }
             let s = 32.0;
-            ui::icon::draw(p, icon, Rect::new(r.x + 22.0, r.y + (r.h - s) / 2.0, s, s), if selected && !focused { ui::accent() } else { ink }, false);
+            ui::icon::draw(p, icon, Rect::new(r.x + 22.0, r.y + (r.h - s) / 2.0, s, s), if selected && !inked { ui::accent() } else { ink }, false);
             let (x, w) = (r.x + 76.0, r.w - 100.0);
             ui::text_cut(p, m, crate::i18n::tr(title(page)), x, r.y + 5.0, w, 26, ink, ui::ALIGN_LEFT, true);
             ui::text_cut(p, m, crate::i18n::tr(about), x, r.y + 37.0, w, 19, soft, ui::ALIGN_LEFT, false);
         }
+    }
+
+    /// Where the lens stands on row `i` of the left pane, and its corners.
+    fn left_lens(&self, i: usize) -> (Rect, f32) {
+        let r = self.left.row_rect(i, 0);
+        if slot_of_row(i) == SEARCH {
+            let r = search_field(r);
+            (r, r.h / 2.0)
+        } else {
+            (r, 24.0)
+        }
+    }
+
+    /// The glass of the left pane: the search field, a pill of its own above the categories.
+    fn draw_left_glass(&self, p: Painter) {
+        let field = search_field(self.left.row_rect(0, 0));
+        glass::panel(p, field, field.h / 2.0);
+        let cats = self.left.row_rect(1, 0);
+        pane(p, Rect::new(cats.x, cats.y, cats.w, LEFT_ROW_H * CATS.len() as f32));
+    }
+
+    /// The glass of the right pane, and what is written round it.
+    fn draw_right_glass(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>) {
+        if !rows.is_empty() {
+            let shown = rows.len().min(self.list.rows_visible()) as f32;
+            // Taller or shorter at once: its rows come in on it.
+            pane(p, Rect::new(self.list.rect.x, self.list.rect.y, self.list.rect.w, self.list.row_h * shown));
+        }
+        self.draw_right_head(self.coming.row(p, 0), m, cx, cat, rows, focus);
     }
 
     /// The row's option is one of the TV's ([`crate::account_settings::TV`]).
@@ -1614,9 +1669,8 @@ impl SettingsScreen {
         }
     }
 
-    /// The right pane: the category's (or sub-page's) title and its rows.
-    fn draw_right(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>, top: usize) {
-        let s = &cx.views.store.settings;
+    /// The category's (or sub-page's) title, and what the focused option does.
+    fn draw_right_head(&self, p: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>) {
         if self.root() && cat == SEARCH {
             ui::text(p, "Search settings", RIGHT_X + 10.0, 58.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
             if rows.is_empty() {
@@ -1647,37 +1701,56 @@ impl SettingsScreen {
         if self.shown(cx) == SettingsPage::Buttons {
             buttons_preview(p, cx);
         }
-        if !rows.is_empty() {
-            let shown = rows.len().min(self.list.rows_visible());
-            pane(p, Rect::new(self.list.rect.x, self.list.rect.y, self.list.rect.w, self.list.row_h * shown as f32));
-        }
         if let Some(hint) = focus.and_then(|i| rows.get(i)).and_then(hint) {
             for (k, line) in ui::wrap_lines(m, crate::i18n::tr(hint), RIGHT_W - 20.0, 24, false, 2).iter().enumerate() {
                 ui::text_raw(p, line, RIGHT_X + 10.0, HINT_Y + 34.0 * k as f32, 24, ui::DIM, ui::ALIGN_LEFT, false);
             }
         }
+    }
+
+    /// The right pane's rows.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_right(&self, page: Painter, m: &dyn Measure, cx: &Cx<'_, YtHost>, cat: usize, rows: &[Item], focus: Option<usize>, top: usize, lens: Option<Rect>) {
+        let s = &cx.views.store.settings;
+        let several = cx.views.store.accounts.len() > 1;
         let n = rows.len();
         let vis = self.list.rows_visible();
-        for (i, item) in rows.iter().enumerate().skip(top).take(vis) {
-            let r = self.list.row_rect(i, top);
+        let at = self.list.scrolled(page, top);
+        let (shown, clip) = self.list.shown(page, at, n);
+        let live = !page.is_recording();
+        let marks = &self.list.state.marks;
+        let named = |item: &Item| match item {
+            Item::CardItem(c) => s.card_menu.get(*c).cloned(),
+            Item::Placed(o, k) => o.at(s, *k).map(|(_, key)| key),
+            _ => None,
+        };
+        // The row picked up comes last: it passes over the others.
+        let up = self.moving.as_ref().and_then(|m| shown.clone().find(|i| named(&rows[*i]).as_ref() == Some(m)));
+        for i in shown.filter(|i| Some(*i) != up).chain(up) {
+            let item = &rows[i];
+            // (A result list's rows are not the options they lead to.)
+            let slot = if self.root() { cat } else { SLOTS };
             let focused = focus == Some(i);
-            let name = match item {
-                Item::CardItem(c) => s.card_menu.get(*c).cloned(),
-                Item::Placed(o, k) => o.at(s, *k).map(|(_, key)| key),
-                _ => None,
+            let name = named(item);
+            // A row that was moved goes to its new place; the others make room.
+            let place = match &name {
+                Some(k) if live => marks.borrow_mut().place(k, i),
+                _ => i as f32,
             };
-            let moving = name.is_some() && name == self.moving;
+            let r = self.list.row_at(place, at);
+            let p = self.coming.row(page, i.saturating_sub(top));
+            let moving = up == Some(i);
             if moving {
-                // Picked up: in the accent colour while Up / Down move it.
                 ui::fill(p, r, 22.0, ui::accent());
-            } else if focused {
-                glass::lens(p, r, 22.0);
-            } else if i > top && focus != Some(i - 1) {
+            }
+            let inked = crate::motion::under(lens, r);
+            if !focused && !inked && i > top && focus != Some(i - 1) {
                 // A hairline between two rows.
                 ui::fill(p, Rect::new(r.x + 24.0, r.y - 3.5, r.w - 48.0, 1.0), 0.0, [1.0, 1.0, 1.0, 0.07]);
             }
-            let lens = focused && !moving;
+            let lens = inked && self.moving.is_none();
             let ty = r.y + (r.h - TEXT as f32 * 1.3) / 2.0;
+            let knob = |key: &str, on: bool| if live { marks.borrow_mut().knob(key, on) } else { on as u8 as f32 };
             // A value: red, as in YTKACE.
             let ink = if moving { ui::WHITE } else if lens { ui::VALUE_ON_LENS } else { ui::accent() };
             let faint = if lens { [0.04, 0.04, 0.05, 0.5] } else { ui::FAINT };
@@ -1688,10 +1761,13 @@ impl SettingsScreen {
                     let v = get(s);
                     let on_off = *self.switches.borrow_mut().entry((self.shown(cx) as u8, *label)).or_insert_with(|| is_switch(s, *get, *change));
                     if on_off {
-                        glass::switch(p, switch_at(right, r), v == "On");
+                        let k = knob(&format!("{slot}{label}"), v == "On");
+                        glass::switch(p, switch_at(right, r), k);
                         SWITCH_W
                     } else {
                         let c = chevron(p, right, r, faint);
+                        let k = if live { marks.borrow_mut().value(&format!("{slot}{label}"), &v) } else { 1.0 };
+                        let p = p.translate(18.0 * (1.0 - k), 0.0).alpha(k);
                         let w = c + value(p, m, crate::i18n::tr(&v), right - c, ty, r.w, ink, focused);
                         // A colour: a sample of it before its name.
                         let usual = MARKED.iter().find(|(l, _)| l == label && v == "Default").map(|(_, cat)| s.sb_colour(cat)).map(|c| [c[0], c[1], c[2], 1.0]);
@@ -1720,14 +1796,16 @@ impl SettingsScreen {
                 Item::CardItem(_) | Item::Placed(..) if moving => value(p, m, crate::i18n::tr("Up / Down to move, OK to place"), right, ty, r.w, ui::WHITE, focused),
                 Item::CardItem(c) => {
                     let shown = s.card_menu.get(*c).is_some_and(|k| !s.card_menu_hidden.contains(k));
-                    glass::switch(p, switch_at(right, r), shown);
+                    let k = knob(name.as_deref().unwrap_or_default(), shown);
+                    glass::switch(p, switch_at(right, r), k);
                     SWITCH_W
                 }
                 Item::Placed(o, k) => {
                     let place = o.at(s, *k).map_or(0, |(g, _)| g);
                     match o {
                         Order::Tabs => {
-                            glass::switch(p, switch_at(right, r), place == 0);
+                            let k = knob(name.as_deref().unwrap_or_default(), place == 0);
+                            glass::switch(p, switch_at(right, r), k);
                             SWITCH_W
                         }
                         Order::Buttons => value(p, m, crate::i18n::tr(Order::place_name(place)), right, ty, r.w, if place == 2 { faint } else { ink }, focused),
@@ -1782,13 +1860,15 @@ impl SettingsScreen {
                 }
             }
         }
+        drop(clip);
+        let p = page;
         // A scroll bar when the rows do not all fit.
         if n > vis {
             let track = self.list.rect;
             let (x, h) = (track.x + track.w + PANE_PAD + 14.0, track.h - 6.0);
             ui::fill(p, Rect::new(x, track.y, 6.0, h), 3.0, [1.0, 1.0, 1.0, 0.08]);
             let th = (h * vis as f32 / n as f32).max(40.0);
-            let ty = track.y + (h - th) * top as f32 / (n - vis) as f32;
+            let ty = track.y + (h - th) * at / (n - vis) as f32;
             ui::fill(p, Rect::new(x, ty, 6.0, th), 3.0, [1.0, 1.0, 1.0, 0.4]);
         }
     }
@@ -1824,6 +1904,11 @@ fn sample_of(label: &str) -> fn(&str) -> Option<[f32; 4]> {
         _ if MARKED.iter().any(|(l, _)| *l == label) => crate::settings::sb_colour_named,
         _ => |_| None,
     }
+}
+
+/// The search field at the left pane's first row `r`.
+fn search_field(r: Rect) -> Rect {
+    Rect::new(r.x - PANE_PAD, r.y - 10.0, r.w + 2.0 * PANE_PAD, 58.0)
 }
 
 /// The glass a pane's rows stand on.

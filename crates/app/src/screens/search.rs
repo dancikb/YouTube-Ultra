@@ -246,6 +246,8 @@ impl LogicalState for State {
 
 pub struct SearchScreen {
     entry: EntryId,
+    /// The focus, gliding from button to button.
+    lens: crate::motion::Lens,
     /// Set when the keyboard types a name instead of a search.
     naming: Option<NamePurpose>,
     /// The letters are typed as capitals.
@@ -271,6 +273,7 @@ fn recent_searches() -> Vec<String> {
 impl SearchScreen {
     pub fn new(entry: EntryId) -> Self {
         SearchScreen {
+            lens: Default::default(),
             entry,
             naming: None,
             upper: false,
@@ -279,7 +282,7 @@ impl SearchScreen {
             focus_req: std::cell::Cell::new(None),
             query: String::new(),
             recent: recent_searches(),
-            sug: VList { entry, group: G_SUG, base: SUG_BASE, rect: Rect::new(1056.0, 308.0, 800.0, 700.0), row_h: 70.0, text_size: 29, top: Default::default() },
+            sug: VList { entry, group: G_SUG, base: SUG_BASE, rect: Rect::new(1056.0, 308.0, 800.0, 700.0), row_h: 70.0, text_size: 29, state: Default::default() },
             tv_sug: [(G_SUG, 0), (G_SUG2, 1)].map(|(group, c)| VList {
                 entry,
                 group,
@@ -287,7 +290,7 @@ impl SearchScreen {
                 rect: Rect::new(64.0 + c as f32 * 908.0, TV_Y, 884.0, TV_ROWS as f32 * TV_ROW_H),
                 row_h: TV_ROW_H,
                 text_size: 29,
-                top: Default::default(),
+                state: Default::default(),
             }),
             state: State(String::new()),
         }
@@ -763,12 +766,19 @@ impl Screen<YtHost> for SearchScreen {
         }
         let focused = cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem);
         let naming = self.names();
-        for (i, (k, r)) in keys.into_iter().enumerate() {
+        for (k, r) in keys.iter().filter(|(k, _)| *k != K::Field) {
+            crate::glass::key(p, *r, *k == K::Go);
+        }
+        let to = keys.iter().enumerate().find(|(i, (k, _))| *k != K::Field && focused == Some(KEY_BASE + *i as u32)).map(|(_, (_, r))| *r);
+        let lens = if p.is_recording() { to } else { self.lens.step(to) };
+        if let Some(l) = lens {
+            crate::glass::lens(p, l, crate::glass::KEY_RAD);
+        }
+        for (k, r) in keys {
             if k == K::Field {
                 continue; // drawn above, as the field
             }
-            let is_focus = focused == Some(KEY_BASE + i as u32);
-            crate::glass::key(p, r, crate::glass::Look { focused: is_focus, on: k == K::Go, ..Default::default() });
+            let is_focus = crate::motion::under(lens, r);
             let mut size = if matches!(k, K::Ch(_)) { 36 } else if r.w > KEY_H * 1.4 { 28 } else { 24 };
             let ink = if is_focus { [0.0, 0.0, 0.0, 1.0] } else { ui::WHITE };
             // A long word ("Очистить", "Leerzeichen") smaller until it fits its key.

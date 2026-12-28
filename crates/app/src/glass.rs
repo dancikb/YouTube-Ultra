@@ -7,6 +7,7 @@ use crate::ui::{self, icon};
 use plx_gfx::gfx::{GlassFace, GlassRim};
 use plx_machine::machine::Measure;
 use plx_ui::{Painter, Rect};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static BLUR: AtomicBool = AtomicBool::new(true);
@@ -22,6 +23,11 @@ pub const LENS_INK: [f32; 4] = [0.04, 0.04, 0.05, 1.0];
 pub const REST_LENS: [f32; 4] = [1.0, 1.0, 1.0, 0.16];
 /// The switch's red (deeper than the accent, as YTKACE's).
 const SWITCH_ON: [f32; 4] = [0.82, 0.0, 0.13, 1.0];
+const SWITCH_OFF: [f32; 4] = [0.42, 0.42, 0.44, 1.0];
+
+fn mix(a: [f32; 4], b: [f32; 4], k: f32) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
+}
 
 const FACE: GlassFace = GlassFace {
     scrim_top: [0.16, 0.16, 0.18, 0.50],
@@ -31,9 +37,43 @@ const FACE: GlassFace = GlassFace {
     rim_w: 1.5,
 };
 
+thread_local! {
+    /// How much light the scrims drawn so far in this frame leave of the page: what the glass on
+    /// them blurs was copied before they were drawn.
+    static SCRIM: Cell<f32> = const { Cell::new(1.0) };
+    /// Only the page's ground was behind all glass of the frame.
+    static PLAIN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A frame begins.
+pub fn begin_frame() {
+    SCRIM.set(1.0);
+}
+
+/// A page says that nothing but its ground lies behind its glass, which can stay as it is while
+/// the things on it move.
+pub fn note_plain() {
+    PLAIN.set(true);
+}
+
+/// Whether the last frame's page said [`note_plain`].
+pub fn take_plain() -> bool {
+    PLAIN.replace(false)
+}
+
+/// What a sheet's glass will blur, copied before the scrim under it is drawn. `r`: all the sheet
+/// will cover on its way.
+pub fn before_sheet(p: Painter, r: Rect) {
+    if BLUR.load(Ordering::Relaxed) && !p.is_recording() {
+        let r = p.to_screen(r).0;
+        plx_gfx::gfx::blur_prepare(r.x, r.y, r.w, r.h);
+    }
+}
+
 /// Glass over a page. Draw it after what shows through it and before what stands on it.
 pub fn panel(p: Painter, r: Rect, rad: f32) {
-    if BLUR.load(Ordering::Relaxed) && p.backdrop_blur(r, 0.0, rad, [1.0, 1.0, 1.0, 1.0], GlassRim::Standing, FACE, 0.0, false) {
+    let k = SCRIM.get();
+    if BLUR.load(Ordering::Relaxed) && p.backdrop_blur(r, 0.0, rad, [k, k, k, 1.0], GlassRim::Standing, FACE, 0.0, false) {
         return;
     }
     smoked(p, r, rad, 0.94);
@@ -79,27 +119,28 @@ impl Look {
     }
 }
 
-/// An icon in the round (or pill) cell `r` of a glass group: the lens when focused.
+/// An icon in the round (or pill) cell `r` of a glass group.
 pub fn icon_cell(p: Painter, r: Rect, k: icon::Kind, look: Look) {
-    if look.focused {
-        lens(p, r, r.h / 2.0);
-    }
     let s = (r.h * 0.46).round();
     icon::draw(p, k, Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s), look.ink(), look.filled);
 }
 
-/// A pill button with a word (and an icon before it). `prominent`: YTKACE's white "Play all".
-/// Returns nothing to measure: [`pill_w`] gives its width.
+/// A pill button's ground. `prominent`: YTKACE's white "Play all".
+pub fn pill_ground(p: Painter, r: Rect, look: Look, prominent: bool) {
+    let a = if prominent { 0.88 } else if look.on { 0.26 } else { 0.11 };
+    ui::fill(p, r, r.h / 2.0, [1.0, 1.0, 1.0, a]);
+}
+
+/// Where the lens of a focused pill stands: a little larger than the pill.
+pub fn pill_lens(r: Rect) -> Rect {
+    let g = 4.0;
+    Rect::new(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g)
+}
+
+/// What stands on a pill button ([`pill_ground`]): a word, and an icon before it. [`pill_w`]
+/// gives its width.
 pub fn pill(p: Painter, m: &dyn Measure, r: Rect, k: Option<icon::Kind>, label: &str, look: Look, prominent: bool) {
     let white = look.focused || prominent;
-    if look.focused {
-        let g = 4.0;
-        lens(p, Rect::new(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g), r.h / 2.0 + g);
-    } else if prominent {
-        ui::fill(p, r, r.h / 2.0, [1.0, 1.0, 1.0, 0.88]);
-    } else {
-        ui::fill(p, r, r.h / 2.0, if look.on { [1.0, 1.0, 1.0, 0.26] } else { [1.0, 1.0, 1.0, 0.11] });
-    }
     let ink = if white { LENS_INK } else if look.off { [1.0, 1.0, 1.0, 0.4] } else { ui::WHITE };
     let tw = ui::text_width(m, label, PILL_TEXT, true);
     let iw = if k.is_some() { PILL_ICON + 12.0 } else { 0.0 };
@@ -117,19 +158,24 @@ pub fn pill_w(m: &dyn Measure, icon: bool, label: &str) -> f32 {
     (ui::text_width(m, label, PILL_TEXT, true) + if icon { PILL_ICON + 12.0 } else { 0.0 } + 56.0).round()
 }
 
-/// An on / off switch: a red track with the white knob at its right when on.
-pub fn switch(p: Painter, r: Rect, on: bool) {
-    ui::fill(p, r, r.h / 2.0, if on { SWITCH_ON } else { [0.42, 0.42, 0.44, 1.0] });
+/// An on / off switch: a red track with the white knob at its right when on. `k`: the knob's
+/// place, 0 off to 1 on.
+pub fn switch(p: Painter, r: Rect, k: f32) {
+    let c = k.clamp(0.0, 1.0);
+    ui::fill(p, r, r.h / 2.0, mix(SWITCH_OFF, SWITCH_ON, c));
     let d = r.h - 8.0;
-    let w = d * 1.35;
-    ui::fill(p, Rect::new(if on { r.x + r.w - w - 4.0 } else { r.x + 4.0 }, r.y + 4.0, w, d), d / 2.0, ui::WHITE);
+    // Wider on its way, as a drop is.
+    let w = d * (1.35 + 0.8 * c * (1.0 - c));
+    let x = (r.x + 4.0 + (r.w - w - 8.0) * k).clamp(r.x + 2.0, r.x + r.w - w - 2.0);
+    ui::fill(p, Rect::new(x, r.y + 4.0, w, d), d / 2.0, ui::WHITE);
 }
 
 /// The page under a sheet, darkened.
 pub fn scrim(p: Painter, a: f32) {
     ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, a]);
-    // The sheet on it blurs the darkened page, not what the tab bar took of the bright one.
-    plx_gfx::gfx::blur_invalidate();
+    if !p.is_recording() {
+        SCRIM.set(SCRIM.get() * (1.0 - a.clamp(0.0, 1.0)));
+    }
 }
 
 /// The shade scrolled content sinks into under the tab bar.
@@ -151,12 +197,10 @@ pub fn qr_plate(p: Painter, r: Rect) {
     ui::fill(p, Rect::new(r.x - m, r.y - m, r.w + 2.0 * m, r.h + 2.0 * m), 40.0, ui::WHITE);
 }
 
-/// A key of an on-screen keyboard or a number pad.
-pub fn key(p: Painter, r: Rect, look: Look) {
-    let rad = 24.0;
-    if look.focused {
-        lens(p, r, rad);
-    } else {
-        ui::fill(p, r, rad, if look.on { ui::accent() } else { [1.0, 1.0, 1.0, 0.09] });
-    }
+pub const KEY_RAD: f32 = 24.0;
+
+/// The ground of a key of an on-screen keyboard or a number pad.
+pub fn key(p: Painter, r: Rect, on: bool) {
+    let rad = KEY_RAD;
+    ui::fill(p, r, rad, if on { ui::accent() } else { [1.0, 1.0, 1.0, 0.09] });
 }
