@@ -2078,9 +2078,6 @@ impl Screen<YtHost> for MenuScreen {
         if !self.side {
             glass::scrim(p, 0.42 * dim);
         }
-        if self.tab.is_some() {
-            super::browse::draw_lifted(p, f.measure);
-        }
         glass::panel(gp, gr, 44.0 * gs);
         ui::text_cut(inside, f.measure, &self.title, sheet.x + sheet.w / 2.0, sheet.y + 32.0, sheet.w - 96.0, 29, ui::WHITE, ui::ALIGN_CENTER, true);
         let rows: Vec<Row> = self
@@ -2100,6 +2097,10 @@ impl Screen<YtHost> for MenuScreen {
             c.draw(f);
         } else {
             self.list.stops(f, rows.len());
+        }
+        // Over the shade, and over the sheet that grows out of it.
+        if self.tab.is_some() {
+            super::browse::draw_lifted(p, f.measure);
         }
         super::common::toast(p, cx);
     }
