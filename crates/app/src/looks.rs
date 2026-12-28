@@ -146,6 +146,11 @@ pub fn on_page() -> On {
     On(GROUND.replace(Ground::Page))
 }
 
+/// A panel that is dark in every look, as over a video, wherever it is opened.
+pub fn on_video() -> On {
+    On(GROUND.replace(Ground::Video))
+}
+
 /// A picture, or a ground in the accent colour: colours are drawn as they are given.
 pub fn raw() -> On {
     On(GROUND.replace(Ground::Raw))
@@ -203,7 +208,7 @@ fn tones(t: Theme, g: Ground) -> Tones {
         (_, Ground::Raw) | (Theme::Glass | Theme::Ink | Theme::Aura, _) | (Theme::Daylight, Ground::Video) => PLAIN,
         (Theme::Daylight, _) => Tones {
             ink: PAPER_INK,
-            lift: 0.7,
+            lift: 0.55,
             lens: PAPER_INK,
             on_lens: [1.0; 3],
             value_on_lens: rgb(0xff9aa6),
@@ -212,7 +217,7 @@ fn tones(t: Theme, g: Ground) -> Tones {
         },
         (Theme::Arcade, g) => Tones {
             ink: if g == Ground::Bar { INDIGO } else { [1.0; 3] },
-            lift: 0.75,
+            lift: 0.6,
             lens: YELLOW,
             on_lens: INDIGO,
             value_on_lens: rgb(0x9a1030),
@@ -589,7 +594,8 @@ mod tests {
         for (t, b) in [(Theme::Daylight, PAPER), (Theme::Daylight, [1.0; 3]), (Theme::Arcade, INDIGO), (Theme::Arcade, INDIGO_SHEET), (Theme::Ink, [0.0; 3])] {
             let c = |ink: Ink| contrast(over(text_in(t, Ground::Page, ink), b), b);
             assert!(c(ui::DIM) >= 4.5, "{t:?} dim: {}", c(ui::DIM));
-            assert!(c(ui::FAINT) >= 2.9, "{t:?} faint: {}", c(ui::FAINT));
+            // (Ink is as strong as Glass.)
+            assert!(c(ui::FAINT) >= if t == Theme::Ink { 3.0 } else { 3.6 }, "{t:?} faint: {}", c(ui::FAINT));
             assert!(c(ui::TIME_LINK) >= 4.5, "{t:?} link: {}", c(ui::TIME_LINK));
         }
     }

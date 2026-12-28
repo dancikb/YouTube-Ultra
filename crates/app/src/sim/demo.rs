@@ -313,6 +313,27 @@ pub fn comments(reply: bool) -> yt_core::comments::CommentsPage {
     }
 }
 
+/// The live chat of a live demo video: one of each kind of message and author.
+pub fn chat() -> yt_core::live_chat::LiveChatPage {
+    use yt_core::live_chat::{ChatMessage, Kind, LiveChatPage, Role};
+    let rows = [
+        ("dee", "Good evening from a very rainy balcony", Role::Viewer, Kind::Text, None),
+        ("Lumen Lab", "Welcome, everyone. We start in five minutes.", Role::Owner, Kind::Text, None),
+        ("mira_k", "Please keep questions short so that we can take them all tonight.", Role::Moderator, Kind::Text, None),
+        ("tomasz", "Been here since the first stream", Role::Member, Kind::Text, None),
+        ("slowoven", "For the new microphone!", Role::Viewer, Kind::Paid { amount: "\u{20ac}5.00".into() }, Some(0xFF1DE9B6)),
+        ("kit.b", "Worth every cent", Role::Viewer, Kind::Paid { amount: "\u{20ac}20.00".into() }, Some(0xFFFFCA28)),
+        ("crumbshot", "", Role::Member, Kind::Membership { header: "Member for 6 months".into() }, None),
+    ];
+    let messages = (0..21)
+        .map(|i| {
+            let (author, text, role, kind, color) = rows[i % rows.len()].clone();
+            ChatMessage { id: format!("chat{i}"), author: author.into(), text: text.into(), kind, role, color, ..Default::default() }
+        })
+        .collect();
+    LiveChatPage { messages, continuation: Some("demo".into()), timeout_ms: Some(600_000), ..Default::default() }
+}
+
 /// A picture for a `demo:` address: a soft landscape in the hash's colours, a face for `face/`.
 pub fn picture(url: &str) -> Option<(u32, u32, Vec<u8>)> {
     let rest = url.strip_prefix("demo:")?;
