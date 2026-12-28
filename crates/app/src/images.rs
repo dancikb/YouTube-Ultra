@@ -185,8 +185,9 @@ fn fetch_one(http: &reqwest::blocking::Client, url: &str) -> Result<Decoded, Pos
     if url.contains("/sb/") {
         crate::ambient::note_sheet(url, w, h, &rgba);
     }
-    // Storyboard sheets are frame grids: keep full resolution so each frame stays sharp.
-    let (w, h, rgba) = if url.contains("/sb/") { (w, h, rgba) } else { downscale(w, h, rgba) };
+    // Storyboard sheets are frame grids: keep full resolution so each frame stays sharp. A
+    // channel's banner is asked for at the size it is drawn at.
+    let (w, h, rgba) = if url.contains("/sb/") || url.contains("-fcrop64=") { (w, h, rgba) } else { downscale(w, h, rgba) };
     Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() })
 }
 

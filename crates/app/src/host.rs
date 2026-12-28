@@ -562,7 +562,7 @@ enum Work {
     /// `undo`: a refused action's mark on screen to take back, with `account_epoch` when asked.
     Toast { msg: String, accounts_changed: bool, restored: bool, undo: Option<(u64, Undo)> },
     /// These three lead with `AppRig::account_epoch` when asked: another account's are dropped.
-    ChannelInfo(u64, String, Option<bool>),
+    ChannelInfo(u64, String, Option<bool>, Option<yt_core::model::ChannelHeader>),
     Playlists(u64, String, Vec<yt_core::actions::PlaylistOption>),
     /// DeArrow replacements: (video id, title, thumbnail url).
     Branding(Vec<(String, Option<String>, Option<String>)>),
@@ -2297,7 +2297,7 @@ impl AppRig {
                     self.show_library();
                     out.push((addr, YtMsg::Loaded(key)));
                 }
-                Work::Page { key, page, append, failed, .. } => {
+                Work::Page { key, mut page, append, failed, .. } => {
                     if let Some(e) = failed {
                         crate::log(&format!("feed {} failed: {e}", key.log_name()));
                         self.note_net_failure(&e, append, &key, addr.to);
@@ -2330,6 +2330,9 @@ impl AppRig {
                         let before = if append { self.store.cards(&key).len() } else { 0 };
                         if key == FeedKey::Section(Section::Home) && !append {
                             self.home_loaded = Some((self.now_ms, addr.to));
+                        }
+                        if let Some(h) = page.channel.take() {
+                            self.store.channel_headers.insert(h.id.clone(), h);
                         }
                         self.store.apply(&key, page, append);
                         crate::log(&format!("feed {}: {} cards", key.log_name(), self.store.cards(&key).len()));
@@ -2441,7 +2444,10 @@ impl AppRig {
                     }
                     out.push((addr, YtMsg::LiveChat));
                 }
-                Work::ChannelInfo(epoch, id, sub) => {
+                Work::ChannelInfo(epoch, id, sub, header) => {
+                    if let Some(h) = header {
+                        self.store.channel_headers.insert(id.clone(), h);
+                    }
                     if let Some(s) = sub.filter(|_| epoch == self.account_epoch) {
                         self.store.subscribed.insert(id, s);
                     }
@@ -4737,7 +4743,10 @@ impl Rig<YtHost> for AppRig {
                 let epoch = self.account_epoch;
                 self.spawn(from, "channel", move |s| {
                     let sub = with_session(s, |s| s.subscribe_info(&id)).ok().flatten().map(|i| i.subscribed);
-                    Work::ChannelInfo(epoch, id, sub)
+                    // The channel's lists bring its header along; a YouTube Kids profile's page
+                    // of it does not.
+                    let header = with_session(s, |s| if s.is_kids() { s.channel_header(&id) } else { Ok(None) }).ok().flatten();
+                    Work::ChannelInfo(epoch, id, sub, header)
                 });
             }
             YtFx::LoadPlaylists(v) => {

@@ -156,7 +156,28 @@ pub fn item(v: &Value) -> Option<Item> {
     if let Some(r) = v.get("videoRenderer") {
         return web_video(r);
     }
+    if let Some(s) = v.get("shortsLockupViewModel") {
+        return web_short(s);
+    }
     None
+}
+
+/// A Short on the Shorts tab of a channel's web page.
+fn web_short(s: &Value) -> Option<Item> {
+    let endpoint = endpoint(&s["onTap"]["innertubeCommand"])?;
+    let Endpoint::Watch { video_id, .. } = &endpoint else { return None };
+    let sources = &s["thumbnailViewModel"]["thumbnailViewModel"]["image"]["sources"];
+    // Of its pictures the one in the cards' own shape (405x608), when it is there.
+    let upright = sources.as_array().into_iter().flatten().find(|t| t["height"].as_u64() == Some(608)).and_then(|t| t["url"].as_str()).map(str::to_string);
+    Some(Item {
+        kind: ItemKind::Short,
+        id: video_id.clone(),
+        title: text(&s["overlayMetadata"]["primaryText"]).unwrap_or_default(),
+        lines: s["overlayMetadata"]["secondRow"]["metadataParts"].as_array().into_iter().flatten().filter_map(|p| text(&p["text"])).collect(),
+        thumbnail: upright.or_else(|| best_thumb(sources)),
+        endpoint: Some(endpoint),
+        ..Default::default()
+    })
 }
 
 /// A video as the web client still lists it in a channel's search.

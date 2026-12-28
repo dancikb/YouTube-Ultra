@@ -21,3 +21,5 @@
 - New: every account has its own settings, the guest too. All start with the settings you have now, and a backup keeps them all. Options that belong to the TV (picture quality, downloads, network, the settings PIN) are marked "All accounts"
 - New: with a settings PIN, switching away from an account with child mode or a watch limit asks for the PIN
 - Fixed: after picking another account in the drop-down, the page could keep showing the loading circle
+- Changed: channel pages have a new look, with the banner, the round profile picture, the name, handle, subscribers, number of videos and description, and tabs for Home, Videos, Shorts, Live and Playlists
+- Fixed: a playlist opened from a channel shows its name
