@@ -412,9 +412,6 @@ pub enum YtFx {
     PlayNext { video: yt_core::local_playlists::Video, add: bool, first: bool },
     /// Audio only on or off (the player's options): the playing video again from here.
     SetAudioOnly(bool),
-    /// "Clear voices" on or off (the player's options): the playing video again from here, when it
-    /// has such sound.
-    SetClearVoices(bool),
     /// The live chat panel opened on (video id, the chat's first continuation if known), or
     /// closed (None).
     LiveChat(Option<(String, Option<String>)>),
@@ -872,7 +869,6 @@ impl AppRig {
         }
         crate::textin::set_wanted(settings.tv_keyboard);
         yt_core::streams::set_fast_start(settings.fast_start);
-        crate::player::set_clear_voices(settings.clear_voices);
         crate::approved::sync(&settings);
         let store = Store::new(settings);
         let mut rig = AppRig {
@@ -1097,7 +1093,6 @@ impl AppRig {
         self.store.settings = Settings::load();
         crate::approved::sync(&self.store.settings);
         yt_core::streams::set_fast_start(self.store.settings.fast_start);
-        crate::player::set_clear_voices(self.store.settings.clear_voices);
         // A channel's own subtitle choice in force goes with the settings it was laid over.
         self.subs_global = None;
         self.store.local = yt_core::local_playlists::Store::load();
@@ -4186,14 +4181,15 @@ fn local_subscriptions(http: &reqwest::blocking::Client) -> anyhow::Result<yt_co
 
 /// The pages that need no account (RSS feeds, YouTube Kids' home): fetched without holding the
 /// session, whose lock a video about to start waits for. None: not one of them.
-fn load_public_page(session: &Mutex<Option<yt_core::session::Session>>, key: &FeedKey, first: bool) -> Option<anyhow::Result<yt_core::model::Page>> {
+fn load_public_page(session: &Mutex<Option<yt_core::session::Session>>, key: &FeedKey, continuation: Option<&str>) -> Option<anyhow::Result<yt_core::model::Page>> {
+    let first = continuation.is_none();
     let approved = crate::approved::in_force();
     if let (Some(list), FeedKey::Section(Section::Channels)) = (&approved, key) {
         return Some(Ok(crate::approved::channels_page(list)));
     }
-    let home = approved.is_some() && *key == FeedKey::Section(Section::Home);
+    let home = *key == FeedKey::Section(Section::Home) && (approved.is_some() && first || continuation.is_some_and(yt_core::channels_feed::is_token));
     let kids = *key == FeedKey::Section(Section::Kids);
-    if !kids && !(first && home) && !(first && matches!(key, FeedKey::Group(_) | FeedKey::Section(Section::Subscriptions | Section::Notifications))) {
+    if !kids && !home && !(first && matches!(key, FeedKey::Group(_) | FeedKey::Section(Section::Subscriptions | Section::Notifications))) {
         return None;
     }
     let (http, signed_in) = match with_session(session, |s| Ok((s.http.clone(), s.signed_in()))) {
@@ -4201,8 +4197,11 @@ fn load_public_page(session: &Mutex<Option<yt_core::session::Session>>, key: &Fe
         Err(e) => return Some(Err(e)),
     };
     match key {
-        // Approved channels only: their newest videos.
-        FeedKey::Section(Section::Home) => approved.map(|l| yt_core::notifications::rss_page(&http, &l.into_iter().map(|c| c.id).collect::<Vec<_>>())),
+        // Approved channels only: their videos, newest first. The session is taken for one list
+        // at a time.
+        FeedKey::Section(Section::Home) => Some(yt_core::channels_feed::page(&http, &approved.unwrap_or_default(), continuation, |id, c| {
+            with_session(session, |s| s.channel_videos(id, yt_core::channel_videos::Sort::Latest, c))
+        })),
         FeedKey::Section(Section::Kids) => Some(yt_core::kids::home(&http)),
         FeedKey::Group(id) => Some((|| {
             let store = yt_core::channel_groups::Store::load();
@@ -4226,7 +4225,7 @@ fn load_page(session: &Mutex<Option<yt_core::session::Session>>, epoch: u64, key
         let append = continuation.is_some();
         return Work::Page { epoch, key: key.clone(), page: crate::sim::demo::page(key, append), append, failed: None };
     }
-    let r = load_public_page(session, key, continuation.is_none()).unwrap_or_else(|| with_session(session, |s| match (&continuation, key) {
+    let r = load_public_page(session, key, continuation.as_deref()).unwrap_or_else(|| with_session(session, |s| match (&continuation, key) {
         // A YouTube Kids profile: the channel's page as YouTube Kids shows it (the sorted lists
         // come from the web client, unfiltered).
         (None, k) if k.channel_sort().is_some() && s.is_kids() => s.browse(k.channel_id().unwrap_or_default(), None),
@@ -4471,19 +4470,6 @@ impl Rig<YtHost> for AppRig {
                     self.start_video(from, v, playlist);
                 }
             }
-            YtFx::SetClearVoices(on) => {
-                self.store.settings.clear_voices = on;
-                self.save_settings();
-                crate::player::set_clear_voices(on);
-                let (v, offered) = (self.player_view.video_id.clone(), self.player_view.voice_boost);
-                let label = if on && !v.is_empty() && !offered { crate::i18n::tr("YouTube has no clear voices for this video").to_string() } else { format!("{}: {}", crate::i18n::tr("Clear voices"), crate::i18n::tr(if on { "On" } else { "Off" })) };
-                self.store.toast(label, self.now_ms);
-                if !v.is_empty() && offered {
-                    self.restart_here(&v);
-                    let playlist = self.current_playlist.clone();
-                    self.start_video(from, v, playlist);
-                }
-            }
             YtFx::SetZoom(z) => {
                 if self.player.can_zoom() {
                     self.player.set_zoom(z);
@@ -4609,7 +4595,6 @@ impl Rig<YtHost> for AppRig {
                     self.clear_feeds();
                 }
                 yt_core::streams::set_fast_start(self.store.settings.fast_start);
-        crate::player::set_clear_voices(self.store.settings.clear_voices);
                 // "The TV Home row shows" changed: the cards on the TV's home are the old feed's
                 // still; they go and the new feed's come at once (the next frame tick publishes).
                 if self.store.settings.home_row_source != home_row_source {

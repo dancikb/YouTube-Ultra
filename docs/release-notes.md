@@ -10,3 +10,4 @@
 - New setting: "Hide the guest in the account switcher", off by default
 - New: Left closes the player's chapter list too, as Back does
 - Changed: the setting for switching accounts with one press now says that holding OK opens the list
+- Fixed: with "Approved channels only", Home goes on past the newest videos, also with a single approved channel

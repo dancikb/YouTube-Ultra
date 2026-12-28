@@ -71,7 +71,6 @@ impl Player {
                         s.duration_ms = resolved.length_secs * 1000;
                         s.paid_promotion = resolved.raw.get("paidContentOverlay").is_some();
                         s.was_live = crate::player::was_live(&resolved);
-                        s.voice_boost = resolved.has_voice_boost();
                         s.age_restricted = resolved.age_restricted;
                         s.video_id = video_id.clone();
                         s.channel_id = resolved.channel_id.clone();
