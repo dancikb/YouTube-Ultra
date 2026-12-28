@@ -1,1 +1,4 @@
 - New: a video you come back to shows at once where it will go on: the knob already stands there on the seek bar with its time, and a light runs along the bar to it while the video loads. "Motion" sets how much of it moves
+- New: move a tab right in the bar. Hold OK on it, carry it with Left and Right, and press OK to drop it; Back puts it back where it was
+- New: carry a tab past More to put it away, and "Undo the last move" in the menu of any tab takes the last move back
+- New: pinned channels and playlists can stand anywhere among the tabs
