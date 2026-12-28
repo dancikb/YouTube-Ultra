@@ -234,7 +234,7 @@ pub fn leave(st: &crate::host::PlayerView) {
 
 fn frame_of(st: &crate::host::PlayerView) -> Option<yt_core::storyboard::Frame> {
     let level = yt_core::storyboard::best_level(&st.extras.levels, 320)?;
-    (st.duration_ms > 0 && !st.live).then(|| yt_core::storyboard::frame_at(level, st.position_ms, st.duration_ms))
+    (st.duration_ms > 0 && !st.live).then(|| yt_core::storyboard::frame_at(level, st.shown_ms(), st.duration_ms))
 }
 
 /// Main thread, every loop pass, after the input was handled and before the frame is drawn.

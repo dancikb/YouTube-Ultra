@@ -47,6 +47,7 @@ impl LogicalState for State {
 }
 
 pub(crate) mod hud;
+mod seek_line;
 
 pub struct PlayerScreen {
     entry: EntryId,
@@ -99,6 +100,8 @@ pub struct PlayerScreen {
     back_swallow_up: bool,
     /// The buttons as drawn last frame, for the pointer (none while they are hidden).
     cells: Vec<hud::Cell>,
+    /// The seek bar's played stretch, on its way to where a resuming video goes on.
+    seek_line: seek_line::SeekLine,
     /// The last focused button of the row above the seek bar: Up from the bar goes back to it.
     osd_mem: Option<usize>,
     /// The button whose menu or page is open over the player: focused again when it closes
@@ -143,6 +146,7 @@ impl PlayerScreen {
             back_armed: None,
             back_swallow_up: false,
             cells: Vec::new(),
+            seek_line: Default::default(),
             osd_mem: None,
             osd_back: None,
             compact: false,
@@ -197,7 +201,7 @@ impl PlayerScreen {
         let st = cx.views.player;
         if cx.views.store.settings.seek_confirm && !st.live && st.duration_ms > 0 {
             // "Confirm seeking with OK": the target moves on the bar; OK jumps there.
-            let from = self.seek_target.unwrap_or(st.position_ms) as i64;
+            let from = self.seek_target.unwrap_or(st.shown_ms()) as i64;
             self.seek_target = Some((from + dir * step).clamp(0, st.duration_ms as i64) as u64);
             self.preview_until = u32::MAX;
             self.show_hud(cx, fx);
@@ -248,7 +252,7 @@ impl PlayerScreen {
                 let Some(w) = st.extras.watch.as_ref().filter(|w| !w.chapters.is_empty()) else {
                     return self.seek(dir as i64, cx, fx);
                 };
-                let pos = st.position_ms;
+                let pos = st.shown_ms();
                 let at = yt_core::watch::chapter_at(&w.chapters, pos).unwrap_or(0);
                 let to = if dir > 0 {
                     w.chapters.get(at + 1).map(|c| c.start_ms)
@@ -1670,10 +1674,10 @@ fn digit_key(sym: u32, wcode: u32) -> Option<u64> {
 /// wall-clock time the video ends at the current speed; `None` when off (or live / finished).
 pub fn ending_text(st: &crate::host::PlayerView, s: &crate::settings::Settings) -> Option<String> {
     use crate::settings::ControlsTime;
-    if st.live || st.duration_ms <= st.position_ms {
+    if st.live || st.duration_ms <= st.shown_ms() {
         return None;
     }
-    let left = st.duration_ms - st.position_ms;
+    let left = st.duration_ms - st.shown_ms();
     match s.controls_time {
         ControlsTime::Off => None,
         ControlsTime::Remaining => Some(crate::i18n::tr("{} left").replace("{}", &ui::fmt_time(left))),

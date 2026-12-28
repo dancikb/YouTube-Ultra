@@ -44,8 +44,32 @@ impl Player {
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let (status, generation) = (self.status.clone(), self.generation.clone());
         if super::demo::on() {
-            super::demo::play(&mut status.lock().unwrap(), &video_id, start_ms.unwrap_or(0));
-            let _ = plx_base::task::spawn("simclock", move || clock(&status, &generation, gen));
+            let load_ms = std::env::var("YTNATIVE_SIM_LOAD").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            if load_ms > 0 {
+                status.lock().unwrap().video_id = video_id.clone();
+            } else {
+                super::demo::play(&mut status.lock().unwrap(), &video_id, start_ms.unwrap_or(0));
+            }
+            let _ = plx_base::task::spawn("simclock", move || {
+                if load_ms > 0 {
+                    // `YTNATIVE_SIM_LOAD=3000`: as on a slow connection, looked up for a third of
+                    // this time and loaded for the rest.
+                    for (ms, phase) in [(load_ms / 3, Phase::Loading), (load_ms - load_ms / 3, Phase::Playing)] {
+                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                        let mut s = status.lock().unwrap();
+                        if generation.load(Ordering::SeqCst) != gen {
+                            return;
+                        }
+                        if phase == Phase::Loading {
+                            super::demo::play(&mut s, &video_id, start_ms.unwrap_or(0));
+                        }
+                        s.phase = phase;
+                        drop(s);
+                        plx_machine::present::wake_from_worker();
+                    }
+                }
+                clock(&status, &generation, gen)
+            });
             return;
         }
         let max_h = prefs.max_height;
@@ -134,7 +158,7 @@ impl Player {
     }
 
     pub fn seek_to(&mut self, to_ms: u64) {
-        let pos = self.status.lock().unwrap().position_ms as i64;
+        let pos = self.status.lock().unwrap().shown_ms() as i64;
         self.seek_by(to_ms as i64 - pos);
     }
 
