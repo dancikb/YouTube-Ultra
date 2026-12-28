@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.3.3"
+version = "1.3.0"
 dependencies = [
  "addr2line",
  "anyhow",
@@ -2253,7 +2253,7 @@ dependencies = [
 
 [[package]]
 name = "yt-core"
-version = "1.3.3"
+version = "1.3.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "ytcli"
-version = "1.3.3"
+version = "1.3.0"
 dependencies = [
  "anyhow",
  "regex",
@@ -2283,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "ytnative-app"
-version = "1.3.3"
+version = "1.3.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "ytnative-tv"
-version = "1.3.3"
+version = "1.3.0"
 dependencies = [
  "libc",
 ]
