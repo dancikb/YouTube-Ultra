@@ -22,3 +22,7 @@
 - New: Settings are tidied up. Twelve categories in place of eleven, each option with its icon; long runs of options are in groups that open in place, and an option that needs another one stands under it and shows only while that one is on. Search settings still finds all of them
 - Changed in Settings: Picture & sound and Accounts & child mode are categories of their own, the tabs are in Home & tabs, and the screen, network, backups and updates are in TV & app. What you had set stays as it was
 - Changed in Settings: lists of values always read in the same order, Up on the first row goes to the last, and signing out, restoring a backup, clearing the search history and the resets ask first
+- Faster: pictures on screen load first, open almost twice as fast, and are there at once when you scroll back. The app also rests while nothing on the screen moves
+- Fixed: "Up next" waits while another app is in front, instead of starting the next video where you can't see it
+- Fixed: "OK to go back" no longer shows after a skip that ends the video
+- Fixed: Back from Edit screen stays at the row you were at, and a long title or description in the video info no longer runs into the chapters
