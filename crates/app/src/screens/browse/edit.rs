@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::layout::Layout;
+use crate::looks;
 use plx_machine::machine::{Edge as Press, InputEvent, InputKind, Key};
 use plx_machine::present::Provenance;
 
@@ -54,18 +55,40 @@ impl Piece {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tool {
+    Look,
     Motion,
     Undo,
     StartOver,
     Done,
 }
 
-const TOOLS: [(Tool, &str, icon::Kind); 4] = [
+const TOOLS: [(Tool, &str, icon::Kind); 5] = [
+    (Tool::Look, "Look", icon::Kind::Palette),
     (Tool::Motion, "Motion", icon::Kind::Gauge),
     (Tool::Undo, "Undo", icon::Kind::Undo),
     (Tool::StartOver, "Start over", icon::Kind::Repeat),
     (Tool::Done, "Done", icon::Kind::Check),
 ];
+
+impl Tool {
+    /// What it offers to choose from, by the settings' names, with the one in force.
+    fn choices(self, s: &crate::settings::Settings) -> (&'static [&'static str], usize) {
+        let (names, now) = match self {
+            Tool::Look => (looks::LOOKS, s.look.as_str()),
+            Tool::Motion => (motion::LEVELS, s.motion.as_str()),
+            _ => return (&[], 0),
+        };
+        (names, names.iter().position(|n| *n == now).unwrap_or(0))
+    }
+
+    fn name_of(self, choice: &'static str) -> &'static str {
+        if self == Tool::Look { looks::label(choice) } else { choice }
+    }
+
+    fn piece(self) -> Piece {
+        Piece::Tool(TOOLS.iter().position(|t| t.0 == self).unwrap_or(0))
+    }
+}
 
 /// What is picked up.
 #[derive(Clone, PartialEq, Debug)]
@@ -114,6 +137,14 @@ fn shrunk(edge: Edge) -> [f32; 3] {
         Edge::Left => [0.80, 262.0, 60.0],
         Edge::Right => [0.80, 122.0, 60.0],
     }
+}
+
+/// The zoom that puts a page at `[scale, x, y]`: about the one point that stays where it is, since
+/// shelves take a painter's own translation back out. (A page that only moves is taken a hair
+/// smaller, so there is such a point.)
+fn about([s, x, y]: [f32; 3]) -> plx_gfx::gfx::Zoom {
+    let s = if (s - 1.0).abs() < 0.002 { 0.998 } else { s };
+    plx_gfx::gfx::Zoom { s, ox: x / (1.0 - s), oy: y / (1.0 - s) }
 }
 
 /// The strip of tools and the line over it: at the foot of the screen, or at its top when the bar
@@ -363,12 +394,11 @@ impl BrowseScreen {
         let rows = self.edit_rows(cx);
         let s = &cx.views.store.settings;
         let Some(e) = &mut self.edit else { return };
-        if e.pick.take().is_some() {
+        if let Some(tool) = e.pick.take() {
             if let Some(before) = e.before.take() {
                 self.edit_try(fx, move |s| layout::changed(s, before));
             }
-            let motion = TOOLS.iter().position(|t| t.0 == Tool::Motion).unwrap_or(0);
-            return self.edit_go(Piece::Tool(motion), cx, fx);
+            return self.edit_go(tool.piece(), cx, fx);
         }
         if e.held.is_some() {
             return self.edit_drop(cx, fx);
@@ -407,10 +437,10 @@ impl BrowseScreen {
                 e.before = Some(Layout::of(s));
             }
             Piece::Tool(i) => match TOOLS[i.min(TOOLS.len() - 1)].0 {
-                Tool::Motion => {
-                    e.pick = Some(Tool::Motion);
+                tool @ (Tool::Look | Tool::Motion) => {
+                    e.pick = Some(tool);
                     e.before = Some(Layout::of(s));
-                    let at = motion::LEVELS.iter().position(|l| *l == s.motion).unwrap_or(0);
+                    let at = tool.choices(s).1;
                     return self.edit_go(Piece::Choice(at), cx, fx);
                 }
                 Tool::Undo => {
@@ -460,7 +490,7 @@ impl BrowseScreen {
     fn edit_put_back(&mut self, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         let Some(e) = &mut self.edit else { return };
         let Some(before) = e.before.take() else { return };
-        let picked = e.pick.take().is_some();
+        let picked = e.pick.take();
         let held = e.held.take();
         // (A tab or a button is found again where it was: `on`.)
         self.carry = None;
@@ -473,8 +503,8 @@ impl BrowseScreen {
                 e.last_row = r;
             }
         }
-        if picked {
-            e.at = Piece::Tool(TOOLS.iter().position(|t| t.0 == Tool::Motion).unwrap_or(0));
+        if let Some(tool) = picked {
+            e.at = tool.piece();
         }
         self.focus_req.set(Some(e.at.elem()));
         self.sliding = true;
@@ -549,9 +579,10 @@ impl BrowseScreen {
                 match (dir, key, edge) {
                     (Some(d), _, Press::Down | Press::Repeat) if real => {
                         let e = self.edit.as_ref()?;
-                        if e.pick.is_some() {
+                        if let Some(tool) = e.pick {
+                            let n = tool.choices(&cx.views.store.settings).0.len();
                             if let (Piece::Choice(i), Dir::Left | Dir::Right) = (e.at, d) {
-                                let to = if d == Dir::Left { i.checked_sub(1) } else { Some(i + 1).filter(|i| *i < motion::LEVELS.len()) };
+                                let to = if d == Dir::Left { i.checked_sub(1) } else { Some(i + 1).filter(|i| *i < n) };
                                 if let Some(to) = to {
                                     self.edit_choose(to, cx, fx);
                                 }
@@ -616,8 +647,9 @@ impl BrowseScreen {
     }
 
     fn edit_choose(&mut self, to: usize, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
-        let level = motion::LEVELS[to.min(motion::LEVELS.len() - 1)];
-        self.edit_try(fx, move |s| s.motion = level.into());
+        let Some(tool) = self.edit.as_ref().and_then(|e| e.pick) else { return };
+        let Some(name) = tool.choices(&cx.views.store.settings).0.get(to).copied() else { return };
+        self.edit_try(fx, move |s| *(if tool == Tool::Look { &mut s.look } else { &mut s.motion }) = name.into());
         self.edit_go(Piece::Choice(to), cx, fx);
     }
 
@@ -676,9 +708,7 @@ impl BrowseScreen {
             self.page_way = motion::Follow::from([s * r, x + s * (old.left - new.left * r), y + s * (old.rows_top - new.rows_top * r)]);
         }
         self.page_at = self.page_way.step(goal, 0.0005, false);
-        // (Its corner is on whole pixels at rest: half a pixel is not worth another frame.)
-        let [s, x, y] = self.page_at;
-        if self.page_at == [1.0, 0.0, 0.0] { p } else { p.translate(x, y).zoomed(plx_gfx::gfx::Zoom { s, ox: 0.0, oy: 0.0 }) }
+        if self.page_at == [1.0, 0.0, 0.0] { p } else { p.zoomed(about(self.page_at)) }
     }
 
     /// The rows while they are edited, with the frame of the one under the arrows.
@@ -703,7 +733,10 @@ impl BrowseScreen {
         if let Some(r) = lens {
             let r = Rect::new(r.x, r.y - scroll, r.w, r.h);
             ui::fill(p, Rect::new(r.x - 5.0, r.y - 5.0, r.w + 10.0, r.h + 10.0), 35.0, ui::WHITE);
-            ui::fill(p, r, 30.0, ui::bg_under(p, r));
+            {
+                let _raw = looks::raw();
+                ui::fill(p, r, 30.0, ui::bg_under(p, r));
+            }
             ui::fill(p, r, 30.0, [1.0, 1.0, 1.0, if held { 0.20 } else { 0.07 }]);
         }
         // A frame of its own: no card on it can be pressed.
@@ -799,15 +832,19 @@ impl BrowseScreen {
                     r
                 })
                 .collect();
-            let choices: Vec<(Rect, &str)> = if e.pick.is_some() {
-                let names = motion::LEVELS.map_names();
-                let widths: Vec<f32> = names.iter().map(|n| glass::pill_w(m, false, crate::i18n::tr(n))).collect();
+            // (A look shows itself in a round sample before its name.)
+            const SAMPLE: f32 = 34.0;
+            let choices: Vec<(Rect, &'static str)> = if let Some(tool) = e.pick {
+                let names = tool.choices(s).0;
+                let more = if tool == Tool::Look { SAMPLE + 6.0 } else { 0.0 };
+                let widths: Vec<f32> = names.iter().map(|n| glass::pill_w(m, false, crate::i18n::tr(tool.name_of(n))) + more).collect();
                 let w = widths.iter().sum::<f32>() + 16.0;
                 let cy = if edge == Edge::Bottom { y + STRIP_H + 14.0 } else { y - STRIP_H - 14.0 };
                 glass::panel(p, Rect::new(960.0 - w / 2.0, cy, w, STRIP_H), STRIP_H / 2.0);
                 let mut x = 960.0 - w / 2.0 + 8.0;
                 names
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .zip(widths)
                     .map(|(n, w)| {
                         let r = Rect::new(x, cy + 8.0, w, STRIP_H - 16.0);
@@ -836,7 +873,13 @@ impl BrowseScreen {
             }
             for (i, (r, name)) in choices.iter().enumerate() {
                 let look = Look { focused: motion::under(lens, *r), ..Default::default() };
-                glass::pill(p, m, *r, None, crate::i18n::tr(name), look, false);
+                let tool = e.pick.unwrap_or(Tool::Motion);
+                let mut words = *r;
+                if tool == Tool::Look {
+                    looks::swatch(p, name, Rect::new(r.x + 16.0, r.y + (r.h - SAMPLE) / 2.0, SAMPLE, SAMPLE));
+                    words = Rect::new(r.x + SAMPLE + 6.0, r.y, r.w - SAMPLE - 6.0, r.h);
+                }
+                glass::pill(p, m, words, None, crate::i18n::tr(tool.name_of(name)), look, false);
                 ui::stop(f, key(Piece::Choice(i)), *r, Rect::FULL);
             }
         }
@@ -860,17 +903,6 @@ fn e_near_end(at: Piece, rows: usize) -> bool {
     matches!(at, Piece::Row(r) if r + 3 >= rows)
 }
 
-/// The words for a list of settings' names.
-trait Names {
-    fn map_names(&self) -> Vec<&'static str>;
-}
-
-impl Names for &[&'static str] {
-    fn map_names(&self) -> Vec<&'static str> {
-        self.to_vec()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -882,6 +914,14 @@ mod tests {
         }
         assert_eq!(Piece::of(NAV_BASE + 3), None);
         assert_eq!(Piece::of(12), None);
+    }
+
+    #[test]
+    fn a_page_stands_where_it_is_put() {
+        for at in [[0.88, 115.0, 26.0], [1.05, -90.0, 40.0], [1.0, 0.0, 94.0]] {
+            let r = about(at).map(Rect::new(0.0, 0.0, 1000.0, 1000.0));
+            assert!((r.x - at[1]).abs() < 0.1 && (r.y - at[2]).abs() < 0.1 && (r.w - 1000.0 * at[0]).abs() < 2.1, "{r:?}");
+        }
     }
 
     #[test]

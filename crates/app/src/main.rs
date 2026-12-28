@@ -36,6 +36,7 @@ mod relaunch;
 mod saver;
 #[cfg(not(feature = "sim"))]
 mod voice;
+mod looks;
 mod lounge;
 mod motion;
 mod net;
@@ -1201,6 +1202,7 @@ fn main() {
                 // the window gets its own hole below.
                 let video = (rig.player.active() && !rig.mini.on && matches!(top, Some("player" | "menu" | "comments" | "info" | "chapters")))
                     || d.top_screen().map(|s| s.render()) == Some(plx_ui::screen::RenderStrategy::VideoPlane);
+                looks::begin_frame(video);
                 // A switched-off screen: black, also what one player fades through into the next.
                 let dark = top == Some("player") && screens::player::dark();
                 ui::ground_black(dark);
@@ -1374,6 +1376,7 @@ fn mini_draw(rig: &AppRig) {
     if !m.on {
         return;
     }
+    let _raw = looks::raw();
     let p = plx_ui::Painter::root();
     let [x, y, w, h] = m.now;
     if m.scrim > 0.0 {

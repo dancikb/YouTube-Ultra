@@ -171,7 +171,7 @@ impl Screen<YtHost> for ShareScreen {
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
         let m = f.measure;
-        ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.92]);
+        crate::looks::cover(p, 0.92);
         ui::text(p, if self.report.is_some() { "Report as AI channel" } else { "Share" }, 960.0, 70.0, 48, ui::WHITE, ui::ALIGN_CENTER, true);
         ui::text_cut(p, m, &self.title, 960.0, 150.0, 1500.0, 30, ui::DIM, ui::ALIGN_CENTER, false);
         if let Some(qr) = &self.qr {

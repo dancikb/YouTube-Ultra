@@ -327,7 +327,7 @@ impl FeedScreen {
             let art = src.cards.iter().find(|c| !c.thumb.is_empty()).map(|c| plx_ui::tex::resolve_wh_on(0, &c.thumb, 480, 270, false).0).unwrap_or(0);
             let r = Rect::new(LEFT, 64.0 + dy, 352.0, 198.0);
             if art != 0 {
-                p.tex_uv(art, [0.0, 0.0, 1.0, 1.0], r, 24.0, ui::dimmed(ui::WHITE));
+                p.tex_uv(art, [0.0, 0.0, 1.0, 1.0], r, crate::looks::rad(24.0), ui::dimmed(ui::WHITE));
             } else {
                 ui::fill(p, r, 24.0, [0.13, 0.13, 0.14, 1.0]);
             }
@@ -355,19 +355,19 @@ impl FeedScreen {
         let r = at(BANNER);
         if banner.0 != 0 {
             // Filled, its middle kept, should its shape differ.
-            p.tex_uv(banner.0, r.cover_uv(banner.1, banner.2, plx_ui::Crop::Centre), r, BANNER_RAD, ui::dimmed(ui::WHITE));
+            p.tex_uv(banner.0, r.cover_uv(banner.1, banner.2, plx_ui::Crop::Centre), r, crate::looks::rad(BANNER_RAD), ui::dimmed(ui::WHITE));
         } else {
             ui::fill(p, r, BANNER_RAD, [0.13, 0.13, 0.14, 1.0]);
             // A channel without one: the colour of its picture's ground, a few pixels stretched.
             if face != 0 && head.is_some_and(|h| h.banner.is_none()) {
-                p.tex_uv(face, [0.485, 0.12, 0.03, 0.005], r, BANNER_RAD, ui::dimmed([0.62, 0.62, 0.62, 1.0]));
+                p.tex_uv(face, [0.485, 0.12, 0.03, 0.005], r, crate::looks::rad(BANNER_RAD), ui::dimmed([0.62, 0.62, 0.62, 1.0]));
             }
         }
         let r = at(FACE);
         let rim = 8.0;
         ui::fill(p, Rect::new(r.x - rim, r.y - rim, r.w + 2.0 * rim, r.h + 2.0 * rim), r.w / 2.0 + rim, ui::bg_under(p, r));
         if face != 0 {
-            p.tex_uv(face, [0.0, 0.0, 1.0, 1.0], r, r.w / 2.0, ui::dimmed(ui::WHITE));
+            p.tex_uv(face, [0.0, 0.0, 1.0, 1.0], r, crate::looks::rad(r.w / 2.0), ui::dimmed(ui::WHITE));
         } else {
             ui::fill(p, r, r.w / 2.0, [0.24, 0.24, 0.26, 1.0]);
             let s = 84.0;
@@ -396,6 +396,7 @@ impl FeedScreen {
         let buttons = self.buttons(cx);
         for b in buttons.iter().filter(|b| !b.tab) {
             if b.accent {
+                let _raw = crate::looks::raw();
                 ui::fill(p, b.rect, b.rect.h / 2.0, ui::accent());
             } else {
                 glass::pill_ground(p, b.rect, b.look, b.prominent);
@@ -421,6 +422,7 @@ impl FeedScreen {
                 let ink = if b.look.focused { glass::LENS_INK } else if b.look.on { ui::WHITE } else { ui::DIM };
                 ui::text_raw(p, &b.label, r.x + 26.0, r.y + 10.0, TAB_TEXT, ink, ui::ALIGN_LEFT, true);
             } else if b.accent && !b.look.focused {
+                let _raw = crate::looks::raw();
                 ui::text_raw(p, &b.label, b.rect.x + b.rect.w / 2.0, b.rect.y + 11.0, 25, ui::WHITE, ui::ALIGN_CENTER, true);
             } else {
                 glass::pill(p, f.measure, b.rect, b.icon, &b.label, b.look, b.prominent);
@@ -795,7 +797,7 @@ impl Screen<YtHost> for FeedScreen {
             if tex != 0 && y > -620.0 {
                 let r = Rect::new(0.0, y, 1920.0, 620.0);
                 p.tex_uv(tex, [0.485, 0.30, 0.515, 0.33], r, 0.0, ui::dimmed([0.62, 0.62, 0.62, 1.0]));
-                ui::bg_veil(p, r, 0.30, 1.0);
+                ui::bg_veil(p, r, crate::looks::wash(0.30), 1.0);
             }
         }
         if src.cards.is_empty() {

@@ -4,6 +4,7 @@
 //! slim strip of icons, which opens over the page and says its names while the focus is on it.
 
 use super::*;
+use crate::looks;
 
 /// The bar's distance from its edge, its thickness, and the cells in it.
 const INSET: f32 = 26.0;
@@ -95,6 +96,7 @@ fn inward(edge: Edge, by: f32) -> (f32, f32) {
 
 impl Lifted {
     fn draw(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure) {
+        let _on = looks::on_bar();
         let (r, k) = (self.r, self.k);
         let (dx, dy) = inward(layout::edge(), LIFT_DROP * k);
         let p = p.translate(dx, dy);
@@ -224,7 +226,7 @@ impl BrowseScreen {
         let mut cells = Vec::with_capacity(items.len());
         if edge.upright() {
             // The names' width, whether they show or not: the strip glides to it.
-            let open_w = (0..lead + n_tabs).filter(|i| items[*i] != NavItem::Search).map(word_w).fold(CELL, f32::max);
+            let open_w = (0..lead + n_tabs).map(word_w).fold(CELL, f32::max);
             let w = CELL + (open_w - CELL) * self.open_k;
             let x = |w: f32| if edge == Edge::Left { INSET + PAD } else { 1920.0 - INSET - PAD - w };
             let (bh, step) = (run(n_buttons), CELL + GAP);
@@ -281,6 +283,7 @@ impl BrowseScreen {
 
     /// The small popup beside the "What's new" button (at `cell`).
     fn draw_news(&self, f: &mut DrawFrame<'_, '_, YtHost>, cell: Rect, a: f32, key: FocusKey<u32>, focused: bool) {
+        let _off = looks::on_page();
         let p = f.painter.alpha(a);
         let title = crate::i18n::tr("Updated to version {}").replace("{}", crate::update::current_version());
         let more = crate::i18n::tr("See what's new");
@@ -352,6 +355,7 @@ impl BrowseScreen {
         let mut bar = self.bar(&items, cx);
         self.slide_bar(&items, &mut bar);
         let off = self.off_bar(&items);
+        let on_bar = looks::on_bar();
         let pill = if self.flight.is_some() && Flight::plain() { glass::plain } else { glass::panel };
         pill(p, bar.tabs, THICK / 2.0);
         pill(p, bar.buttons, THICK / 2.0);
@@ -462,7 +466,8 @@ impl BrowseScreen {
                 continue;
             }
             let p = if away(i) && !look.focused { p.alpha(0.45) } else { p };
-            if *item == NavItem::Grip {
+            // (Down a side it has its name on it.)
+            if *item == NavItem::Grip || *item == NavItem::Search && bar.upright() {
                 tab_face(p, f.measure, r, kind, &self.tab_label(item, cx), look.ink(), look.ink());
                 continue;
             }
@@ -471,7 +476,7 @@ impl BrowseScreen {
             let tex = face.map_or(0, |url| plx_ui::tex::resolve_wh_on(0, url, 0, 0, false).0);
             if tex != 0 {
                 let d = CELL - 18.0;
-                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], Rect::new(r.x + (r.w - d) / 2.0, r.y + (r.h - d) / 2.0, d, d), d / 2.0, ui::dimmed(ui::WHITE));
+                p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], Rect::new(r.x + (r.w - d) / 2.0, r.y + (r.h - d) / 2.0, d, d), looks::rad(d / 2.0), ui::dimmed(ui::WHITE));
             } else {
                 let s = TAB_ICON;
                 icon::draw(p, kind, Rect::new(r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, s), look.ink(), false);
@@ -486,6 +491,7 @@ impl BrowseScreen {
             }
             // A round button says its name beside the bar while it has the focus.
             if focus == Some(i) {
+                let _off = looks::on_page();
                 let name = self.button_name(item, cx);
                 let tip = note_at(r, ui::text_width(f.measure, &name, 21, true) + 36.0, 40.0, 10.0);
                 glass::panel(p, tip, 20.0);
@@ -497,6 +503,7 @@ impl BrowseScreen {
             l.draw(p, f.measure);
         }
         LIFTED.with(|l| l.replace(lifted));
+        drop(on_bar);
         if let Some(c) = self.carry.as_ref().filter(|_| self.edit.is_none()) {
             let hint = match (bar.edge.upright(), c.away()) {
                 (false, true) => "OK puts it away under More. Left brings it back.",

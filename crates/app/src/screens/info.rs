@@ -271,7 +271,7 @@ impl Screen<YtHost> for InfoScreen {
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, YtHost>) {
         let p = f.painter;
         let cx = f.cx;
-        ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.90]);
+        crate::looks::cover(p, 0.90);
         if self.video.is_none() || !self.chapters(cx).is_empty() {
             crate::glass::panel(p, Rect::new(1150.0, 110.0, 720.0, 930.0), 40.0);
         }

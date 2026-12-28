@@ -28,8 +28,9 @@ const ACCENTS: [[f32; 4]; 5] = [
     [1.0, 0.55, 0.1, 1.0],
 ];
 
+/// The accent colour, as it reads on the look in use (as it is in `looks::raw`).
 pub fn accent() -> [f32; 4] {
-    ACCENTS[ACCENT_IDX.load(std::sync::atomic::Ordering::Relaxed) as usize % ACCENTS.len()]
+    crate::looks::accent(ACCENTS[ACCENT_IDX.load(std::sync::atomic::Ordering::Relaxed) as usize % ACCENTS.len()])
 }
 
 static CARD_COLS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(4);
@@ -118,6 +119,10 @@ thread_local! {
 fn whole(p: Painter, r: Rect) -> Rect {
     // The translate only: `to_screen().0` also carries a painter's pop scale.
     let s = p.to_screen(r).1;
+    // (A page drawn smaller has no whole pixels to keep to.)
+    if (s.w - r.w).abs() > 0.01 {
+        return r;
+    }
     let (dx, dy) = (s.x - r.x, s.y - r.y);
     let snap = plx_gfx::gfx::snap;
     let (x0, y0) = (snap(s.x), snap(s.y));
@@ -167,6 +172,9 @@ pub fn draw_focused_caption(p: Painter, m: &dyn plx_machine::machine::Measure, _
         return;
     }
     let p = p.alpha(a);
+    // (It was noted where it is on the screen: on a page drawn smaller, back to that page's.)
+    let one = p.to_screen(Rect::new(0.0, 0.0, 1.0, 1.0)).1;
+    let r = if one.w == 1.0 { r } else { Rect::new((r.x - one.x) / one.w, (r.y - one.y) / one.w, r.w / one.w, r.h / one.w) };
     let r = whole(p, r);
     const SIZE: i32 = 24;
     let (ix, iy, w) = (r.x, r.y + r.h + CAPTION_GAP, r.w);
@@ -558,14 +566,15 @@ thread_local! {
     static BACKGROUND: std::cell::Cell<(f32, f32, f32)> = const { std::cell::Cell::new((0.0, 0.0, 0.0)) };
 }
 
-/// The background by its name, for this frame.
+/// The background for this frame: the viewer's own by its name, unless the look brings one.
 pub fn set_background(name: &str, now_ms: u32) {
     let i = BACKGROUNDS.iter().position(|b| b.0 == name).unwrap_or(0);
-    let c = if BACKGROUNDS[i].0 == AURA {
+    let (flat, aura) = crate::looks::background(BACKGROUNDS[i].1.into(), BACKGROUNDS[i].0 == AURA);
+    let c = if aura {
         crate::aura::step(now_ms)
     } else {
         crate::aura::off();
-        BACKGROUNDS[i].1
+        flat.into()
     };
     BACKGROUND.set(c);
     plx_gfx::gfx::tokens::set_clear_black(c == (0.0, 0.0, 0.0));
@@ -644,6 +653,7 @@ pub fn subtitle_colour_named(name: &str) -> Option<[f32; 4]> {
 
 /// A colour sample: a filled dot with a faint ring, so a dark colour still shows on the panel.
 pub fn swatch(p: Painter, x: f32, cy: f32, d: f32, c: [f32; 4]) {
+    let _raw = crate::looks::raw();
     fill(p, Rect::new(x - 2.0, cy - d / 2.0 - 2.0, d + 4.0, d + 4.0), d / 2.0 + 2.0, [1.0, 1.0, 1.0, 0.5]);
     fill(p, Rect::new(x, cy - d / 2.0, d, d), d / 2.0, c);
 }
@@ -694,6 +704,11 @@ pub(crate) fn dimmed(col: [f32; 4]) -> [f32; 4] {
     [col[0] * k, col[1] * k, col[2] * k, col[3]]
 }
 
+/// The colour of a text or an icon as it is drawn: the look's, and dimmed.
+fn inked(col: [f32; 4]) -> [f32; 4] {
+    dimmed(crate::looks::text(col))
+}
+
 /// The colour of a time in a comment or a description (a link, as YouTube draws it).
 pub const TIME_LINK: [f32; 4] = [0.45, 0.72, 1.0, 1.0];
 
@@ -724,7 +739,7 @@ pub fn text_times(p: Painter, m: &dyn plx_machine::machine::Measure, s: &str, x:
 
 /// Draws `s` with its top-left (or anchor edge per `align`) at x,y. Returns the text width.
 pub fn text(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], align: i32, bold: bool) -> f32 {
-    let col = dimmed(col);
+    let col = inked(col);
     let s = crate::i18n::tr(s);
     let Ok(c) = CString::new(s.replace('\0', "")) else { return 0.0 };
     p.text(c.as_ptr(), x, y, size, col, align, bold as i32)
@@ -734,7 +749,7 @@ pub fn text(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], align
 /// comments, captions, queries), which must be shown as it came even when it happens to equal one
 /// of the interface's strings.
 pub fn text_raw(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], align: i32, bold: bool) -> f32 {
-    let col = dimmed(col);
+    let col = inked(col);
     let Ok(c) = CString::new(s.replace('\0', "")) else { return 0.0 };
     p.text(c.as_ptr(), x, y, size, col, align, bold as i32)
 }
@@ -747,7 +762,7 @@ pub const CUT_FADE: f32 = 44.0;
 /// from the string's left edge, the glyphs fading in over `lead` and out over `trail`.
 #[allow(clippy::too_many_arguments)]
 pub fn text_fade_raw(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], bold: bool, lead: Option<(f32, f32)>, trail: Option<(f32, f32)>) -> f32 {
-    let col = dimmed(col);
+    let col = inked(col);
     let Ok(c) = CString::new(s.replace('\0', "")) else { return 0.0 };
     p.text_fade_edges(c.as_ptr(), x, y, size, col, bold as i32, lead, trail)
 }
@@ -926,7 +941,7 @@ pub fn full_count(n: u64) -> String {
 
 /// [`text`] in an extra face (1..=8, the subtitle fonts: 1-4 bold, 5-8 regular).
 pub fn text_face(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], align: i32, face: i32) -> f32 {
-    let col = dimmed(col);
+    let col = inked(col);
     let Ok(c) = CString::new(s.replace('\0', "")) else { return 0.0 };
     p.text(c.as_ptr(), x, y, size, col, align, face_bits(face))
 }
@@ -937,8 +952,8 @@ pub fn face_bits(face: i32) -> i32 {
 }
 
 pub fn fill(p: Painter, r: Rect, rad: f32, col: [f32; 4]) {
-    let col = dimmed(col);
-    p.rect(r, rad, col, col, 0.0);
+    let col = dimmed(crate::looks::fill(col));
+    p.rect(r, crate::looks::rad(rad), col, col, 0.0);
 }
 
 pub fn fmt_time(ms: u64) -> String {
@@ -997,6 +1012,7 @@ impl CardSource<YtHost> for CardsSrc<'_> {
             crate::aura::focus(&self.cards[i].thumb);
         }
         if self.cards[i].thumb.is_empty() {
+            let _raw = crate::looks::raw();
             let r = tile.rect;
             fill(p, r, CARD_RAD, [0.13, 0.13, 0.14, 1.0]);
             let s = (r.h * 0.42).min(110.0);
@@ -1070,6 +1086,7 @@ fn link_icon(c: &Card) -> icon::Kind {
 impl CardsSrc<'_> {
     /// Duration / LIVE badge in the bottom-right corner of the thumbnail.
     fn badge(&self, p: Painter, i: usize, tile: &plx_ui::cards::Tile) {
+        let _raw = crate::looks::raw();
         // The focus ring covers the resume bar along the card's edge: it is drawn again inside it.
         if let Some(f) = self.progress(i).filter(|f| tile.focused && *f > 0.0) {
             let r = whole(p, tile.rect);
@@ -1144,6 +1161,8 @@ pub struct Row {
     pub picture: Option<String>,
     /// A colour sample before the label (the accent colour's values).
     pub swatch: Option<[f32; 4]>,
+    /// The look the row names, a sample of which stands before the label.
+    pub look: Option<&'static str>,
     /// Only labels the rows under it: small and quiet, no lens.
     pub heading: bool,
     /// Label and value are drawn as given (server / user content, or already translated).
@@ -1379,7 +1398,7 @@ impl VList {
                     // A little larger than the icon: a face needs the room.
                     let d = s * 1.35;
                     let pr = Rect::new(lx - (d - s) / 2.0, r.y + (r.h - d) / 2.0, d, d);
-                    p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], pr, d / 2.0, dimmed(WHITE));
+                    p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], pr, crate::looks::rad(d / 2.0), dimmed(WHITE));
                 } else {
                     let tint = if row.active { accent() } else { ink };
                     icon::draw(p, k, Rect::new(lx, r.y + (r.h - s) / 2.0, s, s), tint, false);
@@ -1389,6 +1408,11 @@ impl VList {
             if let Some(c) = row.swatch {
                 let d = self.text_size as f32;
                 swatch(p, lx, r.y + r.h / 2.0, d, c);
+                lx += d + 20.0;
+            }
+            if let Some(l) = row.look {
+                let d = self.text_size as f32 + 6.0;
+                crate::looks::swatch(p, l, Rect::new(lx, r.y + (r.h - d) / 2.0, d, d));
                 lx += d + 20.0;
             }
             let bold = focused || row.active;
@@ -1448,6 +1472,9 @@ pub struct ChoiceBox {
     pub raw: bool,
     /// The colour a value stands for, shown before it.
     pub swatch: fn(&str) -> Option<[f32; 4]>,
+    /// The values are the looks: each has its sample, and the focused one is tried on
+    /// ([`ChoiceBox::try_on`]).
+    pub looks: bool,
     grow: std::cell::Cell<crate::motion::Sheet>,
 }
 
@@ -1478,6 +1505,7 @@ impl ChoiceBox {
             list: VList { entry, group: CHOICE_GROUP, base: CHOICE_BASE, rect: Rect::new(x + 8.0, y + 8.0, w - 16.0, h - 16.0), row_h: ROW_H, text_size: 26, state: Default::default() },
             raw: false,
             swatch: |_| None,
+            looks: false,
             grow: std::cell::Cell::new(crate::motion::Sheet::from(anchor)),
         }
     }
@@ -1490,6 +1518,12 @@ impl ChoiceBox {
     pub fn raw(mut self, on: bool) -> ChoiceBox {
         self.raw = on;
         self
+    }
+    /// Shows the app in the look the focus (`e`) is on.
+    pub fn try_on(&self, e: Option<u32>) {
+        if let Some(name) = e.filter(|_| self.looks).and_then(|e| self.list.index(e, self.options.len())) {
+            crate::looks::try_on(Some(&self.options[name]));
+        }
     }
     pub fn owns(&self, e: u32) -> bool {
         self.list.index(e, self.options.len()).is_some()
@@ -1506,8 +1540,14 @@ impl ChoiceBox {
             .iter()
             .enumerate()
             .map(|(i, o)| {
-                let label = if self.raw { o.clone() } else { crate::i18n::tr(o).to_string() };
-                Row::new(label).value(if i == self.current { "\u{2713}" } else { "" }).active(i == self.current).swatch(if self.raw { None } else { (self.swatch)(o) }).raw()
+                let look = crate::looks::LOOKS.iter().copied().find(|l| self.looks && *l == o.as_str());
+                let label = match look {
+                    Some(l) => crate::looks::label(l).to_string(),
+                    None if self.raw => o.clone(),
+                    None => crate::i18n::tr(o).to_string(),
+                };
+                let row = Row { look, ..Row::new(label) };
+                row.value(if i == self.current { "\u{2713}" } else { "" }).active(i == self.current).swatch(if self.raw { None } else { (self.swatch)(o) }).raw()
             })
             .collect();
         self.list.draw(inside, f.measure, &rows, self.list.focused(f.cx, rows.len()));
@@ -1799,7 +1839,7 @@ pub mod icon {
 
     /// Draws icon `k` in the square `r`, `filled` for an active state.
     pub fn draw(p: Painter, k: Kind, r: Rect, tint: [f32; 4], filled: bool) {
-        let tint = super::dimmed(tint);
+        let tint = super::inked(tint);
         if k == Kind::Cc {
             plx_ui::icons::draw(p, plx_ui::icons::Icon::Cc, r, tint);
             return;

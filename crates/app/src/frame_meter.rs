@@ -90,6 +90,7 @@ impl Overlay {
         let Some(r) = self.shown else { return };
         use crate::ui;
         let p = plx_ui::Painter::root();
+        let _raw = crate::looks::raw();
         let at = plx_ui::Rect::new(24.0, 1080.0 - 24.0 - 44.0, 560.0, 44.0);
         ui::fill(p, at, 14.0, [0.0, 0.0, 0.0, 0.75]);
         ui::text_raw(p, &format!("{} \u{00B7} {}", r.text(), crate::motion::LEVELS[crate::motion::level() as usize]), at.x + 18.0, at.y + 7.0, 22, [0.6, 1.0, 0.6, 1.0], ui::ALIGN_LEFT, false);

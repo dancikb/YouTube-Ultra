@@ -145,8 +145,10 @@ pub fn logo(p: Painter, x: f32, y: f32) {
 
 /// The wordmark's badge alone, 54 wide.
 pub fn badge(p: Painter, x: f32, y: f32) {
+    let badge = crate::looks::raw();
     ui::fill(p, Rect::new(x, y + 1.0, 54.0, 38.0), 12.0, if crate::flavor::EXPERIMENTAL { crate::flavor::COLOUR } else { ui::accent() });
     ui::icon::draw(p, ui::icon::Kind::Play, Rect::new(x + 18.0, y + 10.0, 20.0, 20.0), ui::WHITE, true);
+    drop(badge);
     crate::festive::hat(p, Rect::new(x, y + 1.0, 54.0, 38.0));
 }
 
@@ -275,7 +277,7 @@ fn download_note(p: Painter, cx: &Cx<'_, YtHost>, y: f32) {
     let pic = Rect::new(r.x + 14.0, r.y + 14.0, 146.0, 82.0);
     let tex = store.feed(&FeedKey::Section(crate::store::Section::Downloads)).and_then(|f| f.cards.iter().find(|c| c.item.id.starts_with(crate::downloads::JOB_ID) && c.video_id() == Some(&j.entry.id))).map_or(0, |c| plx_ui::tex::resolve_wh_on(0, &c.thumb, 480, 270, false).0);
     if tex != 0 {
-        p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], pic, 16.0, ui::dimmed(ui::WHITE));
+        p.tex_uv(tex, [0.0, 0.0, 1.0, 1.0], pic, crate::looks::rad(16.0), ui::dimmed(ui::WHITE));
     } else {
         ui::fill(p, pic, 16.0, [1.0, 1.0, 1.0, 0.10]);
     }

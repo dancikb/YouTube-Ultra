@@ -627,6 +627,8 @@ pub struct Settings {
     pub time_24h: bool,
     /// "red" | "blue" | "green" | "purple" | "orange".
     pub accent: String,
+    /// The complete look (`looks::LOOKS`).
+    pub look: String,
     pub ui_language: String,
     /// Region of YouTube's content (InnerTube `gl`), "" = automatic.
     pub content_country: String,
@@ -863,6 +865,7 @@ impl Default for Settings {
             idle_blank_secs: 0,
             time_24h: true,
             accent: "red".into(),
+            look: "glass".into(),
             ui_language: "system".into(),
             content_country: "".into(),
             thumbnail_frame: "default".into(),

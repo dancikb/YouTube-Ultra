@@ -954,10 +954,13 @@ impl Painter {
     pub fn opacity(self) -> f32 {
         self.a
     }
+    /// (ytnative: in a zoomed painter the step is in its own space, so it grows with what it moves:
+    /// a whole page can be drawn smaller, its shelves with it.)
     pub fn translate(self, dx: f32, dy: f32) -> Self {
+        let s = if self.zoom.is_none() { 1.0 } else { self.zoom.s };
         Self {
-            dx: self.dx + dx,
-            dy: self.dy + dy,
+            dx: self.dx + dx * s,
+            dy: self.dy + dy * s,
             ..self
         }
     }

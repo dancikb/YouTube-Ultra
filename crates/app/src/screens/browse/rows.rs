@@ -215,8 +215,8 @@ impl Slots {
             .map(|(at, r, hidden)| {
                 let top = r.y + scroll;
                 let from = self.0.entry(*at).or_insert_with(|| motion::Follow::from([top])).step([top], 0.5, true)[0];
-                let (s, unit) = (p.to_screen(*r).0, p.to_screen(Rect::new(0.0, 0.0, 1.0, 1.0)).0.h);
-                Moved { from: s.y, to: s.y + s.h, dy: (from - top) * unit, a: if *hidden { 0.28 } else { 1.0 } }
+                let s = p.to_screen(*r).0;
+                Moved { from: s.y, to: s.y + s.h, dy: from - top, a: if *hidden { 0.28 } else { 1.0 } }
             })
             .collect();
         MOVED.with(|m| m.replace(list));

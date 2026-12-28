@@ -178,6 +178,9 @@ pub fn ground(p: Painter) {
     let Some(c) = corners() else { return };
     PAGE.with(|p| p.borrow_mut().drawn = true);
     p.ambient(Rect::new(0.0, 0.0, 1920.0, 1080.0), 1.0, c, false);
+    if let Some(v) = crate::looks::veil() {
+        p.rect(Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, v, v, 0.0);
+    }
 }
 
 /// The gradient now; none when another background is in use.

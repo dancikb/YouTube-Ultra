@@ -75,8 +75,11 @@ pub fn available() -> bool {
 pub fn rect(corner: u8, size: u8) -> [f32; 4] {
     let (w, h) = SIZES[(size as usize).min(SIZES.len() - 1)];
     let corner = corner.min(3);
-    let x = if corner & 1 == 1 { FULL[2] - MARGIN - w } else { MARGIN };
-    let y = if corner & 2 == 2 { FULL[3] - MARGIN - h } else { MARGIN };
+    // Beside the bar, where that is at the foot or down a side.
+    use crate::layout::Edge;
+    let bar = |e: Edge| if crate::layout::edge() == e { 96.0 } else { 0.0 };
+    let x = if corner & 1 == 1 { FULL[2] - MARGIN - bar(Edge::Right) - w } else { MARGIN + bar(Edge::Left) };
+    let y = if corner & 2 == 2 { FULL[3] - MARGIN - bar(Edge::Bottom) - h } else { MARGIN };
     [x, y, w, h]
 }
 

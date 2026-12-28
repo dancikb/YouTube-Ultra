@@ -281,6 +281,7 @@ layout! {
     clock_on_pages: bool,
     clock_corner: String,
     motion: String,
+    look: String,
 }
 
 impl Layout {

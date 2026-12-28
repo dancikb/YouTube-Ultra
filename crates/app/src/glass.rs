@@ -3,6 +3,7 @@
 //! wears. Over the video, which is a hardware plane no shader can read, and on a TV where the blur
 //! is off (Settings, "Liquid Glass") or unavailable, the same shapes stand on a smoked fill.
 
+use crate::looks;
 use crate::ui::{self, icon};
 use plx_gfx::gfx::{GlassFace, GlassRim};
 use plx_machine::machine::Measure;
@@ -72,7 +73,14 @@ pub fn before_sheet(p: Painter, r: Rect) {
 
 /// Glass over a page. Draw it after what shows through it and before what stands on it.
 pub fn panel(p: Painter, r: Rect, rad: f32) {
-    let k = SCRIM.get();
+    let (k, rad) = (SCRIM.get(), looks::rad(rad));
+    if let Some(m) = looks::panel(|| behind(p, r), FACE) {
+        if m.frost && BLUR.load(Ordering::Relaxed) && p.backdrop_blur(r, 0.0, rad, [k, k, k, 1.0], GlassRim::Standing, m.face, 0.0, false) {
+            return;
+        }
+        // Without a blur, frosted glass is as good as whole.
+        return sheet(p, r, rad, m, if m.frost { 0.97 } else { 0.0 });
+    }
     if BLUR.load(Ordering::Relaxed) && p.backdrop_blur(r, 0.0, rad, [k, k, k, 1.0], GlassRim::Standing, FACE, 0.0, false) {
         return;
     }
@@ -84,12 +92,29 @@ pub fn plain(p: Painter, r: Rect, rad: f32) {
     smoked(p, r, rad, 0.94);
 }
 
+/// The page's colour behind `r`.
+fn behind(p: Painter, r: Rect) -> [f32; 3] {
+    let c = ui::bg_under(p, r);
+    [c[0], c[1], c[2]]
+}
+
+/// A look's material, not blurred, at least `a` opaque.
+fn sheet(p: Painter, r: Rect, rad: f32, m: looks::Material, a: f32) {
+    let at = |c: [f32; 4]| ui::dimmed([c[0], c[1], c[2], c[3].max(a)]);
+    p.rect(r, rad, at(m.face.scrim_top), at(m.face.scrim_bot), 0.0);
+    p.rring(r, rad, m.face.rim_w, ui::dimmed(m.face.rim));
+}
+
 /// Glass where nothing can be blurred: over the video.
 pub fn over_video(p: Painter, r: Rect, rad: f32) {
     smoked(p, r, rad, 0.58);
 }
 
 fn smoked(p: Painter, r: Rect, rad: f32, a: f32) {
+    let rad = looks::rad(rad);
+    if let Some(m) = looks::panel(|| behind(p, r), FACE) {
+        return sheet(p, r, rad, m, a);
+    }
     let edge = ui::dimmed([1.0, 1.0, 1.0, 0.17]);
     p.rect(Rect::new(r.x - 1.5, r.y - 1.5, r.w + 3.0, r.h + 3.0), rad + 1.5, edge, [edge[0], edge[1], edge[2], 0.06], 0.0);
     p.rect(r, rad, [0.13, 0.13, 0.145, a], [0.075, 0.075, 0.085, a], 0.0);
@@ -166,6 +191,7 @@ pub fn pill_w(m: &dyn Measure, icon: bool, label: &str) -> f32 {
 /// An on / off switch: a red track with the white knob at its right when on. `k`: the knob's
 /// place, 0 off to 1 on.
 pub fn switch(p: Painter, r: Rect, k: f32) {
+    let _raw = looks::raw();
     let c = k.clamp(0.0, 1.0);
     ui::fill(p, r, r.h / 2.0, mix(SWITCH_OFF, SWITCH_ON, c));
     let d = r.h - 8.0;
@@ -204,6 +230,7 @@ pub fn side(p: Painter, r: Rect) {
 
 /// A white plate for a QR code: `r` is the code itself.
 pub fn qr_plate(p: Painter, r: Rect) {
+    let _raw = looks::raw();
     let m = 30.0;
     ui::fill(p, Rect::new(r.x - m, r.y - m, r.w + 2.0 * m, r.h + 2.0 * m), 40.0, ui::WHITE);
 }
@@ -213,5 +240,6 @@ pub const KEY_RAD: f32 = 24.0;
 /// The ground of a key of an on-screen keyboard or a number pad.
 pub fn key(p: Painter, r: Rect, on: bool) {
     let rad = KEY_RAD;
+    let _raw = on.then(looks::raw);
     ui::fill(p, r, rad, if on { ui::accent() } else { [1.0, 1.0, 1.0, 0.09] });
 }

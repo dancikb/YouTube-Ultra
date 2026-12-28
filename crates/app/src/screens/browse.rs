@@ -542,10 +542,11 @@ impl BrowseScreen {
         match item {
             NavItem::Section(x) => crate::i18n::tr(&x.name(s)).to_string(),
             NavItem::Pinned(t, ..) => t.clone(),
-            _ if self.shown.is_none() && self.section != Section::Notifications && !s.sections.iter().any(|k| k == self.section.key()) => {
+            NavItem::Grip => crate::i18n::tr("Move bar").to_string(),
+            NavItem::Search => crate::i18n::tr("Search").to_string(),
+            _ if self.edit.is_none() && self.shown.is_none() && self.section != Section::Notifications && !s.sections.iter().any(|k| k == self.section.key()) => {
                 crate::i18n::tr(&self.section.name(s)).to_string()
             }
-            NavItem::Grip => crate::i18n::tr("Move bar").to_string(),
             _ => crate::i18n::tr("More").to_string(),
         }
     }
@@ -1348,7 +1349,10 @@ impl Screen<YtHost> for BrowseScreen {
         self.draw_bar(f);
         if self.edit.is_some() {
             self.draw_edit(f);
-        } else if cx.views.store.settings.clock_on_pages {
+            // (Clear of the strip at the foot.)
+            return common::toast_at(f.painter, cx, if layout::edge() == Edge::Bottom { 880.0 } else { 800.0 });
+        }
+        if cx.views.store.settings.clock_on_pages {
             common::clock_line(screen, cx, common::clock_rect(cx, layout::corner(layout::edge(), &cx.views.store.settings.clock_corner)));
         }
         common::toast(f.painter, cx);
