@@ -92,6 +92,13 @@ impl Tool {
         match self {
             Tool::Layout => layout::label(choice),
             Tool::Look => looks::label(choice),
+            Tool::Motion => match choice {
+                "still" => "Still",
+                "calm" => "Calm",
+                "lively" => "Lively",
+                "bouncy" => "Bouncy",
+                c => c,
+            },
             _ => choice,
         }
     }

@@ -26,6 +26,9 @@ pub(super) struct Grab {
     at: (f32, f32),
     /// When a row last went on.
     row_ms: u32,
+    /// Where the tabs were scrolled to when it was picked up: they stay there under the pointer,
+    /// but at the ends of the bar.
+    scroll: Option<f32>,
 }
 
 /// The way (-1, 0, 1) the thing `at` of these goes for a pointer at `to` along them: past the middle
@@ -59,11 +62,16 @@ impl BrowseScreen {
         self.grab.as_ref().is_some_and(|g| g.on)
     }
 
+    /// Where the bar's tabs are scrolled to while the pointer has something in hand.
+    pub(super) fn drag_scroll(&self) -> Option<f32> {
+        self.grab.as_ref().filter(|g| g.on)?.scroll
+    }
+
     /// What the pointer does with its button down; `None`: nothing of its own.
     pub(super) fn drag_step(&mut self, ev: &ScreenEvent<YtHost>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Option<Handled> {
         match ev {
             ScreenEvent::Input(InputEvent { kind: InputKind::Click { x, y, hit }, .. }) => {
-                self.grab = Some(Grab { from: (*x, *y), elem: *hit, on: false, done: false, at: (*x, *y), row_ms: 0 });
+                self.grab = Some(Grab { from: (*x, *y), elem: *hit, on: false, done: false, at: (*x, *y), row_ms: 0, scroll: None });
                 // With something in hand from the remote, a click drops it: a tab at the place
                 // clicked, anything else where it is.
                 if self.carry.is_none() && self.edit_held().is_none() {
@@ -94,17 +102,31 @@ impl BrowseScreen {
                         return None;
                     }
                     let elem = g.elem;
+                    let scroll = self.bar(&self.items(cx), cx).scroll;
                     if !elem.is_some_and(|e| self.drag_pick(e, cx, fx)) {
                         self.grab = None;
                         return None;
                     }
                     if let Some(g) = &mut self.grab {
                         g.on = true;
+                        g.scroll = Some(scroll);
                     }
                 }
                 self.drag_to(cx, fx);
                 fx.invalidate(Provenance::Input);
                 Some(Handled::Yes)
+            }
+            // Held still, it goes on where there is more to come: the bar's tabs, the rows.
+            ScreenEvent::Tick(..) if self.dragging() => {
+                if self.carry.is_some() {
+                    let bar = self.bar(&self.items(cx), cx);
+                    if let Some(g) = &mut self.grab {
+                        g.scroll = Some(bar.scroll + bar.pull(g.at));
+                    }
+                }
+                self.drag_to(cx, fx);
+                fx.invalidate(Provenance::Input);
+                None
             }
             // Let go.
             ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Ok, edge: Press::Up, .. }, .. }) => {
@@ -171,10 +193,6 @@ impl BrowseScreen {
                     self.edit_go(edit::Piece::Bar(at), cx, fx);
                 } else {
                     self.follow_carry();
-                }
-                // A bar that scrolls moves under the pointer: one place at a time.
-                if bar.scrolls {
-                    break;
                 }
             }
             return;

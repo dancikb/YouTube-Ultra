@@ -28,6 +28,10 @@ const OFF: f32 = 32.0;
 const LIFT_GROW: f32 = 0.12;
 const LIFT_DROP: f32 = 14.0;
 
+/// This near to an end of a bar that scrolls, a tab dragged there scrolls it on: this far a frame.
+const PULL_AT: f32 = 50.0;
+const PULL: f32 = 12.0;
+
 /// The pills, among the places things on the bar slide between.
 const PILL: &str = "pill";
 const PILL_RIGHT: &str = "pill of buttons";
@@ -42,12 +46,25 @@ pub(super) struct Bar {
     strip: Rect,
     /// The tabs are longer than their pill: it scrolls, its ends clipped.
     pub scrolls: bool,
+    /// How far.
+    pub scroll: f32,
     pub buttons: Rect,
 }
 
 impl Bar {
     pub fn upright(&self) -> bool {
         self.edge.upright()
+    }
+
+    /// A pointer here has the tabs scroll on under it: how far at a time.
+    pub fn pull(&self, (x, y): (f32, f32)) -> f32 {
+        let (at, from, to) = if self.upright() { (y, self.strip.y, self.strip.y + self.strip.h) } else { (x, self.strip.x, self.strip.x + self.strip.w) };
+        match () {
+            _ if !self.scrolls => 0.0,
+            _ if at < from + PULL_AT => -PULL,
+            _ if at > to - PULL_AT => PULL,
+            _ => 0.0,
+        }
     }
 
     /// All that the bar covers.
@@ -238,11 +255,11 @@ impl BrowseScreen {
             let strip = Rect::new(tabs.x, y + lead_h, tabs.w, h - lead_h);
             let buttons = Rect::new(x(CELL) - PAD, y + h + SIDE_GAP, THICK, bh);
             let (room, total) = (strip.h - 2.0 * PAD, n_tabs as f32 * step - GAP);
-            let scroll = (at as f32 * step + CELL / 2.0 - room / 2.0).clamp(0.0, (total - room).max(0.0));
+            let scroll = self.drag_scroll().unwrap_or(at as f32 * step + CELL / 2.0 - room / 2.0).clamp(0.0, (total - room).max(0.0));
             cells.extend((0..lead).map(|i| Rect::new(x(w), y + PAD + i as f32 * step, w, CELL)));
             cells.extend((0..n_tabs).map(|i| Rect::new(x(w), strip.y + PAD - scroll + i as f32 * step, w, CELL)));
             cells.extend((0..n_buttons).map(|i| Rect::new(x(CELL), buttons.y + PAD + i as f32 * step, CELL, CELL)));
-            return Bar { edge, cells, tabs, strip, scrolls: total > room + 0.5, buttons };
+            return Bar { edge, cells, tabs, strip, scrolls: total > room + 0.5, scroll, buttons };
         }
         let y = if edge == Edge::Top { INSET } else { 1080.0 - INSET - THICK };
         let bw = run(n_buttons);
@@ -268,7 +285,7 @@ impl BrowseScreen {
         let room = strip.w - 2.0 * PAD;
         let total: f32 = widths[lead..].iter().sum();
         let mid: f32 = widths[lead..lead + at].iter().sum::<f32>() + widths[lead + at] / 2.0;
-        let scroll = (mid - room / 2.0).clamp(0.0, (total - room).max(0.0));
+        let scroll = self.drag_scroll().unwrap_or(mid - room / 2.0).clamp(0.0, (total - room).max(0.0));
         let mut along = x + PAD;
         for (i, w) in widths.iter().enumerate() {
             if i == lead {
@@ -278,7 +295,7 @@ impl BrowseScreen {
             along += w;
         }
         cells.extend((0..n_buttons).map(|i| Rect::new(buttons.x + PAD + i as f32 * (CELL + GAP), y + PAD, CELL, CELL)));
-        Bar { edge, cells, tabs, strip, scrolls: total > room + 0.5, buttons }
+        Bar { edge, cells, tabs, strip, scrolls: total > room + 0.5, scroll, buttons }
     }
 
     /// The small popup beside the "What's new" button (at `cell`).
