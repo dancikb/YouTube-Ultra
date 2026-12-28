@@ -20,7 +20,7 @@ pub enum Level {
 pub const LEVELS: &[&str] = &["still", "calm", "lively", "bouncy"];
 
 /// How much Bouncy goes past its end (an ease-out-back's constant).
-const BOUNCE: f32 = 1.15;
+const BOUNCE: f32 = 1.9;
 /// The most one late frame moves an animation on.
 const SLOW_FRAME_MS: f32 = 34.0;
 /// One card's way into its place, a page's way out, and a sheet's opening.
@@ -52,7 +52,7 @@ impl Level {
         let u = 1.0 - t;
         match self {
             Level::Calm => 1.0 - u * u * u,
-            // Past its place by about a twentieth, and back.
+            // Past its place by about a tenth, and back.
             Level::Bouncy => 1.0 - u * u * ((1.0 + BOUNCE) * u - BOUNCE),
             _ => 1.0 - u * u * u * u,
         }
@@ -62,9 +62,9 @@ impl Level {
     pub fn ms(self, ms: f32) -> f32 {
         match self {
             Level::Still => 0.0,
-            Level::Calm => ms * 1.15,
+            Level::Calm => ms * 1.45,
             Level::Lively => ms,
-            Level::Bouncy => ms * 1.1,
+            Level::Bouncy => ms * 1.3,
         }
     }
 
@@ -72,7 +72,24 @@ impl Level {
     fn travel(self) -> f32 {
         match self {
             Level::Still => 0.0,
-            Level::Calm => 0.5,
+            Level::Calm => 0.35,
+            Level::Lively => 1.0,
+            Level::Bouncy => 1.25,
+        }
+    }
+
+    /// The stiffness of the engine's springs (the focus, scrolling), against Lively: a third of
+    /// it takes 1.7 times as long.
+    fn pace(self) -> f32 {
+        if self == Level::Calm { 0.33 } else { 1.0 }
+    }
+
+    /// How fast one page fades into the next, against Lively.
+    fn fade_pace(self) -> f32 {
+        match self {
+            // Gone in one frame, there in the next.
+            Level::Still => 1000.0,
+            Level::Calm => 0.55,
             _ => 1.0,
         }
     }
@@ -175,6 +192,8 @@ pub fn set(name: &str) {
     let l = Level::named(name);
     LEVEL.store(l as u8, Ordering::Relaxed);
     plx_gfx::gfx::set_still(l == Level::Still);
+    plx_gfx::gfx::set_spring_pace(l.pace());
+    plx_ui::containers::transition::set_dip_pace(l.fade_pace());
     plx_ui::card_row::set_pop_bounce(l == Level::Bouncy);
 }
 
@@ -184,6 +203,15 @@ pub fn level() -> Level {
         1 => Level::Calm,
         3 => Level::Bouncy,
         _ => Level::Lively,
+    }
+}
+
+/// One frame of something that follows the focus (the bar's lens); Bouncy swings past it.
+pub fn glide(sp: &mut plx_ui::Spring, target: f32, dt: f32) {
+    const K: f32 = 900.0;
+    match level() {
+        Level::Bouncy => sp.step_zeta(target, K * 0.6, 0.45, dt),
+        _ => sp.step(target, K, dt),
     }
 }
 
@@ -370,6 +398,24 @@ mod tests {
         assert!(top(Level::Bouncy) > 1.02 && top(Level::Bouncy) < 1.15);
     }
 
+    /// Dan could not tell the steps apart on the TV: 15 % of a third of a second is nothing.
+    #[test]
+    fn the_steps_can_be_told_apart() {
+        let [_, calm, lively, bouncy] = ALL;
+        assert!(calm.ms(300.0) >= lively.ms(300.0) * 1.4);
+        assert!(calm.pace() < lively.pace() * 0.5, "the focus and the scrolling too");
+        assert!(calm.travel() < lively.travel() * 0.5 && lively.travel() < bouncy.travel());
+        let top = (0..=100).map(|i| bouncy.ease(i as f32 / 100.0)).fold(0.0, f32::max);
+        assert!(top > 1.08, "{top}");
+        // The springs of the engine follow.
+        set("calm");
+        let (mut a, mut va, mut b, mut vb) = (0.0, 0.0, 0.0, 0.0);
+        plx_gfx::gfx::spring(&mut a, &mut va, 1.0, 300.0, 0.05);
+        set("lively");
+        plx_gfx::gfx::spring(&mut b, &mut vb, 1.0, 300.0, 0.05);
+        assert!(a < b * 0.6, "{a} {b}");
+    }
+
     #[test]
     fn a_late_frame_does_not_skip_the_animation() {
         let mut c = Clock::default();
@@ -406,7 +452,7 @@ mod tests {
             }
         }
         assert_eq!(arrival_ms(Level::Still), 0.0);
-        assert!(ALL.iter().all(|l| arrival_ms(*l) < 700.0), "the viewer is not kept waiting");
+        assert!(ALL.iter().all(|l| arrival_ms(*l) < 900.0), "the viewer is not kept waiting");
     }
 
     #[test]

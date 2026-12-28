@@ -227,7 +227,7 @@ pub struct BrowseScreen {
     shown: Option<(FeedKey, String)>,
     /// The lens on the bar, gliding to its cell (left edge, width, how white), and the clock it
     /// was last stepped at.
-    lens: Option<(f32, f32, f32)>,
+    lens: Option<[plx_ui::Spring; 3]>,
     lens_ms: u32,
     /// Last BACK on Home's tab (a second one soon after exits).
     back_at: u32,
@@ -722,15 +722,19 @@ impl BrowseScreen {
         let now = cx.views.now_ms;
         let dt = now.wrapping_sub(self.lens_ms).min(50) as f32;
         self.lens_ms = now;
-        let k = 1.0 - (-dt / 55.0).exp();
-        let (x, w, a) = self.lens.unwrap_or((to.x, to.w, white));
-        let (x, w, a) = (x + (to.x - x) * k, w + (to.w - w) * k, a + (white - a) * k);
-        let still = (to.x - x).abs() < 0.5 && (to.w - w).abs() < 0.5 && (white - a).abs() < 0.01;
-        let (x, w, a) = if still { (to.x, to.w, white) } else { (x, w, a) };
-        if !still {
+        let goal = [to.x, to.w, white];
+        let mut lens = self.lens.unwrap_or(goal.map(plx_ui::Spring::at));
+        for (sp, to) in lens.iter_mut().zip(goal) {
+            crate::motion::glide(sp, to, dt / 1000.0);
+        }
+        // Half a pixel off and slow: there.
+        if lens.iter().zip(goal).zip([0.5, 0.5, 0.01]).all(|((sp, to), near)| (sp.pos - to).abs() < near && sp.vel.abs() < near * 60.0) {
+            lens = goal.map(plx_ui::Spring::at);
+        } else {
             ui::animating();
         }
-        self.lens = Some((x, w, a));
+        self.lens = Some(lens);
+        let (x, w, a) = (lens[0].pos, lens[1].pos.max(0.0), lens[2].pos.clamp(0.0, 1.0));
         {
             let clip = Rect::new(bar.strip.x + 4.0, 0.0, bar.strip.w - 8.0, 200.0);
             // The lens may be on its way between the pills: only the tabs themselves are clipped.

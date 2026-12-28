@@ -57,17 +57,23 @@ pub struct Overlay {
     shown: Option<Reading>,
     shown_at_us: u64,
     logged: Option<Reading>,
+    moved_us: u64,
 }
 
 impl Overlay {
     /// A frame was shown.
-    pub fn frame(&mut self, now_us: u64) {
-        self.meter.frame(now_us, true);
+    /// `moving`: for something other than the background's slow drift, which is drawn less often
+    /// on purpose.
+    pub fn frame(&mut self, now_us: u64, moving: bool) {
+        self.meter.frame(now_us, moving);
+        if moving {
+            self.moved_us = now_us;
+        }
     }
 
     /// Every loop pass. True: the movement is over and its numbers are not on the screen yet.
     pub fn due(&mut self, now_us: u64) -> bool {
-        let over = self.meter.last_us.is_some_and(|t| now_us.saturating_sub(t) as f32 / 1000.0 > REST_MS);
+        let over = now_us.saturating_sub(self.moved_us) as f32 / 1000.0 > REST_MS;
         let Some(r) = self.meter.reading.filter(|_| over) else { return false };
         if self.logged != Some(r) {
             self.logged = Some(r);
@@ -84,9 +90,9 @@ impl Overlay {
         let Some(r) = self.shown else { return };
         use crate::ui;
         let p = plx_ui::Painter::root();
-        let at = plx_ui::Rect::new(24.0, 1080.0 - 24.0 - 44.0, 470.0, 44.0);
+        let at = plx_ui::Rect::new(24.0, 1080.0 - 24.0 - 44.0, 560.0, 44.0);
         ui::fill(p, at, 14.0, [0.0, 0.0, 0.0, 0.75]);
-        ui::text_raw(p, &r.text(), at.x + 18.0, at.y + 7.0, 22, [0.6, 1.0, 0.6, 1.0], ui::ALIGN_LEFT, false);
+        ui::text_raw(p, &format!("{} \u{00B7} {}", r.text(), crate::motion::LEVELS[crate::motion::level() as usize]), at.x + 18.0, at.y + 7.0, 22, [0.6, 1.0, 0.6, 1.0], ui::ALIGN_LEFT, false);
     }
 }
 

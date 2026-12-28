@@ -134,10 +134,8 @@ pub fn scrim(p: Painter, a: f32) {
 
 /// The shade scrolled content sinks into under the tab bar.
 pub fn top_shade(p: Painter, h: f32) {
-    let c = ui::bg_rgb();
-    let at = |a: f32| [c.0, c.1, c.2, a];
-    p.rect(Rect::new(0.0, 0.0, 1920.0, h * 0.55), 0.0, at(0.96), at(0.80), 0.0);
-    p.rect(Rect::new(0.0, h * 0.55, 1920.0, h * 0.45), 0.0, at(0.80), at(0.0), 0.0);
+    ui::bg_veil(p, Rect::new(0.0, 0.0, 1920.0, h * 0.55), 0.96, 0.80);
+    ui::bg_veil(p, Rect::new(0.0, h * 0.55, 1920.0, h * 0.45), 0.80, 0.0);
 }
 
 /// The floating sheet of a side panel (comments, chapters, the live chat) that takes the screen

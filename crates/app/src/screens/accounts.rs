@@ -504,8 +504,7 @@ impl Screen<YtHost> for WhoScreen {
             let c = Rect::new(r.x + (r.w - d) / 2.0, r.y + 20.0, d, d);
             if hot {
                 ui::fill(p, Rect::new(c.x - 10.0, c.y - 10.0, d + 20.0, d + 20.0), d / 2.0 + 10.0, ui::WHITE);
-                let (r0, g0, b0) = ui::bg_rgb();
-                ui::fill(p, Rect::new(c.x - 4.0, c.y - 4.0, d + 8.0, d + 8.0), d / 2.0 + 4.0, [r0, g0, b0, 1.0]);
+                ui::fill(p, Rect::new(c.x - 4.0, c.y - 4.0, d + 8.0, d + 8.0), d / 2.0 + 4.0, ui::bg_under(p, c));
             }
             ui::fill(p, c, d / 2.0, if hot { [0.45, 0.45, 0.45, 1.0] } else { [0.3, 0.3, 0.3, 1.0] });
             let s = d * 0.5;
@@ -521,8 +520,7 @@ impl Screen<YtHost> for WhoScreen {
             if hot {
                 // A white ring round the focused one.
                 ui::fill(p, Rect::new(c.x - 10.0, c.y - 10.0, d + 20.0, d + 20.0), d / 2.0 + 10.0, ui::WHITE);
-                let (r0, g0, b0) = ui::bg_rgb();
-                ui::fill(p, Rect::new(c.x - 4.0, c.y - 4.0, d + 8.0, d + 8.0), d / 2.0 + 4.0, [r0, g0, b0, 1.0]);
+                ui::fill(p, Rect::new(c.x - 4.0, c.y - 4.0, d + 8.0, d + 8.0), d / 2.0 + 4.0, ui::bg_under(p, c));
             }
             let tex = a.avatar.as_deref().map_or(0, |url| plx_ui::tex::resolve_wh_on(0, url, 0, 0, false).0);
             if tex != 0 {

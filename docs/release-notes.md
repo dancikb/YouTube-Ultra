@@ -2,5 +2,5 @@
 - New: pages slide when you switch tabs, and their cards come in one after the other
 - New: menus grow out of the button or card you pressed
 - New: "Motion" (Settings > Appearance) sets how much moves: still, calm, lively or bouncy
-- New: the background colour "aura" follows the picture of the focused video
+- New: the background colour "aura" is a slowly moving gradient in the colours of the focused video
 - New: "Frame meter" (Settings > Appearance) shows how smooth the last movement was

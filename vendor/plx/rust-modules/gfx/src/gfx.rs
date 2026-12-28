@@ -2349,10 +2349,16 @@ fn shadow_bands(quad: [f32; 4], inner: Option<[f32; 4]>, scale: f32) -> ([[f32; 
 /// ytnative: "Motion: Still". Every spring is at its target after one step: nothing glides.
 thread_local! {
     static STILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PACE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
 pub fn set_still(on: bool) {
     STILL.set(on);
+}
+
+/// ytnative: "Motion: Calm". Every spring's stiffness, against its own.
+pub fn set_spring_pace(k: f32) {
+    PACE.set(k);
 }
 
 fn still(pos: *mut f32, vel: *mut f32, target: f32) -> bool {
@@ -2381,7 +2387,7 @@ fn still(pos: *mut f32, vel: *mut f32, target: f32) -> bool {
 pub fn spring(pos: *mut f32, vel: *mut f32, target: f32, k: f32, dt: f32) {
     if still(pos, vel, target) { return; }
     unsafe {
-        let w = k.sqrt(); // natural frequency; critical damping is c = 2ω
+        let w = (k * PACE.get()).sqrt(); // natural frequency; critical damping is c = 2ω
         let e = plx_machine::motion::exp(-w * dt); // this crate's exp: what a recording can replay
         let x = *pos - target; // offset from target
         let b = *vel + w * x;
@@ -2405,7 +2411,7 @@ pub fn spring(pos: *mut f32, vel: *mut f32, target: f32, k: f32, dt: f32) {
 pub fn spring_zeta(pos: *mut f32, vel: *mut f32, target: f32, k: f32, zeta: f32, dt: f32) {
     if still(pos, vel, target) { return; }
     unsafe {
-        let w = k.sqrt();
+        let w = (k * PACE.get()).sqrt();
         let z = zeta.clamp(0.0, 0.999); // guard the ω_d = 0 singularity at critical/over-damping
         let wd = w * (1.0 - z * z).sqrt(); // damped natural frequency
         let x0 = *pos - target; // offset from target

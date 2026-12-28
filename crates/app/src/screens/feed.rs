@@ -363,8 +363,8 @@ impl FeedScreen {
             }
         }
         let r = at(FACE);
-        let (rim, bg) = (8.0, ui::bg_rgb());
-        ui::fill(p, Rect::new(r.x - rim, r.y - rim, r.w + 2.0 * rim, r.h + 2.0 * rim), r.w / 2.0 + rim, [bg.0, bg.1, bg.2, 1.0]);
+        let rim = 8.0;
+        ui::fill(p, Rect::new(r.x - rim, r.y - rim, r.w + 2.0 * rim, r.h + 2.0 * rim), r.w / 2.0 + rim, ui::bg_under(p, r));
         if face != 0 {
             p.tex_uv(face, [0.0, 0.0, 1.0, 1.0], r, r.w / 2.0, ui::dimmed(ui::WHITE));
         } else {
@@ -776,10 +776,9 @@ impl Screen<YtHost> for FeedScreen {
             let tex = src.cards.iter().find(|c| !c.thumb.is_empty()).map_or(0, |c| plx_ui::tex::resolve_wh_on(0, &c.thumb, 480, 270, false).0);
             let y = -self.grid.scroll();
             if tex != 0 && y > -620.0 {
-                let c = ui::bg_rgb();
                 let r = Rect::new(0.0, y, 1920.0, 620.0);
                 p.tex_uv(tex, [0.485, 0.30, 0.515, 0.33], r, 0.0, ui::dimmed([0.62, 0.62, 0.62, 1.0]));
-                p.rect(r, 0.0, [c.0, c.1, c.2, 0.30], [c.0, c.1, c.2, 1.0], 0.0);
+                ui::bg_veil(p, r, 0.30, 1.0);
             }
         }
         if src.cards.is_empty() {

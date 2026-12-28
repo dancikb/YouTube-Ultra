@@ -372,6 +372,9 @@ fn main() {
         let mut clock_minute = 0u64;
         let mut perf = Perf::default();
         let mut frames = frame_meter::Overlay::default();
+        plx_ui::dispatch::set_page_ground(aura::ground);
+        let mut drawn_ms = 0u32;
+        let (mut blurred_ms, mut glass_shared) = (0u32, false);
         let mut splash = festive::Splash::default();
         // A key pressed over the hat is not released yet.
         let mut pointer_at: Option<(f32, f32)> = None;
@@ -1160,11 +1163,18 @@ fn main() {
                 ui::animating();
             }
             let present = foreground && !blanked && (r.presented || had_input || input_echo > 0 || ui::take_animating() || plx_machine::idle::should_present(now) || plx_ui::tex::has_pending());
+            // The moving background: drawn along with anything else, on its own only now and then,
+            // and not for an empty room.
+            let moving = present;
+            let awake = foreground && !blanked && now.wrapping_sub(rig.last_key_ms) < aura::AWAKE_MS;
+            let present = aura::due(awake, now.wrapping_sub(drawn_ms)) || present;
             // Simulator: a requested screenshot forces a full draw of the current state.
             #[cfg(feature = "sim")]
             let present = present || remote.as_ref().is_some_and(|r| r.shot_pending());
             if present {
                 let draw_t0 = Instant::now();
+                drawn_ms = now;
+                aura::begin_frame();
                 plx_gfx::text::begin_frame();
                 // plx's per-frame resets that its own app loop makes (ours must too): the card
                 // motion history keeps only the previous and current frame's samples (without this
@@ -1194,8 +1204,17 @@ fn main() {
                     let c = ui::bg_rgb();
                     plx_gfx::gfx::frame_clear(c.0, c.1, c.2);
                 }
-                // Glass blurs this frame's page, not the one it was first drawn over.
-                plx_gfx::gfx::blur_invalidate();
+                // Glass blurs this frame's page, not the one it was first drawn over. While only
+                // the background drifts, its last picture will do for a moment; not where two
+                // glasses each needed their own (a sheet over the tab bar).
+                match plx_gfx::gfx::take_blur_snapshots() {
+                    0 => {}
+                    n => glass_shared = n == 1,
+                }
+                if moving || !glass_shared || now.wrapping_sub(blurred_ms) >= aura::GLASS_MS {
+                    plx_gfx::gfx::blur_invalidate();
+                    blurred_ms = now;
+                }
                 preview::begin_draw();
                 plx_ui::guard(|| {
                     d.draw(&mut rig, true);
@@ -1229,7 +1248,7 @@ fn main() {
                     wl::clear_opaque_region();
                 }
                 sdl::SDL_GL_SwapWindow(win);
-                frames.frame(now_us());
+                frames.frame(now_us(), moving);
                 plx_gfx::gfx::blur_frame_end();
                 plx_gfx::gfx::region_frame_end();
                 plx_gfx::gfx::snapshot_frame_end();

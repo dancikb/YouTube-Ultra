@@ -555,7 +555,12 @@ thread_local! {
 /// The background by its name, for this frame.
 pub fn set_background(name: &str, now_ms: u32) {
     let i = BACKGROUNDS.iter().position(|b| b.0 == name).unwrap_or(0);
-    let c = if BACKGROUNDS[i].0 == AURA { crate::aura::step(now_ms) } else { BACKGROUNDS[i].1 };
+    let c = if BACKGROUNDS[i].0 == AURA {
+        crate::aura::step(now_ms)
+    } else {
+        crate::aura::off();
+        BACKGROUNDS[i].1
+    };
     BACKGROUND.set(c);
     plx_gfx::gfx::tokens::set_clear_black(c == (0.0, 0.0, 0.0));
     plx_gfx::gfx::tokens::set_clear_app(c);
@@ -571,7 +576,32 @@ pub fn ground_black(dark: bool) {
     plx_gfx::gfx::tokens::set_clear_black(dark || bg_rgb() == (0.0, 0.0, 0.0));
 }
 
-/// The page background ("Background colour").
+/// The page background under the middle of `r`, for a patch of it.
+pub fn bg_under(p: Painter, r: Rect) -> [f32; 4] {
+    let s = p.to_screen(r).0;
+    let c = match crate::aura::corners() {
+        Some(c) => crate::aura::at(&c, (s.x + s.w / 2.0) / 1920.0, (s.y + s.h / 2.0) / 1080.0),
+        None => bg_rgb().into(),
+    };
+    [c[0], c[1], c[2], 1.0]
+}
+
+/// The page background laid over `r`, from `top` to `bottom` opaque.
+pub fn bg_veil(p: Painter, r: Rect, top: f32, bottom: f32) {
+    if let Some(c) = crate::aura::corners() {
+        let s = p.to_screen(r).0;
+        let k = |x: f32, y: f32, a: f32| {
+            let c = crate::aura::at(&c, x / 1920.0, y / 1080.0);
+            [c[0], c[1], c[2], a]
+        };
+        p.grad4(r, [k(s.x, s.y, top), k(s.x + s.w, s.y, top), k(s.x + s.w, s.y + s.h, bottom), k(s.x, s.y + s.h, bottom)]);
+    } else {
+        let c = bg_rgb();
+        p.rect(r, 0.0, [c.0, c.1, c.2, top], [c.0, c.1, c.2, bottom], 0.0);
+    }
+}
+
+/// The page background ("Background colour"); of a gradient, its middle.
 pub fn bg_rgb() -> (f32, f32, f32) {
     BACKGROUND.get()
 }
@@ -1090,11 +1120,9 @@ pub fn stop(f: &mut plx_ui::screen::DrawFrame<'_, '_, YtHost>, key: FocusKey<u32
 /// A page header's ground: the page background over `r`, fading out over its last 28 px, so
 /// content scrolled up under the title is hidden instead of drawn over it.
 pub fn header_band(p: Painter, r: Rect) {
-    let c = bg_rgb();
-    let bg = [c.0, c.1, c.2, 1.0];
     let fade = 28.0;
-    p.rect(Rect::new(r.x, r.y, r.w, r.h - fade), 0.0, bg, bg, 0.0);
-    p.rect(Rect::new(r.x, r.y + r.h - fade, r.w, fade), 0.0, bg, [c.0, c.1, c.2, 0.0], 0.0);
+    bg_veil(p, Rect::new(r.x, r.y, r.w, r.h - fade), 1.0, 1.0);
+    bg_veil(p, Rect::new(r.x, r.y + r.h - fade, r.w, fade), 1.0, 0.0);
 }
 
 /// One row of a vertical list.

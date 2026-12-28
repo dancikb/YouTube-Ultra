@@ -55,6 +55,15 @@ struct PageWithStrip<'a, H: Host> {
     entry: EntryId,
 }
 
+thread_local! {
+    static PAGE_GROUND: std::cell::Cell<Option<fn(Painter)>> = const { std::cell::Cell::new(None) };
+}
+
+/// ytnative: what is drawn under every page that is no video, over the clear colour.
+pub fn set_page_ground(draw: fn(Painter)) {
+    PAGE_GROUND.set(Some(draw));
+}
+
 impl<H: Host> Focusable<H> for PageWithStrip<'_, H>
 where
     H::Elem: IndexElem,
@@ -1722,7 +1731,13 @@ where
                         f.lifted = lifted;
                         if !full_alpha { f.page_alpha *= nav.tabs.stack.transition.page_alpha(); }
                         let drawn_from = super::placeholder::mark();
-                        backdrop::draw_span("page", || inst.screen.draw(&mut f));
+                        backdrop::draw_span("page", || {
+                            // ytnative: the app's own ground, part of the page's picture.
+                            if inst.screen.render() == crate::screen::RenderStrategy::Page {
+                                if let Some(ground) = PAGE_GROUND.get() { ground(f.painter); }
+                            }
+                            inst.screen.draw(&mut f)
+                        });
                         if capture { *page_debt = Some((e.id, super::placeholder::since(drawn_from))); }
                         report.drawn.push(inst.id);
                         let drawn_stops = f.into_stops();

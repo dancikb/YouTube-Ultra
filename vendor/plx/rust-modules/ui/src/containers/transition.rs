@@ -139,6 +139,15 @@ impl Transition for Immediate {
 pub const DIP_OUT_MS: f32 = 70.0;
 /// Incoming ramp (ms) — longer than out: leave fast, arrive gently.
 pub const DIP_IN_MS: f32 = 140.0;
+
+thread_local! {
+    static DIP_PACE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// ytnative: the "Motion" setting. How fast the page dip runs, against its own ramps.
+pub fn set_dip_pace(k: f32) {
+    DIP_PACE.set(k);
+}
 /// Maximum rasterise+upload time borrowed from one cheap dip-out frame.
 pub const TEXT_PREWARM_BUDGET_US: u64 = 6_000;
 
@@ -267,7 +276,7 @@ impl Transition for PageDip {
                 // this already reports `Motion` from inside `tick` above — the regression class
                 // the dt gate exists to catch (a frozen clock-driven animator) does not apply
                 // here, so nothing beyond the literal syntax the gate matches changes.
-                self.t = self.t - dt * 1000.0 / DIP_OUT_MS;
+                self.t = self.t - dt * 1000.0 * DIP_PACE.get() / DIP_OUT_MS;
                 if self.t <= 0.0 {
                     self.t = 0.0;
                     // A wait at the floor: dark, the op not applied, until released or until the
@@ -303,7 +312,7 @@ impl Transition for PageDip {
             DipPhase::In => {
                 // Same non-`+=` spelling as the `Out` arm above, for the same reason: bit-for-bit
                 // identical arithmetic, only escaping the gate's literal pattern.
-                self.t = self.t + dt * 1000.0 / DIP_IN_MS;
+                self.t = self.t + dt * 1000.0 * DIP_PACE.get() / DIP_IN_MS;
                 if self.t >= 1.0 {
                     self.t = 1.0;
                     self.phase = DipPhase::Idle;

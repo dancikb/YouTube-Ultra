@@ -1868,7 +1868,7 @@ pub(crate) fn step_page_scroll(sp: &mut Spring, target: f32, dt: f32) {
 /// ytnative: "Motion: Bouncy". The card the focus comes to swings a little past its size.
 static BOUNCES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The damping of that pop (1: no swing).
-pub(crate) const POP_BOUNCE: f32 = 0.5;
+pub(crate) const POP_BOUNCE: f32 = 0.3;
 
 pub fn set_pop_bounce(on: bool) {
     BOUNCES.store(on, std::sync::atomic::Ordering::Relaxed);
