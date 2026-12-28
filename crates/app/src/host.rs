@@ -92,6 +92,8 @@ pub enum YtArg {
     DownloadsClear,
     /// The player's subtitles button: off, or one of the video's subtitle languages.
     SubtitleMenu,
+    /// One of the player's buttons, held: move, hide (by its name in the settings).
+    ButtonMenu(String),
     /// The player's quality button: the qualities the video has.
     QualityMenu,
     /// The subscribe button of a subscribed channel: its notification bell (all, personalized,
@@ -181,6 +183,7 @@ impl ScreenArg for YtArg {
             YtArg::ProblemReport => 33,
             YtArg::LiveChat => 21,
             YtArg::Ask(_) => 52,
+            YtArg::ButtonMenu(_) => 53,
         })
     }
     fn title(&self) -> Option<&str> {
@@ -525,6 +528,7 @@ impl Mounter<YtHost> for Mount {
             YtArg::DownloadsClear => Box::new(screens::menu::MenuScreen::downloads_clear(entry, cx)),
             YtArg::Download(w) => Box::new(screens::menu::MenuScreen::download(entry, w.clone(), cx)),
             YtArg::SubtitleMenu => Box::new(screens::menu::MenuScreen::subtitles(entry, cx)),
+            YtArg::ButtonMenu(key) => Box::new(screens::menu::MenuScreen::button(entry, key, cx)),
             YtArg::QualityMenu => Box::new(screens::menu::MenuScreen::qualities(entry, cx)),
             YtArg::BellMenu => Box::new(screens::menu::MenuScreen::bell(entry, cx)),
             YtArg::UpdatePrompt => Box::new(screens::menu::MenuScreen::update(entry)),

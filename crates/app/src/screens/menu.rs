@@ -58,6 +58,12 @@ enum Act {
     TabCarry,
     /// The tabs as they were before the last move.
     TabsUndo,
+    /// The player's held button is carried.
+    ButtonCarry,
+    /// The player's buttons as they were before the last move.
+    ButtonsUndo,
+    /// A button out of the player (by its name in the settings).
+    ButtonHide(String),
     /// A tab: out of the bar (it stays in the "More" sheet).
     SectionHide(String),
     /// A local channel group: a new name (group id, current name).
@@ -210,9 +216,9 @@ fn icon_of(act: &Act) -> Option<ui::icon::Kind> {
         Act::ReportAi(..) => K::Info,
         Act::SectionRefresh(_) | Act::SectionResetName(_) => K::Repeat,
         Act::SectionRename(..) | Act::GroupRename(..) | Act::RenameLocal(..) => K::Pencil,
-        Act::TabCarry => K::Swap,
-        Act::TabsUndo => K::Undo,
-        Act::SectionHide(_) => K::Minus,
+        Act::TabCarry | Act::ButtonCarry => K::Swap,
+        Act::TabsUndo | Act::ButtonsUndo => K::Undo,
+        Act::SectionHide(_) | Act::ButtonHide(_) => K::Minus,
         Act::GroupDelete(..) | Act::DeleteLocal(..) => K::Trash,
         Act::MarkWatched(_, on) => if *on { K::Check } else { K::History },
         Act::OpenChannel(_) | Act::MoreFrom(..) => K::User,
@@ -277,6 +283,9 @@ pub struct MenuScreen {
     armed: Option<usize>,
     /// A held tab's: it hangs under the tab (its place on the bar), and Left and Right carry it.
     tab: Option<Rect>,
+    /// A held button's of the player: it opens beside the button (its place), and Left and Right
+    /// carry it.
+    button: Option<Rect>,
     /// The sheet floats at the right, clear of the video, instead of in the middle of the page.
     side: bool,
     /// Opened over the player (a suggestion's menu): playing replaces the video that plays.
@@ -530,6 +539,7 @@ impl MenuScreen {
             refocus: std::cell::Cell::new(None),
             armed: None,
             tab: None,
+            button: None,
             side: false,
             over_player: false,
             state: State(title.clone()),
@@ -563,6 +573,29 @@ impl MenuScreen {
         m
     }
 
+    /// The menu of one of the player's buttons, held. `acts`: what it does besides moving it.
+    fn of_button(entry: EntryId, title: String, mut acts: Vec<(String, Act)>, at: Rect, cx: &Cx<'_, YtHost>) -> Self {
+        if super::player::carry::can_undo(&cx.views.store.settings) {
+            acts.insert(0, (tr("Undo the last move").to_string(), Act::ButtonsUndo));
+        }
+        acts.insert(0, (tr("Move").to_string(), Act::ButtonCarry));
+        let mut m = Self::make(entry, title, acts);
+        m.side = true; // over the video: no shade
+        m.button = Some(at);
+        m.fit();
+        m
+    }
+
+    /// One of the player's buttons, held.
+    pub fn button(entry: EntryId, key: &str, cx: &Cx<'_, YtHost>) -> Self {
+        let title = super::player::button_name(key).to_string();
+        let acts = vec![(tr("Hide from the player").to_string(), Act::ButtonHide(key.to_string())), (tr("Close").to_string(), Act::Close)];
+        let at = super::player::carry::take_held_at().unwrap_or(Rect::new(927.0, 842.0, 66.0, 66.0));
+        let mut m = Self::of_button(entry, title, acts, at, cx);
+        m.state = State(format!("button {key}"));
+        m
+    }
+
     /// The room of the rows of a sheet with `n` of them.
     fn rows_rect(n: usize, side: bool) -> Rect {
         let w = if side { 600.0 } else { 700.0 };
@@ -578,6 +611,17 @@ impl MenuScreen {
             let r = &mut self.list.rect;
             r.x = (tab.x + (tab.w - r.w) / 2.0).clamp(84.0, 1836.0 - r.w);
             r.y = super::browse::UNDER_BAR + HEAD;
+        }
+        if let Some(b) = self.button {
+            // Clear of the lifted button: under one at the top, over one above the seek bar.
+            const APART: f32 = 40.0;
+            const MARGIN: f32 = 36.0;
+            let r = &mut self.list.rect;
+            r.x = (b.x + (b.w - r.w) / 2.0).clamp(84.0, 1836.0 - r.w);
+            let under = b.y < 540.0;
+            let room = if under { 1080.0 - MARGIN - (b.y + b.h + APART) } else { b.y - APART - MARGIN } - HEAD - FOOT;
+            r.h = r.h.min((room / ROW_H).floor() * ROW_H);
+            r.y = if under { b.y + b.h + APART + HEAD } else { b.y - APART - FOOT - r.h };
         }
     }
 
@@ -1134,7 +1178,14 @@ impl MenuScreen {
     /// ticked.
     pub fn subtitles(entry: EntryId, cx: &Cx<'_, YtHost>) -> Self {
         let (v, cur) = subtitle_choices(cx);
-        let acts = v.into_iter().enumerate().map(|(i, (label, lang))| (if i == cur { format!("{label}  \u{2713}") } else { label }, Act::SetSubtitles(lang))).collect();
+        let acts: Vec<(String, Act)> = v.into_iter().enumerate().map(|(i, (label, lang))| (if i == cur { format!("{label}  \u{2713}") } else { label }, Act::SetSubtitles(lang))).collect();
+        // The button was held: it is lifted, and can be moved from here as the others.
+        if let Some(at) = super::player::carry::take_held_at() {
+            let n = acts.len();
+            let m = Self::of_button(entry, tr("Subtitles").to_string(), acts, at, cx);
+            m.refocus.set(Some(m.acts.len() - n + cur));
+            return m;
+        }
         let m = Self::make(entry, tr("Subtitles").to_string(), acts).at_side();
         m.refocus.set(Some(cur));
         m
@@ -1241,6 +1292,9 @@ impl MenuScreen {
     }
 
     fn value(&self, act: &Act, cx: &Cx<'_, YtHost>) -> Option<String> {
+        if matches!(act, Act::ButtonCarry) {
+            return Some(tr("Left or Right").to_string());
+        }
         if matches!(act, Act::TabCarry) {
             return self.tab.map(|_| tr("Left or Right").to_string());
         }
@@ -1497,6 +1551,20 @@ impl MenuScreen {
                         h.undone();
                     }
                 }))));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::ButtonCarry => {
+                super::player::carry::carry(0);
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::ButtonsUndo => {
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(super::player::carry::undo))));
+                fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+            }
+            Act::ButtonHide(key) => {
+                let key = key.clone();
+                fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| super::player::carry::hide(s, &key)))));
+                fx.push(Fx::App(YtFx::Toast(tr("Hidden (Settings \u{203A} Player \u{203A} Player buttons brings it back)").to_string())));
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
             }
             Act::SectionHide(key) => {
@@ -1984,7 +2052,7 @@ impl Machine<YtHost> for MenuScreen {
             ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: key @ (Key::Left | Key::Right), edge: edge @ (Edge::Down | Edge::Repeat), .. }, .. }) if self.choice.is_none() => {
                 if let Some(i) = self.list.focused(cx, n) {
                     let act = self.acts[i].1.clone();
-                    if !matches!(act, Act::TabCarry) && self.value(&act, cx).is_some() {
+                    if !matches!(act, Act::TabCarry | Act::ButtonCarry) && self.value(&act, cx).is_some() {
                         if *edge == Edge::Down || repeats(&act) {
                             self.run(&act, if *key == Key::Left { -1 } else { 1 }, cx, fx);
                         }
@@ -1994,6 +2062,11 @@ impl Machine<YtHost> for MenuScreen {
                 // A held tab goes where the arrow points, and its menu away.
                 if self.tab.is_some() {
                     super::browse::carry(if *key == Key::Left { -1 } else { 1 });
+                    fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
+                    return Handled::Yes;
+                }
+                if self.button.is_some() {
+                    super::player::carry::carry(if *key == Key::Left { -1 } else { 1 });
                     fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
                     return Handled::Yes;
                 }
@@ -2101,6 +2174,9 @@ impl Screen<YtHost> for MenuScreen {
         // Over the shade, and over the sheet that grows out of it.
         if self.tab.is_some() {
             super::browse::draw_lifted(p, f.measure);
+        }
+        if self.button.is_some() {
+            super::player::carry::draw_lifted(p);
         }
         super::common::toast(p, cx);
     }

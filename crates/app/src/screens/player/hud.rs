@@ -69,6 +69,74 @@ pub(super) const BAR: Rect = Rect::new(LEFT, BAR_Y - 3.0, RIGHT - LEFT, 6.0);
 pub(super) const CONTROLS_TOP: f32 = 792.0;
 const COMPACT_TOP: f32 = 850.0;
 
+/// A button in line `line` (0 the cluster, 1 the row) of `n` counted from the left, for what is at `x`.
+pub(super) fn slot_at(cx: &Cx<'_, YtHost>, line: usize, n: usize, x: f32) -> usize {
+    slot(if line == 0 { RIGHT - clock_room(cx) } else { RIGHT }, n, x)
+}
+
+fn slot(right: f32, n: usize, x: f32) -> usize {
+    let x0 = right - n as f32 * (BTN + GAP) + GAP / 2.0;
+    (((x - x0) / (BTN + GAP)).floor().max(0.0) as usize).min(n.saturating_sub(1))
+}
+
+/// The line the pointer means at `y`.
+pub(super) fn line_at(y: f32) -> Option<usize> {
+    if y < 260.0 {
+        Some(0)
+    } else if y > 740.0 {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// The name the settings keep button `id` under; `None` for one that has a fixed place.
+pub(super) fn key_of(id: usize) -> Option<&'static str> {
+    BUTTONS.iter().find(|b| b.1 == id).map(|b| b.0)
+}
+
+pub(super) fn id_of(key: &str) -> Option<usize> {
+    BUTTONS.iter().find(|b| b.0 == key).map(|b| b.1)
+}
+
+/// How much larger a lifted button is, and how far it stands off its line.
+const LIFT_GROW: f32 = 0.2;
+const LIFT_OFF: f32 = 14.0;
+/// The line that says how to carry a button, between the transport and the row.
+const HINT_Y: f32 = 704.0;
+
+/// A lifted button as it was drawn in this frame.
+#[derive(Clone)]
+pub(crate) struct Lifted {
+    /// Its place in its line.
+    r: Rect,
+    kind: Kind,
+    filled: bool,
+    /// The speed is its own icon.
+    text: Option<(String, i32)>,
+    /// 0 in its place, 1 lifted.
+    k: f32,
+}
+
+impl Lifted {
+    pub fn draw(&self, p: plx_ui::Painter) {
+        let (r, k) = (self.r, self.k);
+        // Off the line and into the picture.
+        let off = if r.y < MID_Y { LIFT_OFF } else { -LIFT_OFF };
+        let p = p.translate(0.0, off * k);
+        let s = 1.0 + LIFT_GROW * k;
+        let p = if s == 1.0 { p } else { p.zoomed(plx_gfx::gfx::Zoom::about(r, (0.5, 0.5), s)) };
+        ui::fill(p, Rect::new(r.x - 8.0, r.y + 2.0, r.w + 16.0, r.h + 14.0), r.h / 2.0 + 8.0, [0.0, 0.0, 0.0, 0.3 * k.clamp(0.0, 1.0)]);
+        glass::lens(p, r, r.h / 2.0);
+        match &self.text {
+            Some((t, size)) => {
+                ui::text_raw(p, t, r.x + r.w / 2.0, cy_of(r) - *size as f32 * 0.66, *size, glass::LENS_INK, ui::ALIGN_CENTER, true);
+            }
+            None => glass::icon_cell(p, r, self.kind, Look { focused: true, filled: self.filled, ..Default::default() }),
+        }
+    }
+}
+
 /// The room the time in the corner takes, with the gap before it.
 fn clock_room(cx: &Cx<'_, YtHost>) -> f32 {
     if cx.views.store.settings.show_clock {
@@ -101,18 +169,30 @@ fn live_label(st: &crate::player::Status) -> String {
 /// The room of [`live_label`]'s dot.
 const LIVE_DOT: f32 = 26.0;
 
+/// Whether button `i` shows for this video and this viewer, wherever it is placed.
+fn shows(cx: &Cx<'_, YtHost>, i: usize) -> bool {
+    !(kids_off(cx, i)
+        || (i == OSD_CHAPTERS && !has_chapters(cx))
+        || (cx.views.store.settings.child_mode && matches!(i, OSD_COMMENTS | OSD_SEARCH | OSD_DOWNLOAD))
+        || (cx.views.player.live && i == OSD_DOWNLOAD))
+}
+
+/// [`shows`] by the settings' name.
+pub(super) fn key_shows(cx: &Cx<'_, YtHost>, key: &str) -> bool {
+    id_of(key).is_some_and(|i| shows(cx, i))
+}
+
 /// The buttons of the player, line by line, left to right.
 pub(super) fn layout(cx: &Cx<'_, YtHost>) -> Vec<Cell> {
-    let st = cx.views.player;
     let s = &cx.views.store.settings;
-    let here = |i: &usize| {
-        !(kids_off(cx, *i)
-            || (*i == OSD_CHAPTERS && !has_chapters(cx))
-            || (s.child_mode && matches!(*i, OSD_COMMENTS | OSD_SEARCH | OSD_DOWNLOAD))
-            || (st.live && *i == OSD_DOWNLOAD))
-    };
-    let top: Vec<usize> = ids(&s.player_top).into_iter().filter(here).collect();
-    let bar: Vec<usize> = ids(&s.player_bar).into_iter().filter(here).collect();
+    layout_of(cx, &s.player_top, &s.player_bar)
+}
+
+/// [`layout`] with these buttons in the cluster and the row.
+pub(super) fn layout_of(cx: &Cx<'_, YtHost>, top: &[String], bar: &[String]) -> Vec<Cell> {
+    let st = cx.views.player;
+    let top: Vec<usize> = ids(top).into_iter().filter(|i| shows(cx, *i)).collect();
+    let bar: Vec<usize> = ids(bar).into_iter().filter(|i| shows(cx, *i)).collect();
     let failed = matches!(st.phase, Phase::Failed(_));
     let mut cells = place(&top, &bar, !st.channel_id.is_empty(), !failed, clock_room(cx));
     if st.live && !failed {
@@ -189,6 +269,12 @@ pub(super) fn across(cells: &[Cell], sel: usize, dir: i32) -> Option<usize> {
     None
 }
 
+/// The movable button closest to the place `at`, in its line before any other.
+fn nearest(cells: &[Cell], at: [f32; 2]) -> Option<usize> {
+    let far = |c: &Cell| (c.r.x - at[0]).abs() + 10.0 * (c.r.y - at[1]).abs();
+    cells.iter().filter(|c| key_of(c.id).is_some()).min_by(|a, b| far(a).total_cmp(&far(b))).map(|c| c.id)
+}
+
 fn cy_of(r: Rect) -> f32 {
     r.y + r.h / 2.0
 }
@@ -262,6 +348,14 @@ pub fn icon_of(i: usize, st: &crate::player::Status, s: &Settings) -> Kind {
     }
 }
 
+/// What stands on the speed button, `w` wide, and its size.
+fn speed_face(m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, w: f32) -> (String, i32) {
+    let rate = cx.views.player.rate;
+    let t = format!("{}x", (if rate > 0.0 { rate } else { 1.0 } * 100.0).round() / 100.0);
+    let size = if ui::text_width(m, &t, 24, true) > w - 14.0 { 19 } else { 24 };
+    (t, size)
+}
+
 impl PlayerScreen {
     /// Seeking from the bar shows only the bar, the times and the storyboard frame, until another
     /// key than the seek keys is pressed.
@@ -271,7 +365,13 @@ impl PlayerScreen {
 
     /// The top of what the controls cover now: subtitles stay above it.
     pub(super) fn covered_from(&self) -> f32 {
-        if self.seeking_only() { COMPACT_TOP } else { CONTROLS_TOP }
+        if self.carry.is_some() {
+            HINT_Y
+        } else if self.seeking_only() {
+            COMPACT_TOP
+        } else {
+            CONTROLS_TOP
+        }
     }
 
     pub(super) fn draw_hud(&mut self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>) {
@@ -289,28 +389,53 @@ impl PlayerScreen {
         p.rect(Rect::new(0.0, 880.0, 1920.0, 200.0), 0.0, ui::dimmed([0.0, 0.0, 0.0, 0.66]), ui::dimmed([0.0, 0.0, 0.0, 0.88]), 0.0);
         let mut free = RIGHT;
         if !compact {
-            let cells = layout(cx);
+            // The buttons where they belong; drawn on the way there while one is moved.
+            let cells = self.layout(cx);
+            self.keep_selected(&cells);
+            let drawn = self.slide(&cells);
             self.draw_title(p, m, cx, &cells);
             free = cells.iter().filter(|c| c.zone == Zone::Bar && c.id != OSD_LIVE).map(|c| c.r.x).fold(RIGHT, f32::min) - 32.0;
-            for c in cells.iter().filter(|c| c.id != OSD_CHANNEL) {
+            let up = self.off_line();
+            let lift = self.lift.step([up.is_some() as u8 as f32], 0.01, true)[0];
+            if up.is_some() {
+                self.lifted = up;
+            } else if lift == 0.0 {
+                self.lifted = None;
+            }
+            for c in drawn.iter().filter(|c| c.id != OSD_CHANNEL && self.lifted != Some(c.id)) {
                 glass::over_video(p, c.r, c.r.h / 2.0);
             }
             // One lens, gliding from button to button inside a row (the channel and "live" stand
             // on their own at the far end of theirs).
-            let hot = cells.iter().find(|c| self.is_hot(**c));
+            let hot = drawn.iter().find(|c| self.is_hot(**c) && self.lifted.is_none());
             let row = hot.map_or(0, |c| (c.r.y + c.r.h / 2.0) as u32 * 4 + (c.id == OSD_CHANNEL) as u32 + 2 * (c.id == OSD_LIVE) as u32);
             let to = hot.map(|c| if c.id == OSD_CHANNEL { glass::pill_lens(c.r) } else { c.r });
             let lens = if p.is_recording() { to } else { self.lens.step_in(row, to) };
             if let Some(l) = lens {
                 glass::lens(p, l, l.h / 2.0);
             }
-            for c in &cells {
+            for c in drawn.iter().filter(|c| self.lifted != Some(c.id)) {
                 self.draw_button(p, m, cx, *c, lens);
             }
-            for c in &cells {
+            for c in drawn.iter().filter(|_| self.lifted.is_none()) {
                 self.draw_name(p, m, cx, *c);
             }
+            // Off its line, so over all the others.
+            let lifted = self.lifted.and_then(|id| drawn.iter().find(|c| c.id == id)).map(|c| {
+                let (kind, look) = face(c.id, self, cx);
+                Lifted { r: c.r, kind, filled: look.filled, text: (c.id == OSD_SPEED).then(|| speed_face(m, cx, c.r.w)), k: lift }
+            });
+            if let Some(l) = &lifted {
+                l.draw(p);
+            }
+            carry::note_lifted(lifted);
+            if let Some(c) = &self.carry {
+                self.draw_hint(p.alpha(lift.clamp(0.0, 1.0)), m, cx, c);
+            }
             self.cells = cells;
+        } else {
+            self.drawn.clear();
+            carry::note_lifted(None);
         }
         self.draw_time(p, m, cx, free, compact);
         let seek_top = self.draw_bar(p, m, cx);
@@ -318,8 +443,73 @@ impl PlayerScreen {
             self.draw_peek(p, m, cx);
         }
         // Over the chapter's name and the frame while seeking.
-        let toast_y = if compact { 760.0 } else { 664.0 };
+        let toast_y = if compact { 760.0 } else if self.carry.is_some() { HINT_Y - 82.0 } else { 664.0 };
         common::toast_at(p, cx, seek_top.map_or(toast_y, |top| toast_y.min(top - 90.0)));
+    }
+
+    /// The buttons as they are placed now: with one carried, where it has them.
+    pub(super) fn layout(&self, cx: &Cx<'_, YtHost>) -> Vec<Cell> {
+        match &self.carry {
+            Some(c) => layout_of(cx, &c.lines()[0], &c.lines()[1]),
+            None => layout(cx),
+        }
+    }
+
+    /// The button off its line: its menu is up, or it is carried.
+    fn off_line(&self) -> Option<usize> {
+        self.carry.as_ref().and_then(|c| id_of(c.key())).or(self.held)
+    }
+
+    /// The selected button is gone (hidden from its menu, or not for this video): the nearest one
+    /// to where it was is selected.
+    fn keep_selected(&mut self, cells: &[Cell]) {
+        let Some(sel) = self.osd_sel.filter(|sel| cells.iter().all(|c| c.id != *sel)) else { return };
+        if let Some(to) = self.drawn.get(&sel).and_then(|at| nearest(cells, *at)) {
+            self.osd_sel = Some(to);
+        }
+    }
+
+    /// `cells` as they are drawn in this frame: once their order changes, each button is on its way
+    /// to its place.
+    fn slide(&mut self, cells: &[Cell]) -> Vec<Cell> {
+        let order: Vec<usize> = cells.iter().filter(|c| key_of(c.id).is_some()).map(|c| c.id).collect();
+        let was = std::mem::replace(&mut self.order, order);
+        if self.carry.is_some() || (was != self.order && !self.drawn.is_empty()) {
+            self.sliding = true;
+        }
+        let mut out = cells.to_vec();
+        if self.sliding {
+            let mut there = true;
+            for c in out.iter_mut().filter(|c| key_of(c.id).is_some()) {
+                let to = [c.r.x, c.r.y];
+                let from = self.drawn.get(&c.id).copied().unwrap_or(to);
+                let [x, y] = self.slots.entry(c.id).or_insert_with(|| crate::motion::Follow::from(from)).step(to, 0.5, true);
+                there &= [x, y] == to;
+                c.r = Rect::new(x, y, c.r.w, c.r.h);
+            }
+            if there && self.carry.is_none() {
+                self.sliding = false;
+                self.slots.clear();
+            }
+        }
+        self.drawn = out.iter().map(|c| (c.id, [c.r.x, c.r.y])).collect();
+        out
+    }
+
+    /// How to carry the button.
+    fn draw_hint(&self, p: plx_ui::Painter, m: &dyn plx_machine::machine::Measure, cx: &Cx<'_, YtHost>, c: &carry::Carry) {
+        let shown = |k: &str| key_shows(cx, k);
+        let hint = crate::i18n::tr(if c.line() == 0 {
+            "Left and Right move the button, Down takes it to the lower row. OK drops it, Back puts it back."
+        } else if c.fits_in(0, &shown) {
+            "Left and Right move the button, Up takes it to the top. OK drops it, Back puts it back."
+        } else {
+            "Left and Right move the button. The top has no room for more. OK drops it, Back puts it back."
+        });
+        let w = ui::text_width(m, hint, 25, true) + 64.0;
+        let r = Rect::new(960.0 - w / 2.0, HINT_Y, w, 60.0);
+        ui::fill(p, r, 30.0, [0.08, 0.08, 0.09, 0.9]);
+        ui::text_raw(p, hint, r.x + 32.0, r.y + 14.0, 25, ui::WHITE, ui::ALIGN_LEFT, true);
     }
 
     /// The channel's picture, the title and the line under it: channel, views, age; under that
@@ -404,10 +594,8 @@ impl PlayerScreen {
         }
         // The speed is its own icon, as in YTKACE.
         if c.id == OSD_SPEED {
-            let rate = if st.rate > 0.0 { st.rate } else { 1.0 };
-            let look = Look { on: (rate - 1.0).abs() > 0.01, ..look };
-            let t = format!("{}x", (rate * 100.0).round() / 100.0);
-            let size = if ui::text_width(m, &t, 24, true) > r.w - 14.0 { 19 } else { 24 };
+            let look = Look { on: st.rate > 0.0 && (st.rate - 1.0).abs() > 0.01, ..look };
+            let (t, size) = speed_face(m, cx, r.w);
             ui::text_raw(p, &t, cx_, cy - size as f32 * 0.66, size, look.ink(), ui::ALIGN_CENTER, true);
             return;
         }
@@ -617,6 +805,29 @@ mod tests {
         assert_eq!(across(&bare, OSD_PLAY, 1), None);
         let failed = place(&[OSD_OPTIONS], &[OSD_LIKE], false, false, 0.0);
         assert_eq!(across(&failed, OSD_OPTIONS, 1), Some(OSD_LIKE));
+    }
+
+    #[test]
+    fn what_points_at_a_button_finds_its_place_in_the_line() {
+        let c = all();
+        for (zone, right) in [(Zone::Top, RIGHT - 120.0), (Zone::Bar, RIGHT)] {
+            let line: Vec<&Cell> = c.iter().filter(|c| c.zone == zone && c.id != OSD_CHANNEL).collect();
+            for (k, b) in line.iter().enumerate() {
+                assert_eq!(slot(right, line.len(), b.r.x + b.r.w / 2.0), k);
+            }
+            assert_eq!(slot(right, line.len(), 0.0), 0);
+            assert_eq!(slot(right, line.len(), 1920.0), line.len() - 1);
+        }
+    }
+
+    #[test]
+    fn next_to_a_button_that_went_is_another_of_its_line() {
+        let c = all();
+        let at = |id: usize| c.iter().find(|c| c.id == id).map(|c| [c.r.x, c.r.y]).unwrap();
+        let without = |id: usize| c.iter().copied().filter(|c| c.id != id).collect::<Vec<_>>();
+        assert_eq!(nearest(&without(OSD_INFO), at(OSD_INFO)), Some(OSD_SLEEP));
+        assert_eq!(nearest(&without(OSD_SB), at(OSD_SB)), Some(OSD_CC));
+        assert_eq!(nearest(&place(&[], &[], true, true, 0.0), at(OSD_SB)), None);
     }
 
     #[test]

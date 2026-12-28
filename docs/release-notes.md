@@ -2,3 +2,5 @@
 - New: move a tab right in the bar. Hold OK on it, carry it with Left and Right, and press OK to drop it; Back puts it back where it was
 - New: carry a tab past More to put it away, and "Undo the last move" in the menu of any tab takes the last move back
 - New: pinned channels and playlists can stand anywhere among the tabs
+- New: rearrange the player's buttons right in the player. Hold OK on one, carry it with Left and Right, take it to the top or the lower row with Up and Down, and press OK to drop it; Back puts it back. Its menu also hides it and undoes the last move
+- Changed: the player's movable buttons act when OK is let go, so that holding OK can pick them up

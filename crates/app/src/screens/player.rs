@@ -26,6 +26,12 @@ const T_SUGG_HOLD: TimerId = TimerId(3);
 /// OK held on the subtitles button ("Hold OK on the player's Subtitles button for the languages").
 const T_CC_HOLD: TimerId = TimerId(4);
 const SUGG_HOLD_MS: u32 = 500;
+/// OK held on a button that can be moved: it is lifted.
+const T_BTN_HOLD: TimerId = TimerId(5);
+/// The pointer moved this far with its button held drags the button under it.
+const DRAG_PX: f32 = 60.0;
+/// A carried button goes back when no key came for this long: the controls do not stay up for good.
+const CARRY_IDLE_MS: u32 = 60_000;
 
 const WCODE_PLAY: u32 = 450;
 const WCODE_PAUSE: u32 = 72;
@@ -46,6 +52,7 @@ impl LogicalState for State {
     }
 }
 
+pub(crate) mod carry;
 pub(crate) mod hud;
 mod seek_line;
 
@@ -86,6 +93,23 @@ pub struct PlayerScreen {
     sugg_press: Option<(usize, bool)>,
     /// OK went down on the subtitles button, which has a hold of its own ([`Self::ok_osd`]).
     cc_press: bool,
+    /// OK went down on this button: it is pressed on release, or lifted when held.
+    btn_press: Option<usize>,
+    /// Where the pointer pressed a button.
+    press_at: Option<(f32, f32)>,
+    /// The lifted button whose menu is up.
+    held: Option<usize>,
+    /// The button on its way through the lines.
+    carry: Option<carry::Carry>,
+    /// The button drawn lifted (until it is back in its line), and how far it is.
+    lifted: Option<usize>,
+    lift: crate::motion::Follow<1>,
+    /// The buttons on the way to their places, while their order changes; the order and where they
+    /// were drawn last, for the way's beginning.
+    slots: std::collections::HashMap<usize, crate::motion::Follow<2>>,
+    sliding: bool,
+    order: Vec<usize>,
+    drawn: std::collections::HashMap<usize, [f32; 2]>,
     /// Screen dimming: the picture is dimmed now, and the last key press (views.now_ms clock).
     dimmed: bool,
     /// Opened, not drawn yet ([`STAYS_DARK`] is over with its first frame).
@@ -138,6 +162,16 @@ impl PlayerScreen {
             row_rects: Vec::new(),
             sugg_press: None,
             cc_press: false,
+            btn_press: None,
+            press_at: None,
+            held: None,
+            carry: None,
+            lifted: None,
+            lift: Default::default(),
+            slots: Default::default(),
+            sliding: false,
+            order: Vec::new(),
+            drawn: Default::default(),
             dimmed: false,
             fresh: false,
             last_key_ms: 0,
@@ -638,13 +672,154 @@ impl PlayerScreen {
 
     /// OK (or the pointer's button) went down on OSD button `i`. The subtitles button waits for the
     /// release when it has a hold of its own: a short press switches, a held one opens the languages.
+    /// So do the others that can be moved: held, they are lifted.
     fn ok_osd(&mut self, i: usize, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         if i == OSD_CC && cx.views.store.settings.subtitle_hold && !cx.views.player.captions.is_empty() {
             self.remember(i);
             self.cc_press = true;
             fx.push(Fx::Timer { id: T_CC_HOLD, after_ms: SUGG_HOLD_MS });
+        } else if hud::key_of(i).is_some() {
+            self.btn_press = Some(i);
+            fx.push(Fx::Timer { id: T_BTN_HOLD, after_ms: SUGG_HOLD_MS });
         } else {
             self.press_osd(i, cx, fx);
+        }
+    }
+
+    /// OK went down on a button and nothing came of it yet: nothing will.
+    fn drop_press(&mut self, fx: &mut Effects<'_, YtHost>) {
+        if std::mem::take(&mut self.cc_press) {
+            fx.push(Fx::CancelTimer(T_CC_HOLD));
+        }
+        if self.btn_press.take().is_some() {
+            fx.push(Fx::CancelTimer(T_BTN_HOLD));
+        }
+    }
+
+    /// Button `i` was held: it comes off its line, its menu beside it.
+    fn lift(&mut self, i: usize, menu: YtArg, fx: &mut Effects<'_, YtHost>) {
+        self.remember(i);
+        self.held = Some(i);
+        carry::hold_at(self.cells.iter().find(|c| c.id == i).map(|c| c.r));
+        self.pointer = None;
+        // (Selected while the menu is up too: the seek bar does not light up meanwhile.)
+        self.osd_sel = Some(i);
+        self.osd_back = Some(i);
+        fx.push(Fx::Nav(NavOp::Present(menu)));
+        fx.invalidate(plx_machine::present::Provenance::Input);
+    }
+
+    /// Button `i` is carried from now on.
+    fn take_up(&mut self, i: usize, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+        self.carry = hud::key_of(i).and_then(|k| carry::Carry::lift(carry::lines(&cx.views.store.settings), k));
+        if self.carry.is_some() {
+            self.pointer = None;
+            self.osd_sel = Some(i);
+            self.last_key_ms = cx.views.now_ms;
+            self.show_hud(cx, fx);
+        }
+    }
+
+    /// The carried button stays where it is now, or goes back to where it was.
+    fn put_down(&mut self, keep: bool, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
+        let Some(c) = self.carry.take() else { return };
+        if keep && c.moved(&|k| hud::key_shows(cx, k)) {
+            let lines = c.lines().clone();
+            fx.push(Fx::App(YtFx::EditSettings(Box::new(move |s| carry::set(s, lines)))));
+        }
+        if let Some(i) = hud::id_of(c.key()) {
+            self.osd_sel = Some(i);
+            self.remember(i);
+        }
+        self.show_hud(cx, fx);
+    }
+
+    /// The carried button to where the pointer is, if that is in one of the lines.
+    fn aim(&mut self, x: f32, y: f32, cx: &Cx<'_, YtHost>) -> bool {
+        let shown = |k: &str| hud::key_shows(cx, k);
+        let (Some(line), Some(c)) = (hud::line_at(y), &mut self.carry) else { return false };
+        let k = hud::slot_at(cx, line, c.count(line, &shown), x);
+        c.put(line, k, &shown)
+    }
+
+    /// What a button being carried does with an event; `None`: nothing of its own.
+    fn carry_step(&mut self, ev: &ScreenEvent<YtHost>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Option<Handled> {
+        // Another account's buttons are there now.
+        if !self.carry.as_ref()?.fits(&cx.views.store.settings) {
+            self.carry = None;
+            return None;
+        }
+        let shown = |k: &str| hud::key_shows(cx, k);
+        match ev {
+            // Another page came over it.
+            ScreenEvent::Cover => {
+                self.put_down(false, cx, fx);
+                None
+            }
+            // The controls stay.
+            ScreenEvent::Timer(T_HIDE) => {
+                if cx.views.now_ms.wrapping_sub(self.last_key_ms) >= CARRY_IDLE_MS {
+                    self.put_down(false, cx, fx);
+                } else {
+                    self.show_hud(cx, fx);
+                }
+                Some(Handled::Yes)
+            }
+            ScreenEvent::Input(InputEvent { kind, .. }) => {
+                let dragged = self.carry.as_ref()?.dragged;
+                match kind {
+                    InputKind::Key { key: Key::Ok, edge: Edge::Up, .. } if dragged => self.put_down(true, cx, fx),
+                    InputKind::Key { key, edge, sym, wcode, .. } => {
+                        self.last_key_ms = cx.views.now_ms;
+                        self.ptr_quiet = true;
+                        self.ptr_anchor = None;
+                        // (The wheel sends arrows without a code.)
+                        let real = *sym != 0 || *wcode != 0;
+                        let c = self.carry.as_mut()?;
+                        match (key, edge) {
+                            (Key::Left | Key::Right, Edge::Down | Edge::Repeat) if real => {
+                                c.step(if *key == Key::Left { -1 } else { 1 }, &shown);
+                                self.show_hud(cx, fx);
+                            }
+                            (Key::Up | Key::Down, Edge::Down) if real => {
+                                let dir = if *key == Key::Up { -1 } else { 1 };
+                                let to = if dir < 0 { 0 } else { 1 };
+                                // Straight up or down from where it is.
+                                let id = hud::id_of(c.key());
+                                let x = self.cells.iter().find(|b| Some(b.id) == id).map_or(0.0, |b| b.r.x + b.r.w / 2.0);
+                                let k = hud::slot_at(cx, to, c.count(to, &shown), x);
+                                c.cross(dir, k, &shown);
+                                self.show_hud(cx, fx);
+                            }
+                            (Key::Ok, Edge::Down) => self.put_down(true, cx, fx),
+                            (Key::Back, Edge::Down) => {
+                                // Its release is not a BACK of its own.
+                                self.back_swallow_up = true;
+                                self.put_down(false, cx, fx);
+                            }
+                            (Key::Left | Key::Right | Key::Up | Key::Down | Key::Ok | Key::Back, _) => {}
+                            // Play, pause and the like work as ever.
+                            _ => return None,
+                        }
+                    }
+                    InputKind::Drag { x, y, .. } if dragged => {
+                        self.last_key_ms = cx.views.now_ms;
+                        self.aim(*x, *y, cx);
+                        self.show_hud(cx, fx);
+                    }
+                    // On the place of a button it goes there, anywhere else it stays where it is.
+                    InputKind::Click { x, y, .. } => {
+                        if self.cells.iter().any(|b| hud::key_of(b.id).is_some() && b.r.contains(*x, *y)) {
+                            self.aim(*x, *y, cx);
+                        }
+                        self.put_down(true, cx, fx);
+                    }
+                    InputKind::Pointer { .. } | InputKind::Drag { .. } | InputKind::PointerHidden | InputKind::Wheel { .. } => {}
+                    _ => return None,
+                }
+                Some(Handled::Yes)
+            }
+            _ => None,
         }
     }
 
@@ -864,6 +1039,24 @@ impl PlayerScreen {
 impl Machine<YtHost> for PlayerScreen {
     type Ev = ScreenEvent<YtHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Handled {
+        if self.held.is_some() {
+            let asked = carry::take_asked();
+            // Its menu is gone, or asks for the button to be carried.
+            if asked.is_some() || matches!(ev, ScreenEvent::Uncover) {
+                let i = self.held.take();
+                if let (Some(dir), Some(i)) = (asked, i) {
+                    self.take_up(i, cx, fx);
+                    if let Some(c) = &mut self.carry {
+                        c.step(dir, &|k| hud::key_shows(cx, k));
+                    }
+                }
+            }
+        }
+        if self.carry.is_some() {
+            if let Some(h) = self.carry_step(ev, cx, fx) {
+                return h;
+            }
+        }
         match ev {
             ScreenEvent::Mount => {
                 note_played(&self.video_id);
@@ -902,7 +1095,7 @@ impl Machine<YtHost> for PlayerScreen {
             ScreenEvent::Cover => {
                 self.covered = true;
                 self.minimize_at = None;
-                self.cc_press = false;
+                self.drop_press(fx);
                 Handled::No
             }
             ScreenEvent::Uncover => {
@@ -945,13 +1138,22 @@ impl Machine<YtHost> for PlayerScreen {
                 }
                 Handled::Yes
             }
-            // OK held on the subtitles button: the languages.
+            // OK held on the subtitles button: the languages, and the button comes off its line.
             ScreenEvent::Timer(T_CC_HOLD) => {
                 if std::mem::take(&mut self.cc_press) && !self.covered {
-                    self.open_subtitles(fx);
+                    self.lift(OSD_CC, YtArg::SubtitleMenu, fx);
                 }
                 Handled::Yes
             }
+            // OK held on another one: its menu.
+            ScreenEvent::Timer(T_BTN_HOLD) => {
+                if let Some((i, key)) = self.btn_press.take().filter(|_| !self.covered).and_then(|i| Some((i, hud::key_of(i)?))) {
+                    self.lift(i, YtArg::ButtonMenu(key.into()), fx);
+                }
+                Handled::Yes
+            }
+            // (A lifted button's menu hangs on the controls.)
+            ScreenEvent::Timer(T_HIDE) if self.held.is_some() => Handled::Yes,
             ScreenEvent::Timer(T_HIDE) => {
                 match cx.views.player.phase {
                     Phase::Playing if self.sugg_sel.is_none() && self.seek_target.is_none() => {
@@ -996,7 +1198,8 @@ impl Machine<YtHost> for PlayerScreen {
                 if p.phase != Phase::Ended {
                     self.ended_handled = false; // seeking back from the end ends it again later
                 }
-                if p.phase == Phase::Ended && !self.ended_handled && !self.covered {
+                // (Not while a button is on its way: the next video's page would take it along.)
+                if p.phase == Phase::Ended && !self.ended_handled && !self.covered && self.carry.is_none() {
                     self.ended_handled = true;
                     self.on_ended(cx, fx);
                 }
@@ -1024,6 +1227,19 @@ impl Machine<YtHost> for PlayerScreen {
                             self.ptr_quiet = false;
                             self.ptr_anchor = None;
                         }
+                    }
+                }
+                // Dragged off its place, the pressed button is carried by the pointer.
+                if let (Some((px, py)), true) = (self.press_at, matches!(ev, ScreenEvent::Input(InputEvent { kind: InputKind::Drag { .. }, .. }))) {
+                    let i = self.btn_press.or(self.cc_press.then_some(OSD_CC));
+                    if let Some(i) = i.filter(|_| (x - px).hypot(y - py) >= DRAG_PX) {
+                        self.drop_press(fx);
+                        self.take_up(i, cx, fx);
+                        if let Some(c) = &mut self.carry {
+                            c.dragged = true;
+                        }
+                        self.aim(*x, *y, cx);
+                        return Handled::Yes;
                     }
                 }
                 self.pointer = Some((*x, *y));
@@ -1067,6 +1283,7 @@ impl Machine<YtHost> for PlayerScreen {
                 let bar = hud::BAR;
                 let on_bar = !rows_full && (bar.y - 22.0..=bar.y + 30.0).contains(&y) && (bar.x..=bar.x + bar.w).contains(&x);
                 if let Some(i) = hit.filter(|_| self.hud) {
+                    self.press_at = Some((x, y));
                     self.ok_osd(i, cx, fx);
                     // Not after the screen dim, which hid them.
                     if self.hud {
@@ -1159,6 +1376,22 @@ impl Machine<YtHost> for PlayerScreen {
                     }
                     self.show_hud(cx, fx);
                     return Handled::Yes;
+                }
+                // OK let go on another button before it counted as held: pressed.
+                if *key == Key::Ok && *edge == Edge::Up {
+                    if let Some(i) = self.btn_press.take() {
+                        fx.push(Fx::CancelTimer(T_BTN_HOLD));
+                        self.press_osd(i, cx, fx);
+                        // The screen dim hid the controls: they stay hidden.
+                        if self.hud {
+                            self.show_hud(cx, fx);
+                        }
+                        return Handled::Yes;
+                    }
+                }
+                // Another key while OK is down: it no longer means the button.
+                if *edge == Edge::Down {
+                    self.drop_press(fx);
                 }
                 // Held OK is one press: its repeats would pause and play over and over.
                 if *key == Key::Ok && *edge == Edge::Repeat {
@@ -2071,6 +2304,11 @@ fn cc_switch(on: bool, choices: Vec<(String, Option<String>)>, s: &crate::settin
     let base = |l: &str| crate::i18n::known_language(l).split('-').next().unwrap_or(l).to_string();
     let there = langs.iter().any(|l| base(l) == base(&s.subtitle_language)) || s.subtitle_auto_translate;
     there.then(|| Some(s.subtitle_language.clone()))
+}
+
+/// The name of the button the settings call `key`.
+pub(crate) fn button_name(key: &str) -> &'static str {
+    osd_name(hud::id_of(key).unwrap_or(OSD_OPTIONS))
 }
 
 pub(crate) fn osd_name(i: usize) -> &'static str {
