@@ -264,7 +264,8 @@ pub fn play(s: &mut Status, video_id: &str, start_ms: u64) {
     s.video_id = video_id.into();
     s.channel_id = it.channel_id.clone().unwrap_or_default();
     s.live = it.kind == ItemKind::Live;
-    s.duration_ms = if s.live { 0 } else { 971_000 };
+    // (As long as its card says.)
+    s.duration_ms = if s.live { 0 } else { it.badge.as_deref().and_then(crate::store::parse_duration).unwrap_or(971_000) };
     s.position_ms = if start_ms > 2000 { start_ms } else { 0 };
     if s.live {
         s.position_ms = 1_800_000;

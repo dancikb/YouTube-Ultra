@@ -91,7 +91,8 @@ impl UpNext {
         !self.gone
     }
 
-    /// A page over the player closed: it counts from the start.
+    /// The viewer is back from a page over the player or from another app: it counts from the
+    /// start.
     pub fn again(&mut self, now: u32) {
         self.since = now;
     }
@@ -184,7 +185,7 @@ impl PlayerScreen {
     pub(super) fn count_down(&mut self, a: &EndAction, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> bool {
         let s = &cx.views.store.settings;
         // Nobody looks at a dark screen or at a black one with the sound only.
-        if s.up_next_secs == 0 || self.dimmed || cx.views.player.audio_only || self.in_shorts(cx) || !counts(a, &self.video_id, s.playback_mode, cx.views.store.play_queue.as_ref()) {
+        if s.up_next_secs == 0 || !cx.views.seen.lit || self.dimmed || cx.views.player.audio_only || self.in_shorts(cx) || !counts(a, &self.video_id, s.playback_mode, cx.views.store.play_queue.as_ref()) {
             return false;
         }
         let EndAction::Go(v, None) = a else { return false };

@@ -170,6 +170,12 @@ pub fn sb_segment(action: crate::settings::SbAction, seg: &yt_core::ext::sponsor
     }
 }
 
+/// OK can go back after a skip to `end_ms`: not once it ends the video, where OK plays it again or
+/// takes what is up next (and a live stream has no length).
+pub fn may_unskip(end_ms: u64, duration_ms: u64) -> bool {
+    duration_ms == 0 || end_ms + 3_000 < duration_ms
+}
+
 /// The video's highlight at `start_ms`, checked once when playback starts at `pos_ms`: nothing
 /// when playback is already there or past it.
 pub fn sb_highlight(action: crate::settings::SbAction, pos_ms: u64, start_ms: u64) -> Vec<SbEffect> {
@@ -201,6 +207,7 @@ mod sponsorblock_tests {
     #[test]
     fn each_action_does_what_its_name_says() {
         let s = seg(Category::Sponsor, 10_000, 40_000, "a");
+        assert!(may_unskip(40_000, 600_000) && may_unskip(40_000, 0) && !may_unskip(598_000, 600_000));
         assert_eq!(sb_segment(SbAction::Off, &s, false), vec![]);
         assert_eq!(sb_segment(SbAction::Skip, &s, false), vec![SbEffect::Seek(40_000)]);
         let t = sb_segment(SbAction::SkipWithToast, &s, false);

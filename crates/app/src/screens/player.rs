@@ -1252,7 +1252,12 @@ impl Machine<YtHost> for PlayerScreen {
                     self.ended_handled = false; // seeking back from the end ends it again later
                     self.up_next = None;
                 }
-                // (Counting stands still under a page over the player.)
+                // (Counting stands still under a page over the player, and behind another app, where
+                // the next video would start unseen: back here it counts from the start.)
+                let in_front = cx.views.seen.in_front;
+                if let (false, Some(u)) = (in_front, &mut self.up_next) {
+                    u.again(cx.views.now_ms);
+                }
                 let secs = cx.views.store.settings.up_next_secs;
                 if !self.covered && self.up_next.as_ref().is_some_and(|u| u.due(cx.views.now_ms, secs)) {
                     self.play_up_next(cx, fx);
@@ -1260,7 +1265,7 @@ impl Machine<YtHost> for PlayerScreen {
                 // Someone choosing among the suggestions is not taken away from them.
                 let choosing = secs > 0 && self.sugg_sel.is_some() && cx.views.now_ms.wrapping_sub(self.last_key_ms) < up_next::BROWSING_MS;
                 // (Not while a button is on its way: the next video's page would take it along.)
-                if p.phase == Phase::Ended && !self.ended_handled && !self.covered && self.carry.is_none() && !choosing {
+                if p.phase == Phase::Ended && !self.ended_handled && in_front && !self.covered && self.carry.is_none() && !choosing {
                     self.ended_handled = true;
                     self.on_ended(cx, fx);
                 }

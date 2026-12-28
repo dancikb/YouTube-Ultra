@@ -1009,7 +1009,7 @@ fn main() {
             }
             plx_machine::idle::frame_begin(dt);
             images::THUMBS.deliver();
-            rig.screen_shown = foreground && !blanked;
+            rig.seen = host::Seen { in_front: foreground, lit: foreground && !blanked };
             let mut results = rig.drain(now);
             if let Some(page) = d.top_page() {
                 if let Some((addr, news)) = rig.page_news(page) {

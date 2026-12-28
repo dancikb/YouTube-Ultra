@@ -476,6 +476,16 @@ pub struct Views<'a> {
     pub player: &'a PlayerView,
     pub signin: &'a SignIn,
     pub now_ms: u32,
+    pub seen: Seen,
+}
+
+/// Whether anybody can see the app (set by the frame loop each frame).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Seen {
+    /// No other app is in front of it.
+    pub in_front: bool,
+    /// Its screen is not blanked either.
+    pub lit: bool,
 }
 
 #[derive(Default)]
@@ -849,8 +859,7 @@ pub struct AppRig {
     audio_only_pick: Option<bool>,
     /// The video that was started audio only (the player screen draws it black).
     audio_only_video: Option<String>,
-    /// The app is in front and its screen is not blanked (set by the frame loop each frame).
-    pub screen_shown: bool,
+    pub seen: Seen,
     /// When the channels whose new videos are downloaded are looked at next.
     auto_look_at: u32,
     /// The experimental app has said at this start that it is one.
@@ -999,7 +1008,7 @@ impl AppRig {
             library_page: None,
             audio_only_pick: None,
             audio_only_video: None,
-            screen_shown: true,
+            seen: Seen { in_front: true, lit: true },
             auto_look_at: crate::auto_download::FIRST_MS,
             notice_shown: false,
             screen_off: false,
@@ -2581,7 +2590,7 @@ impl AppRig {
             }
         }
         // The live chat is polled only while its panel can be seen over its video playing.
-        let shown = crate::live_chat::may_poll(self.screen_shown, &self.store.live_chat.video_id, &self.player_view.video_id, &self.player_view.phase);
+        let shown = crate::live_chat::may_poll(self.seen.lit, &self.store.live_chat.video_id, &self.player_view.video_id, &self.player_view.phase);
         let pos = self.player_view.position_ms;
         if let Some(poll) = self.store.live_chat.set_active(shown).or_else(|| self.store.live_chat.follow(pos)) {
             if let Some(to) = self.live_chat_from {
@@ -2635,7 +2644,7 @@ impl AppRig {
         }
         let Some(seg) = found else { return };
         let action = sb_action(&self.store.settings, &seg.category);
-        let unskip = action == SbAction::SkipWithToast && self.store.settings.sb_unskip;
+        let unskip = action == SbAction::SkipWithToast && self.store.settings.sb_unskip && crate::playback_rules::may_unskip(seg.end_ms, self.player_view.duration_ms);
         let effects = crate::playback_rules::sb_segment(action, &seg, unskip);
         self.sb_apply(effects, now_ms);
         self.sb_unskip = unskip.then(|| (pos, now_ms));
@@ -3566,7 +3575,8 @@ impl AppRig {
     /// next one plays in the window, and where the player page would stay on the last picture
     /// or close, the window closes (no still frame is left in a corner).
     fn mini_ended(&mut self) {
-        if !self.mini.on {
+        // (Behind another app nothing new starts; it goes on once this one is back.)
+        if !self.mini.on || !self.seen.in_front {
             return;
         }
         match &self.player_view.phase {
@@ -4357,7 +4367,7 @@ impl Rig<YtHost> for AppRig {
     fn split(&mut self) -> Split<'_, YtHost> {
         Split {
             mounter: &mut self.mounter,
-            views: Views { store: &self.store, player: &self.player_view, signin: &self.signin, now_ms: self.now_ms },
+            views: Views { store: &self.store, player: &self.player_view, signin: &self.signin, now_ms: self.now_ms, seen: self.seen },
             measure: &self.measure,
         }
     }
