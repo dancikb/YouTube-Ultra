@@ -507,6 +507,7 @@ impl Mounter<YtHost> for Mount {
         };
         match arg {
             YtArg::Browse => Box::new(screens::browse::BrowseScreen::new(entry, cx)),
+            YtArg::Feed(k @ FeedKey::Search { .. }) => Box::new(screens::search::SearchScreen::results(entry, k.clone())),
             YtArg::Feed(k) => Box::new(screens::feed::FeedScreen::new(entry, k.clone())),
             YtArg::MoreSections => Box::new(screens::menu::MenuScreen::more(entry, cx)),
             YtArg::Search => Box::new(screens::search::SearchScreen::new(entry)),

@@ -1874,8 +1874,9 @@ impl MenuScreen {
             }
             Act::ApplyFilters(q) => {
                 let params = cx.views.store.search_filters.params();
+                // The results under the menu are looked up again, on the same page.
+                super::search::results::set_filtered(q, params);
                 fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry)));
-                fx.push(Fx::Nav(NavOp::Replace(YtArg::Feed(FeedKey::Search { query: q.clone(), params }))));
             }
             Act::Close => fx.push(Fx::Nav(NavOp::Dismiss(self.list.entry))),
             Act::InstallUpdate => {

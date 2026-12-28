@@ -1,5 +1,5 @@
 //! Search: an on-screen keyboard, the query line and live suggestions. OK on a suggestion or on
-//! the Search key opens the results page.
+//! the Search key brings the results up on the same page ([`results`]).
 //!
 //! The same keyboard types names ([`SearchScreen::name`]): a playlist on this TV is named with
 //! it; the Save key keeps the name and goes back. It also types the words looked for among the
@@ -17,9 +17,14 @@ use plx_ui::screen::{
 use plx_ui::Rect;
 use std::borrow::Cow;
 
-const G_KEYS: GroupId = GroupId(1);
-const G_SUG: GroupId = GroupId(2);
-const G_SUG2: GroupId = GroupId(3);
+pub mod results;
+use results::{is_typing, Results, FIELD_BTN};
+
+// (1 to 3 are the results' own, `feed.rs`.)
+const G_KEYS: GroupId = GroupId(11);
+const G_SUG: GroupId = GroupId(12);
+const G_SUG2: GroupId = GroupId(13);
+const G_FIELD: GroupId = GroupId(14);
 const KEY_BASE: u32 = 0x1000_0000;
 const SUG_BASE: u32 = 0x2000_0000;
 
@@ -264,6 +269,8 @@ pub struct SearchScreen {
     /// The two columns of suggestions beside the TV's keyboard.
     tv_sug: [VList; 2],
     state: State,
+    /// What was found, under the field.
+    found: Option<Results>,
 }
 
 fn recent_searches() -> Vec<String> {
@@ -293,6 +300,7 @@ impl SearchScreen {
                 state: Default::default(),
             }),
             state: State(String::new()),
+            found: None,
         }
     }
     /// The keyboard typing a name, the field starting with the current name (when renaming).
@@ -366,14 +374,15 @@ impl SearchScreen {
         };
         &all[..if crate::textin::exclusive() { all.len().min(2 * TV_ROWS) } else { all.len() }]
     }
-    fn search(&self, q: &str, record: bool, fx: &mut Effects<'_, YtHost>) {
+    fn search(&mut self, q: &str, record: bool, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) {
         // The TV's keyboard goes with the search (a suggestion picked as well as its Enter).
         crate::textin::hide();
         if !q.trim().is_empty() {
             if record {
                 let _ = yt_core::search_history::record(q.trim());
             }
-            fx.push(Fx::Nav(NavOp::Push(YtArg::Feed(FeedKey::Search { query: q.trim().to_string(), params: None }))));
+            self.show_results(FeedKey::Search { query: q.trim().to_string(), params: None }, cx, fx);
+            self.recent = recent_searches();
         }
     }
     /// Save: the typed name goes to its purpose and the keyboard closes. A blank name does
@@ -494,6 +503,8 @@ impl SearchScreen {
                 if let Some(i) = self.keys().iter().position(|(k, _)| *k == K::Accents) {
                     self.focus_req.set(Some(KEY_BASE + i as u32));
                 }
+                // (Another alphabet may have another number of rows.)
+                self.fit_suggestions();
             }
             K::Go if self.naming.is_some() => {
                 self.save_name(cx, fx);
@@ -509,7 +520,7 @@ impl SearchScreen {
             }
             K::Go => {
                 let q = self.query.clone();
-                self.search(&q, record, fx);
+                self.search(&q, record, cx, fx);
                 return;
             }
         }
@@ -522,11 +533,75 @@ impl SearchScreen {
     }
 }
 
+impl SearchScreen {
+    /// What the results on the page do with `ev`; `None` when it is (also) the keyboard's.
+    fn step_results(&mut self, ev: &ScreenEvent<YtHost>, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Option<Handled> {
+        use plx_machine::machine::{Edge, Key};
+        self.found.as_ref()?;
+        let on_results = cx.focus.current.is_some_and(|k| k.entry == self.entry && !is_typing(k.elem));
+        match ev {
+            ScreenEvent::Activate(e) if *e == FIELD_BTN => {
+                if self.typing() {
+                    self.fold_keys(true, cx, fx);
+                } else {
+                    self.open_keys(fx);
+                }
+                return Some(Handled::Yes);
+            }
+            ScreenEvent::Activate(e) if is_typing(*e) => return None,
+            // BACK: the keyboard folds, the cards go back up to the field, and from there it leaves.
+            ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Back, edge: Edge::Down, .. }, .. }) => {
+                if self.typing() {
+                    self.fold_keys(false, cx, fx);
+                    return Some(Handled::Yes);
+                }
+                let linked = self.found.as_ref().is_some_and(|r| r.linked);
+                if linked || cx.focus.current.is_none_or(|k| k.elem == FIELD_BTN) {
+                    return Some(Handled::No);
+                }
+                self.focus_req.set(Some(FIELD_BTN));
+                fx.invalidate(plx_machine::present::Provenance::Input);
+                return Some(Handled::Yes);
+            }
+            ScreenEvent::Input(InputEvent { kind: InputKind::Text(_), .. }) => return None,
+            ScreenEvent::Input(_) | ScreenEvent::Activate(_) | ScreenEvent::PressCommit(_) | ScreenEvent::PressHold(_) if !on_results => return None,
+            ScreenEvent::FocusMoved { to, .. } if to.entry == self.entry => {
+                if is_typing(to.elem) {
+                    if let Some(r) = &mut self.found {
+                        r.open = true;
+                    }
+                } else if self.typing() {
+                    crate::textin::hide();
+                    self.close_keys();
+                }
+            }
+            // The filters' menu closed with others.
+            ScreenEvent::Uncover => {
+                if let Some(key) = results::take_filtered() {
+                    self.show_results(key, cx, fx);
+                    return Some(Handled::Yes);
+                }
+            }
+            _ => {}
+        }
+        let handled = self.found.as_mut()?.page.step(ev, cx, fx);
+        match ev {
+            ScreenEvent::Input(_) | ScreenEvent::Activate(_) | ScreenEvent::PressCommit(_) | ScreenEvent::PressHold(_) => Some(handled),
+            // The keyboard comes with the page only where nothing was found yet.
+            ScreenEvent::Mount => Some(handled),
+            _ => None,
+        }
+    }
+}
+
 impl Machine<YtHost> for SearchScreen {
     type Ev = ScreenEvent<YtHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> Handled {
-        if let Some(a) = super::common::press_commit_as_activate(ev, cx, |_| true) {
+        if let Some(a) = super::common::press_commit_as_activate(ev, cx, |e| self.found.is_none() || is_typing(e) || e == FIELD_BTN) {
             return self.step(&a, cx, fx);
+        }
+        if let Some(handled) = self.step_results(ev, cx, fx) {
+            return handled;
         }
         match ev {
             ScreenEvent::Activate(e) if (KEY_BASE..SUG_BASE).contains(e) => {
@@ -535,9 +610,9 @@ impl Machine<YtHost> for SearchScreen {
                 }
                 Handled::Yes
             }
-            ScreenEvent::Activate(e) if *e >= SUG_BASE => {
+            ScreenEvent::Activate(e) if *e >= SUG_BASE && is_typing(*e) => {
                 if let Some(q) = self.suggestions(cx).get((e - SUG_BASE) as usize).cloned() {
-                    self.search(&q, cx.views.store.settings.search_history, fx);
+                    self.search(&q, cx.views.store.settings.search_history, cx, fx);
                 }
                 Handled::Yes
             }
@@ -594,6 +669,22 @@ impl Machine<YtHost> for SearchScreen {
 
 impl Focusable<YtHost> for SearchScreen {
     fn groups(&self, cx: &Cx<'_, YtHost>, out: &mut Vec<GroupSpec>) {
+        if let Some(r) = &self.found {
+            r.page.groups(cx, out);
+            if !r.open {
+                out.push(GroupSpec {
+                    id: G_FIELD,
+                    kind: GroupKind::Row { wrap: false },
+                    seat: Seat::First,
+                    reachable: AxisMask::BOTH,
+                    edge: [EdgeRule::Geometric; 4],
+                    extent: self.field(cx),
+                    len: 1,
+                    elem: ElemKind::Control,
+                });
+                return;
+            }
+        }
         let keys = self.keys();
         out.push(GroupSpec {
             id: G_KEYS,
@@ -611,7 +702,10 @@ impl Focusable<YtHost> for SearchScreen {
             }
         }
     }
-    fn group_of(&self, key: &u32, _cx: &Cx<'_, YtHost>) -> Option<GroupId> {
+    fn group_of(&self, key: &u32, cx: &Cx<'_, YtHost>) -> Option<GroupId> {
+        if let Some(r) = self.found.as_ref().filter(|_| !is_typing(*key)) {
+            return if *key == FIELD_BTN { Some(G_FIELD) } else { r.page.group_of(key, cx) };
+        }
         Some(match key.checked_sub(SUG_BASE) {
             None => G_KEYS,
             Some(i) if crate::textin::exclusive() && i as usize >= TV_ROWS => G_SUG2,
@@ -619,6 +713,73 @@ impl Focusable<YtHost> for SearchScreen {
         })
     }
     fn neighbour(&self, key: FocusKey<u32>, dir: Dir, cx: &Cx<'_, YtHost>) -> Step<u32> {
+        if let Some(step) = self.beside_results(key, dir, cx) {
+            return step;
+        }
+        // Down from the keyboard, or from the last suggestion, are the results.
+        match self.beside_keys(key, dir, cx) {
+            Step::Edge if dir == Dir::Down => self.first_result(cx).map_or(Step::Edge, |elem| Step::Move(FocusKey { entry: self.entry, elem })),
+            s => s,
+        }
+    }
+    fn place(&self, key: &u32, cx: &Cx<'_, YtHost>, at: At) -> Option<Placed> {
+        if let Some(r) = self.found.as_ref().filter(|r| !is_typing(*key) || !r.open) {
+            if *key == FIELD_BTN {
+                let r = self.field(cx);
+                return Some(Placed { rect: r, rest_rect: r, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), index: Some(0) });
+            }
+            return r.page.place(key, cx, at);
+        }
+        if *key >= SUG_BASE {
+            let n = self.suggestions(cx).len();
+            return self.lists(n).into_iter().find_map(|(l, _, len)| l.place(*key, len, l.focused(cx, len)));
+        }
+        let i = key.checked_sub(KEY_BASE)? as usize;
+        self.keys().get(i).map(|&(_, r)| {
+            Placed { rect: r, rest_rect: r, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), index: Some(i as u32) }
+        })
+    }
+    fn reconcile(&self, want: FocusKey<u32>, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
+        if let Some(e) = self.focus_req.take() {
+            return FocusKey { entry: self.entry, elem: e };
+        }
+        if let Some(r) = &self.found {
+            if want.elem == FIELD_BTN {
+                return want;
+            }
+            if !is_typing(want.elem) || !r.open {
+                return r.page.reconcile(want, cx);
+            }
+        }
+        // Fewer keys than before (another layout): the last one.
+        let n = self.keys().len();
+        if (KEY_BASE..SUG_BASE.min(KEY_BASE + 10_000)).contains(&want.elem) && (want.elem - KEY_BASE) as usize >= n {
+            return self.kkey(n - 1);
+        }
+        if want.elem >= SUG_BASE && (want.elem - SUG_BASE) as usize >= self.suggestions(cx).len() {
+            return self.first_key();
+        }
+        if want.elem < KEY_BASE {
+            return self.first_key();
+        }
+        want
+    }
+    fn seat(&self, g: GroupId, from: Placed, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
+        if let Some(r) = self.found.as_ref().filter(|_| g.0 < G_KEYS.0) {
+            return r.page.seat(g, from, cx);
+        }
+        match g {
+            G_FIELD => FocusKey { entry: self.entry, elem: FIELD_BTN },
+            G_SUG => self.sug_key(0),
+            G_SUG2 => self.sug_key(TV_ROWS),
+            _ => self.first_key(),
+        }
+    }
+}
+
+impl SearchScreen {
+    /// An arrow from a key or a suggestion.
+    fn beside_keys(&self, key: FocusKey<u32>, dir: Dir, cx: &Cx<'_, YtHost>) -> Step<u32> {
         let sugs = self.suggestions(cx).len();
         if key.elem >= SUG_BASE {
             let i = (key.elem - SUG_BASE) as usize;
@@ -651,45 +812,12 @@ impl Focusable<YtHost> for SearchScreen {
             None => Step::Edge,
         }
     }
-    fn place(&self, key: &u32, cx: &Cx<'_, YtHost>, _at: At) -> Option<Placed> {
-        if *key >= SUG_BASE {
-            let n = self.suggestions(cx).len();
-            return self.lists(n).into_iter().find_map(|(l, _, len)| l.place(*key, len, l.focused(cx, len)));
-        }
-        let i = key.checked_sub(KEY_BASE)? as usize;
-        self.keys().get(i).map(|&(_, r)| {
-            Placed { rect: r, rest_rect: r, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), index: Some(i as u32) }
-        })
-    }
-    fn reconcile(&self, want: FocusKey<u32>, cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
-        if let Some(e) = self.focus_req.take() {
-            return FocusKey { entry: self.entry, elem: e };
-        }
-        // Fewer keys than before (another layout): the last one.
-        let n = self.keys().len();
-        if (KEY_BASE..SUG_BASE.min(KEY_BASE + 10_000)).contains(&want.elem) && (want.elem - KEY_BASE) as usize >= n {
-            return self.kkey(n - 1);
-        }
-        if want.elem >= SUG_BASE && (want.elem - SUG_BASE) as usize >= self.suggestions(cx).len() {
-            return self.first_key();
-        }
-        if want.elem < KEY_BASE {
-            return self.first_key();
-        }
-        want
-    }
-    fn seat(&self, g: GroupId, _from: Placed, _cx: &Cx<'_, YtHost>) -> FocusKey<u32> {
-        match g {
-            G_SUG => self.sug_key(0),
-            G_SUG2 => self.sug_key(TV_ROWS),
-            _ => self.first_key(),
-        }
-    }
 }
 
 impl Screen<YtHost> for SearchScreen {
     fn name(&self) -> &'static str {
-        "search"
+        // (Results are a page of cards like the others: previews play there.)
+        if self.typing() { "search" } else { "feed" }
     }
     fn state(&self) -> &dyn LogicalState {
         &self.state
@@ -705,8 +833,13 @@ impl Screen<YtHost> for SearchScreen {
         // keyboard with no gaps. A click types the key at once, as the button goes down: the Magic
         // Remote's pointer jiggles as it is pressed, and a press held until the button came up was
         // cancelled whenever the pointer slipped onto another key meanwhile (the key never typed).
+        let folded = self.fold(p.is_recording());
+        let page = p.translate(0.0, -self.scrolled());
+        // Its way up under the field, as the results come.
+        let gone = crate::motion::smooth(folded * 2.4);
+        let up = p.translate(0.0, -90.0 * folded).alpha(1.0 - gone);
         let keys = self.keys();
-        for (i, &(_, r)) in keys.iter().enumerate() {
+        for (i, &(_, r)) in keys.iter().enumerate().filter(|_| self.typing()) {
             let half = KEY_GAP / 2.0;
             let hit = Rect::new(r.x - half, r.y - half, r.w + KEY_GAP, r.h + KEY_GAP);
             let p = f.painter;
@@ -723,10 +856,54 @@ impl Screen<YtHost> for SearchScreen {
             Some(NamePurpose::BlockWord) => "Hide videos with this word or phrase",
             Some(NamePurpose::Proxy(_)) => "Proxy for the app (empty for none)",
         };
+        if self.scrolled() < FIELD.y + FIELD.h {
+            self.draw_field(f, page, heading);
+        }
+        if gone < 1.0 {
+            self.draw_keys(f, up, keys);
+        }
+        if let Some(r) = &mut self.found {
+            let waiting = r.open;
+            r.page.draw(f);
+            // (They say what there is to say, too.)
+            if waiting {
+                // The results under the keyboard: a click goes on to them.
+                let r = Rect::new(0.0, crate::screens::feed::SEARCH_TOP + r.page.under(), 1920.0, 1080.0);
+                f.stop(p, Stop { key: FocusKey { entry: self.entry, elem: FIELD_BTN }, rect: r, rest_rect: r, clip: Rect::new(0.0, 0.0, 1920.0, 1080.0), hover: Hover::Ignore, activate: Activate::Direct });
+            } else {
+                let r = self.field(cx);
+                ui::stop(f, FocusKey { entry: self.entry, elem: FIELD_BTN }, r, Rect::new(0.0, 0.0, 1920.0, 1080.0));
+            }
+        } else {
+            // A refused name or address says why here.
+            super::common::toast(p, cx);
+        }
+        #[cfg(feature = "sim")]
+        if crate::textin::exclusive() && crate::textin::active() {
+            // Where the TV's keyboard would be.
+            ui::fill(p, Rect::new(0.0, 720.0, 1920.0, 360.0), 0.0, [0.20, 0.21, 0.24, 1.0]);
+            ui::text_raw(p, "Simulator: the TV's keyboard is here", 960.0, 870.0, 30, ui::DIM, ui::ALIGN_CENTER, false);
+        }
+    }
+    fn redraw_focused(&self, f: &mut DrawFrame<'_, '_, YtHost>, focus: Option<FocusKey<u32>>) {
+        if let Some(r) = self.found.as_ref().filter(|r| !r.open) {
+            r.page.redraw_focused(f, focus);
+        }
+    }
+    fn render(&self) -> RenderStrategy {
+        RenderStrategy::Page
+    }
+}
+
+impl SearchScreen {
+    /// The page's title and the field with the words in it, on `p`, which scrolls.
+    fn draw_field(&self, f: &DrawFrame<'_, '_, YtHost>, p: plx_ui::Painter, heading: &str) {
+        let cx = f.cx;
         ui::text(p, heading, 64.0, 46.0, 46, ui::WHITE, ui::ALIGN_LEFT, true);
         // Query field
-        let field = FIELD;
-        let field_focus = crate::textin::exclusive() && cx.focus.current.is_some_and(|k| k.entry == self.entry && k.elem == KEY_BASE);
+        let field = Rect { y: FIELD.y, ..self.field(cx) };
+        let typing = self.typing();
+        let field_focus = cx.focus.current.is_some_and(|k| k.entry == self.entry && (k.elem == FIELD_BTN || k.elem == KEY_BASE && crate::textin::exclusive()));
         if field_focus {
             ui::fill(p, Rect::new(field.x - 4.0, field.y - 4.0, field.w + 8.0, field.h + 8.0), field.h / 2.0 + 4.0, ui::WHITE);
             ui::fill(p, field, field.h / 2.0, [0.13, 0.13, 0.14, 1.0]);
@@ -751,6 +928,8 @@ impl Screen<YtHost> for SearchScreen {
         } else {
             // Longer than the field: its start fades out at the left edge.
             let shown = match self.cursor {
+                // (Nothing is typed now.)
+                _ if !typing => self.query.clone(),
                 None => format!("{}|", self.query),
                 Some(c) => {
                     let at = self.query.char_indices().nth(c).map_or(self.query.len(), |(i, _)| i);
@@ -759,6 +938,11 @@ impl Screen<YtHost> for SearchScreen {
             };
             ui::text_cut_start(p, f.measure, &shown, field.x + 92.0, field.y + 20.0, room, 40, ui::WHITE, false);
         }
+    }
+
+    /// The keys and the suggestions, on `p`, which folds away.
+    fn draw_keys(&mut self, f: &mut DrawFrame<'_, '_, YtHost>, p: plx_ui::Painter, keys: Vec<(K, Rect)>) {
+        let cx = f.cx;
         // Keyboard, on a slab of glass.
         if let Some((_, last)) = keys.last().filter(|_| !crate::textin::exclusive()) {
             let slab = Rect::new(KEYS_X - 26.0, KEYS_Y - 26.0, KEYS_W + 52.0, last.y + last.h - KEYS_Y + 52.0);
@@ -796,7 +980,9 @@ impl Screen<YtHost> for SearchScreen {
         for (l, from, len) in self.lists(sugs.len()) {
             let rows: Vec<Row> = sugs[from..from + len].iter().map(|s| Row::new(s.clone()).icon(ui::icon::Kind::Search).raw()).collect();
             l.draw(p, f.measure, &rows, l.focused(cx, len));
-            l.stops(f, len);
+            if self.typing() {
+                l.stops(f, len);
+            }
         }
         if self.naming.is_none() {
             let (x, y) = if tv { (88.0, 246.0) } else { (1080.0, 262.0) };
@@ -806,17 +992,6 @@ impl Screen<YtHost> for SearchScreen {
                 ui::text(p, "Recent searches", x, y, 26, ui::FAINT, ui::ALIGN_LEFT, false);
             }
         }
-        #[cfg(feature = "sim")]
-        if tv && crate::textin::active() {
-            // Where the TV's keyboard would be.
-            ui::fill(p, Rect::new(0.0, 720.0, 1920.0, 360.0), 0.0, [0.20, 0.21, 0.24, 1.0]);
-            ui::text_raw(p, "Simulator: the TV's keyboard is here", 960.0, 870.0, 30, ui::DIM, ui::ALIGN_CENTER, false);
-        }
-        // A refused name or address says why here.
-        super::common::toast(p, cx);
-    }
-    fn render(&self) -> RenderStrategy {
-        RenderStrategy::Page
     }
 }
 

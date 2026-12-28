@@ -14,6 +14,8 @@ use plx_ui::Rect;
 use std::borrow::Cow;
 use yt_core::channel_videos::Sort;
 
+/// Where a search's results begin, under Search's field (`search::results` draws the field).
+pub(super) const SEARCH_TOP: f32 = 276.0;
 /// Left edge of the page.
 const LEFT: f32 = 64.0;
 /// Where the grid starts: under the title, or under a title with a line of buttons, or under a
@@ -23,7 +25,9 @@ fn grid_top(key: &FeedKey) -> f32 {
         340.0
     } else if is_channel(key) {
         568.0
-    } else if playlist_of(key).is_some() || matches!(key, FeedKey::Search { .. } | FeedKey::Group(_)) {
+    } else if matches!(key, FeedKey::Search { .. }) {
+        SEARCH_TOP
+    } else if playlist_of(key).is_some() || matches!(key, FeedKey::Group(_)) {
         222.0
     } else {
         150.0
@@ -81,7 +85,7 @@ const VIDEOS_BTN: u32 = 0x7900_000A;
 /// Makes the channel (its Live list while that is shown) a tab, or takes the tab out.
 const PIN_BTN: u32 = 0x7900_0004;
 /// The search results' filters.
-const FILTER_BTN: u32 = 0x7900_0005;
+pub(super) const FILTER_BTN: u32 = 0x7900_0005;
 /// A channel group's rename and delete.
 const EDIT_BTN: u32 = 0x7900_0006;
 /// Downloads a playlist's videos.
@@ -140,6 +144,11 @@ pub struct FeedScreen {
     state: State,
     arrival: crate::motion::Arrival,
     lens: std::cell::Cell<crate::motion::Lens>,
+    /// A search's results wait under the keyboard: this far down, seen this much, and out of the
+    /// pointer's reach.
+    under: f32,
+    seen: f32,
+    waiting: bool,
 }
 
 /// One pill on the line under the title.
@@ -159,7 +168,22 @@ struct Button {
 impl FeedScreen {
     pub fn new(entry: EntryId, key: FeedKey) -> Self {
         let grid = Grid::new(entry, spec(&key));
-        FeedScreen { entry, state: State(format!("{key:?}")), key, grid, arrival: Default::default(), lens: Default::default() }
+        FeedScreen { entry, state: State(format!("{key:?}")), key, grid, arrival: Default::default(), lens: Default::default(), under: 0.0, seen: 1.0, waiting: false }
+    }
+    /// The cards stand `under` px lower than their place, `seen` of them there.
+    pub(super) fn stand_under(&mut self, under: f32, seen: f32, waiting: bool) {
+        (self.under, self.seen, self.waiting) = (under, seen, waiting);
+        self.grid.set_top(SEARCH_TOP + under);
+    }
+    pub(super) fn under(&self) -> f32 {
+        self.under
+    }
+    pub(super) fn scrolled(&self) -> f32 {
+        self.grid.scroll()
+    }
+    /// The width of the filters' button, beside a search's field.
+    pub(super) fn filters_w(&self, cx: &Cx<'_, YtHost>) -> f32 {
+        self.buttons(cx).first().map_or(0.0, |b| b.rect.w)
     }
     /// OK (or the Play key) on card `e`: a "Play next" video plays from the queue, a playlist's
     /// video with the playlist after it, any other video with the list after it; the rest opens.
@@ -291,8 +315,13 @@ impl FeedScreen {
             v.push((FILTER_BTN, Some(K::Sliders), label, set, false, false));
         }
         let focus = cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem);
-        let y = grid_top(&self.key) - 24.0 - BTN_H - if has_art(&self.key) { 30.0 } else { 0.0 } - self.grid.scroll();
+        let searched = matches!(self.key, FeedKey::Search { .. });
+        // (A search's stands beside the field, at the right.)
+        let y = grid_top(&self.key) - if searched { 122.0 } else { 24.0 + BTN_H + if has_art(&self.key) { 30.0 } else { 0.0 } } - self.grid.scroll();
         let mut x = self.text_x();
+        if let Some((_, icon, label, ..)) = v.first().filter(|_| searched) {
+            x = 1920.0 - LEFT - glass::pill_w(cx.measure, icon.is_some(), label);
+        }
         v.into_iter()
             .map(|(elem, icon, label, on, prominent, accent)| {
                 let w = glass::pill_w(cx.measure, icon.is_some(), &label);
@@ -317,6 +346,9 @@ impl FeedScreen {
         }
         if let Some(ch) = self.channel() {
             self.draw_channel(f, ch, dy);
+            return self.draw_buttons(f);
+        }
+        if matches!(self.key, FeedKey::Search { .. }) {
             return self.draw_buttons(f);
         }
         let x = self.text_x();
@@ -512,7 +544,8 @@ impl FeedScreen {
             return if self.channel().is_some() || matches!(self.key, FeedKey::Local(_)) { t } else { tr(&t).to_string() };
         }
         match &self.key {
-            FeedKey::Search { query, .. } => tr("Results for \u{201C}{}\u{201D}").replace("{}", query),
+            // (Its words stand in the field over it.)
+            FeedKey::Search { query, .. } => query.clone(),
             FeedKey::Browse { id, .. } if id.starts_with("VL") => tr("Playlist").into(),
             // The Library's "Playlists" (#75: it was titled "Channel").
             FeedKey::Browse { id, .. } if id == yt_core::session::feeds::PLAYLISTS => tr("Playlists").into(),
@@ -789,6 +822,7 @@ impl Screen<YtHost> for FeedScreen {
         let p = f.painter;
         let cx = f.cx;
         let src = self.src(cx);
+        let cards = p.alpha(self.seen);
         // A playlist's page takes the colours of its first picture: a small piece of it, stretched
         // over the head and sunk into the page.
         if has_art(&self.key) {
@@ -802,14 +836,16 @@ impl Screen<YtHost> for FeedScreen {
         }
         if src.cards.is_empty() {
             self.arrival.draw(false, cx.views.now_ms);
-            common::empty_state(p, f.measure, cx.views.store.feed(&self.key), common::empty_text(&self.key), if is_channel(&self.key) { Rect::new(LEFT, 540.0, 1920.0 - 2.0 * LEFT, 440.0) } else { Rect::new(LEFT, 170.0, 1920.0 - 2.0 * LEFT, 800.0) }, cx.views.now_ms);
+            common::empty_state(cards.translate(0.0, self.under), f.measure, cx.views.store.feed(&self.key), common::empty_text(&self.key), if is_channel(&self.key) { Rect::new(LEFT, 540.0, 1920.0 - 2.0 * LEFT, 440.0) } else { Rect::new(LEFT, 170.0, 1920.0 - 2.0 * LEFT, 800.0) }, cx.views.now_ms);
         } else {
             ui::reset_focused_caption();
             let coming = self.arrival.draw(true, cx.views.now_ms);
-            self.grid.draw(f, p, &src);
+            self.grid.draw(f, cards, &src);
             ui::draw_focused_caption(p, f.measure, 20.0);
             drop(coming);
-            self.grid.record_stops(f, p, &src);
+            if !self.waiting {
+                self.grid.record_stops(f, cards, &src);
+            }
         }
         self.draw_head(f);
         if cx.views.store.settings.clock_on_pages {

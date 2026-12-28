@@ -699,6 +699,11 @@ impl Grid {
         }
     }
 
+    /// ytnative: the first row's top, for a page whose head grows and shrinks.
+    pub fn set_top(&mut self, top: f32) {
+        self.spec.top = top;
+    }
+
     /// A grid whose column count, card style or left edge changes at run time (the Library's
     /// episode listing is four stills across where its posters are six; both fit the same band).
     /// Only the geometry changes: the content is untouched, so each card keeps its pop spring and the caption bands carry over.
