@@ -10,3 +10,7 @@
 - New: pinned channels and playlists can stand anywhere among the tabs
 - New: rearrange the player's buttons right in the player. Hold OK on one, carry it with Left and Right, take it to the top or the lower row with Up and Down, and press OK to drop it; Back puts it back. Its menu also hides it and undoes the last move
 - Changed: the player's movable buttons act when OK is let go, so that holding OK can pick them up
+- New: search results come up under the search field, on the same page. Go back up (or press Back) and the field is there with what you typed; OK opens the keyboard again
+- Changed: channels are round pictures wherever they are listed
+- Changed: from the video down to the suggestions in one movement: they rise out of the controls and grow. A suggestion you pick grows until it fills the screen, and the next video shows its picture until it plays
+- Changed: a comment's replies open inside the comments' panel, the chapters slide out as they slid in, and a channel's tabs, long descriptions, subtitles and the download note glide instead of jumping

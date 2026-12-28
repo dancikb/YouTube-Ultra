@@ -1983,3 +1983,20 @@ mod vlist_tests {
         assert_eq!(l.top_for(Some(1), 3), 0, "a list that became short");
     }
 }
+
+#[cfg(test)]
+mod channel_tests {
+    use crate::store::Card;
+    use yt_core::model::{Endpoint, Item, ItemKind};
+
+    /// What a card opens decides only where YouTube did not say what it is.
+    #[test]
+    fn channels_are_round_and_their_videos_are_not() {
+        let round = |kind, id: &str| {
+            let item = Item { kind, endpoint: Some(Endpoint::Browse { browse_id: id.into(), params: None }), ..Default::default() };
+            super::is_channel(&Card { item, ..Default::default() })
+        };
+        assert!(round(ItemKind::Channel, "UCx") && round(ItemKind::Unknown, "UCx"));
+        assert!(!round(ItemKind::Unknown, "VLPLx") && !round(ItemKind::Playlist, "UCx") && !round(ItemKind::Video, "UCx"));
+    }
+}

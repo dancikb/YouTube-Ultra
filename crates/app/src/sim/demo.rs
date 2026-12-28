@@ -242,7 +242,8 @@ pub fn watch(video_id: &str) -> yt_core::watch::WatchInfo {
     view_count_text: Some("386,204 views".into()),
     short_view_count_text: Some("386K views".into()),
     published_text: Some("4 days ago".into()),
-    description: "Thirty loaves, one oven and a notebook.\n\nEvery loaf used the same flour, the same water and the same tin. Only one step changed each time.\n\n0:00 The first loaf\n2:20 Water\n5:40 Time\n11:10 The oven\n\nMusic by Tiny Orchestra.".into(),
+    // (Longer than the screen: the page scrolls it.)
+    description: "Thirty loaves, one oven and a notebook.\n\nEvery loaf used the same flour, the same water and the same tin. Only one step changed each time.\n\n0:00 The first loaf\n2:20 Water\n5:40 Time\n11:10 The oven\n\nMusic by Tiny Orchestra.\n\nThe notebook:".to_string() + &(1..=30).map(|i| format!("\n{i}. {}", ["Too wet", "Good crust", "Slept too long", "Better"][i % 4])).collect::<String>(),
     like_count_text: Some("21K".into()),
     chapters: vec![chapter("The first loaf", 0), chapter("Water", 140), chapter("Time", 340), chapter("The oven", 670)],
     heatmap: (0..100).map(|i| yt_core::watch::HeatMarker { start_ms: i * 9710, duration_ms: 9710, intensity: (0.5 + 0.5 * ((i as f32) * 0.21).sin()) * (0.4 + 0.6 * ((i as f32) * 0.05).cos().abs()) }).collect(),
