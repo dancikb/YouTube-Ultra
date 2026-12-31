@@ -982,13 +982,6 @@ impl Machine<YtHost> for BrowseScreen {
                 if self.rows_mode(cx) && gen != self.covered_gen {
                     self.reveal_ticks = 6;
                 }
-                // Back from settings with another card size: rebuild the layouts.
-                if self.cols != ui::card_cols() {
-                    self.cols = ui::card_cols();
-                    self.grid = Grid::new(self.entry, spec(self.shorts_page()));
-                    self.stack = stack(self.entry);
-                    self.stack.anchor(true);
-                }
                 // Back from sign-in or settings: feeds may have been cleared. Signed out, an empty
                 // Home loads again too: once something was watched, YouTube recommends from it
                 // (the TV's visitor, #69).

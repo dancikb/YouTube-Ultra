@@ -91,7 +91,8 @@ impl UpNext {
         !self.gone
     }
 
-    /// A page over the player closed: it counts from the start.
+    /// The viewer is back from a page over the player or from another app: it counts from the
+    /// start.
     pub fn again(&mut self, now: u32) {
         self.since = now;
     }
@@ -135,9 +136,10 @@ impl UpNext {
         }
         let (n, share) = left(self.since, now, secs);
         // The line moves smoothly, or with the seconds where nothing is to move.
-        let share = if crate::motion::level() == crate::motion::Level::Still { 1.0 - n as f32 / secs.max(1) as f32 } else { share };
+        let still = crate::motion::level() == crate::motion::Level::Still;
+        let share = if still { 1.0 - n as f32 / secs.max(1) as f32 } else { share };
         if self.counting() {
-            ui::animating();
+            if still { ui::animating_in(1000 - (now.wrapping_sub(self.since) % 1000) as u64) } else { ui::animating() }
         }
         let p = p.alpha(k);
         ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 0.78]);
@@ -184,7 +186,7 @@ impl PlayerScreen {
     pub(super) fn count_down(&mut self, a: &EndAction, cx: &Cx<'_, YtHost>, fx: &mut Effects<'_, YtHost>) -> bool {
         let s = &cx.views.store.settings;
         // Nobody looks at a dark screen or at a black one with the sound only.
-        if s.up_next_secs == 0 || self.dimmed || cx.views.player.audio_only || self.in_shorts(cx) || !counts(a, &self.video_id, s.playback_mode, cx.views.store.play_queue.as_ref()) {
+        if s.up_next_secs == 0 || !cx.views.seen.lit || self.dimmed || cx.views.player.audio_only || self.in_shorts(cx) || !counts(a, &self.video_id, s.playback_mode, cx.views.store.play_queue.as_ref()) {
             return false;
         }
         let EndAction::Go(v, None) = a else { return false };

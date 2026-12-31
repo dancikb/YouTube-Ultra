@@ -284,17 +284,18 @@ impl BrowseScreen {
         self.rows.edit = false;
         self.sliding = true;
         self.stack.anchor(true);
-        // The row the arrows were on, else the bar.
-        let row = Some(e.at).and_then(|at| if let Piece::Row(r) = at { Some(r) } else { None });
-        let card = row.and_then(|r| {
-            let f = cx.views.store.feed(&self.key())?;
+        // The row the arrows were on, else the bar, from where they go back to the row on screen.
+        let r = if let Piece::Row(r) = e.at { r } else { e.last_row };
+        let card = cx.views.store.feed(&self.key()).and_then(|f| {
             let at = self.edit_rows(cx).get(r).filter(|r| !r.hidden)?.at;
             f.cards[f.shelves[at].range.clone()].first().map(|c| c.elem)
         });
-        let to = match card {
+        if let Some(c) = card {
+            self.content_last.set(c);
+        }
+        let to = match card.filter(|_| matches!(e.at, Piece::Row(_))) {
             Some(c) => {
                 self.nav_open.set(false);
-                self.content_last.set(c);
                 c
             }
             None => NAV_BASE + self.shown_index(&nav_items(cx)) as u32,
@@ -957,7 +958,7 @@ impl BrowseScreen {
         let w = ui::text_width(m, hint, 25, true) + 64.0;
         let second = e.pick.is_some();
         let hy = hint_y(edge, second);
-        let rest = if edge == Edge::Bottom { y + 9.0 } else { y + 9.0 };
+        let rest = y + 9.0;
         let r = Rect::new(960.0 - w / 2.0, rest + (hy - rest) * k.clamp(0.0, 1.0), w, 60.0);
         glass::panel(p, r, 30.0);
         ui::text_raw(p, hint, r.x + 32.0, r.y + 14.0, 25, ui::WHITE, ui::ALIGN_LEFT, true);

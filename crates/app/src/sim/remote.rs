@@ -4,7 +4,8 @@
 //!
 //! Protocol: connect, send whitespace-separated tokens ending with a newline, read the reply until
 //! the server closes. Tokens are the TV ones (`up down left right ok enter back exit`) plus
-//! `wait:<ms>`, `end` (the playing video runs to its end) and `shot` / `shot:<name>`, which saves
+//! `wait:<ms>`, `end` (the playing video runs to its end), `away` / `front` (another app comes in
+//! front, and this one again) and `shot` / `shot:<name>`, which saves
 //! a presented frame as `<shot dir>/<name>.png`. The pointer: `move:X,Y` hovers, `click:X,Y`
 //! presses and lets go there, and `press:X,Y`, `drag:X,Y` (any number), `release` do the same in
 //! steps, the button held between them (logical 1920x1080 coordinates). Tokens run in order, one
@@ -51,6 +52,8 @@ enum Step {
     Shot(PathBuf),
     /// The playing video runs to its end.
     End,
+    /// Another app in front (`true`), or this one again.
+    Away(bool),
     Exit,
     /// End of a request: reply on this connection.
     Done(usize),
@@ -102,6 +105,8 @@ fn parse(tok: &str) -> Option<Step> {
         t if t.starts_with("wcode:") => Step::Key(0, t[6..].parse().ok()?),
         "exit" => Step::Exit,
         "end" => Step::End,
+        "away" => Step::Away(true),
+        "front" => Step::Away(false),
         t if t.starts_with("wait:") => Step::Wait(t[5..].parse().ok()?),
         t if t.starts_with("wheel:") => Step::Wheel(t[6..].parse().ok()?),
         t if t.starts_with("text:") => Step::Text(t[5..].replace('_', " ")),
@@ -284,6 +289,14 @@ impl Remote {
                 }
                 Step::Wait(ms) => self.not_before = now.ms + ms,
                 Step::Shot(p) => self.shot = Some(p),
+                Step::Away(away) => {
+                    // As the system tells the app itself: the event's type, the rest unused.
+                    let mut ev = [0u64; 16];
+                    ev[0] = if away { crate::sdl::SDL_APP_DIDENTERBACKGROUND } else { crate::sdl::SDL_APP_DIDENTERFOREGROUND } as u64;
+                    unsafe { crate::sdl::SDL_PushEvent(ev.as_mut_ptr().cast()) };
+                    self.not_before = now.ms + KEY_GAP_MS;
+                    break;
+                }
                 Step::End => {
                     self.end = true;
                     self.not_before = now.ms + KEY_GAP_MS;

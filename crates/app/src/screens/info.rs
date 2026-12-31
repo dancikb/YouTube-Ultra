@@ -18,7 +18,7 @@ const BASE: u32 = 0x7800_0000;
 /// The description as one focusable block.
 const DESC: u32 = BASE - 1;
 /// Where the description is drawn, and its line height.
-const DESC_RECT: Rect = Rect { x: 60.0, y: 172.0, w: 1100.0, h: 868.0 };
+const DESC_RECT: Rect = Rect { x: 60.0, y: 172.0, w: 1080.0, h: 868.0 };
 const DESC_TOP: f32 = 190.0;
 const LINE_H: f32 = 34.0;
 const DESC_SIZE: i32 = 24;
@@ -284,14 +284,14 @@ impl Screen<YtHost> for InfoScreen {
             None => (st.title.clone(), super::player::author_line(st, "  \u{2022}  ")),
             Some(_) => (w.map(|w| w.title.clone()).unwrap_or_default(), w.map(|w| w.channel_name.clone()).unwrap_or_default()),
         };
-        ui::text_cut(p, m, &title, 80.0, 70.0, 1760.0, 42, ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text_cut(p, m, &title, 80.0, 56.0, 1760.0, 42, ui::WHITE, ui::ALIGN_LEFT, true);
         if let Some(w) = w {
             for t in [&w.subscriber_count_text, &w.view_count_text, &super::common::video_age(w), &w.like_count_text].into_iter().flatten() {
                 meta.push_str(&format!("  \u{2022}  {t}"));
             }
         }
         // The left column (stats, description) ends short of the chapter column.
-        let col_w = 1180.0 - 80.0 - 40.0;
+        let col_w = 1150.0 - 80.0 - 50.0;
         // YouTube's AI disclosure ("Made with AI") as a tag before the stats.
         let tag_w = match w.and_then(|w| w.how_made.as_ref()) {
             Some(h) => ui::tag(p, m, &h.header, 80.0, 132.0, 24),

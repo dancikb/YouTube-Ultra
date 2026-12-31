@@ -34,3 +34,12 @@ lto = true
 # `cargo xtask crash`) and ships a copy stripped with zig objcopy.
 strip = false
 debug = "line-tables-only"
+
+# The picture decoders, by far the longest work on the way from a thumbnail's file to the screen:
+# for speed, not size. The rest of the app gains little from it.
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.zune-core]
+opt-level = 3
+[profile.release.package.image-webp]
+opt-level = 3
